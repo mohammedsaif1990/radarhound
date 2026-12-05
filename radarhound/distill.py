@@ -406,6 +406,11 @@ def _engine_for(cfg):
     return engines_mod.get_engine(name, cfg), name
 
 
+def _distill_error(result):
+    from .engines import failure_reason as _failure_reason
+    return _failure_reason(result)
+
+
 def run_distillation(root, cfg=None, engine=None, memory_dir=None):
     """Distill all undistilled feedback items; returns a summary dict."""
     from . import calllog
@@ -473,17 +478,19 @@ def run_distillation(root, cfg=None, engine=None, memory_dir=None):
                 review_id="learn",
                 pass_name="distill",
                 usage=getattr(result, "usage", None),
+                error=_distill_error(result),
             )
             text = getattr(result, "text", "") or ""
             ops, done = parse_ops(text)
             if getattr(result, "rc", 0) != 0 or not done:
                 failed += 1
                 if not first_error:
-                    tail = getattr(result, "stderr_tail", "") or ""
-                    if tail:
-                        first_error = str(tail)[:200]
-                    elif not done:
-                        first_error = "no done line"
+                    # Scrubbed last line with "exit N"/"timed out", as
+                    # the classifiers do (#117).
+                    from .engines import failure_reason as _failure_reason
+                    first_error = (
+                        _failure_reason(result)
+                        or "the answer had no done line")[:200]
                 continue
             counts = apply_ops(lessons, batch, ops)
             total_added += counts[0]

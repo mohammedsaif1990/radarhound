@@ -40,6 +40,11 @@ change behaviour.
 - A review no longer prints "sibling guard N: no sites found": finding no
   other place that needs the same check is the normal outcome. A failed
   search says in plain words what was not looked for (#120).
+- `rh learn` failures now say why the way review failures do: a failed
+  distill batch and a failed GitLab matcher call give the engine's last
+  error line with keys and the home folder masked, `exit N` or `timed out`,
+  and an error in `calls.jsonl`; the matcher also points at `rh canary`
+  (#117).
 
 ## [0.1.8] - 2026-12-05
 

@@ -685,6 +685,7 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                     text="", seconds=0.0, rc=1,
                     stderr_tail=str(exc)[-2000:])
             from . import calllog
+            from .engines import failure_reason as _failure_reason
 
             calllog.record(
                 root / ".radarhound" / "calls.jsonl",
@@ -699,6 +700,7 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                 review_id="learn",
                 pass_name="match",
                 usage=getattr(result, "usage", None),
+                error=_failure_reason(result),
             )
             text = getattr(result, "text", "") or ""
             if getattr(result, "rc", 0) == 0:
@@ -706,8 +708,7 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
             else:
                 mapping = {}
                 matcher_failed = 1
-                matcher_error = str(
-                    getattr(result, "stderr_tail", "") or "")[:200]
+                matcher_error = (_failure_reason(result) or "failed")[:200]
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
     else:
@@ -854,6 +855,11 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                summary["bot_declined"], summary["accepted"],
                summary["declined"], matcher_failed, distill_failed)
         )
+        if matcher_failed and matcher_error:
+            print("radarhound: the matcher call failed (%s); run `rh canary "
+                  "%s` to check its engine; the call is in "
+                  ".radarhound/calls.jsonl"
+                  % (matcher_error, getattr(engine, "name", "engine")))
     else:
         print(
             "learned from !%d: %d miss, %d bot_accepted, %d bot_declined, "

@@ -209,6 +209,34 @@ class DistillTest(unittest.TestCase):
         self.assertIn("an unknown lesson action 'merge' was ignored", err)
         self.assertEqual(len(lessons_mod.load_lessons(self.repo)), 1)
 
+    def test_a_failed_batch_says_why_scrubbed(self):
+        # #117: the raw head of stderr, unscrubbed and with no exit code.
+        from radarhound.engines import EngineResult
+
+        class _Failing(FakeEngine):
+            def run(self, *args, **kwargs):
+                return EngineResult(
+                    text="", seconds=0.1, rc=1,
+                    stderr_tail="starting\nError: auth failed "
+                                "(api_key=sk-abcdefgh12345)\n")
+
+        feedback_mod.save_feedback(
+            self.repo, [_item("accepted", "app/a.py", 0)])
+        lessons_mod.save_lessons(self.repo, [_base_lesson()])
+        out = io.StringIO()
+        from contextlib import redirect_stdout
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            summary = distill_mod.run_distillation(
+                self.repo, default_config(),
+                engine=_Failing(responses={"*": ""}))
+        self.assertEqual(summary["first_error"],
+                         "exit 1: Error: auth failed (api_key=***")
+        self.assertNotIn("sk-abcdefgh12345", out.getvalue())
+        record = json.loads((self.repo / ".radarhound" / "calls.jsonl")
+                            .read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(record["error"],
+                         "exit 1: Error: auth failed (api_key=***")
+
     def test_failed_call_leaves_batch_undistilled(self):
         items = [_item("accepted", "app/zero.py", 0),
                  _item("accepted", "app/one.py", 1)]
