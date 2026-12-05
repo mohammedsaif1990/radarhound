@@ -4,6 +4,16 @@ What changed in each release. The newest release is first. Versions follow
 [semantic versioning](https://semver.org); before 1.0, a minor version may
 change behaviour.
 
+## [Unreleased]
+
+### Fixed
+
+- A finding carried into an incremental review's Still open said only
+  "not re-checked". It now names the review it came from, says when it is
+  pre-existing (outside this change), and, when its file changed in the
+  range but it was not raised again, says it may be fixed and that a full
+  review re-checks it (#119).
+
 ## [0.1.8] - 2026-12-05
 
 ### Added

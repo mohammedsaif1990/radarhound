@@ -71,6 +71,22 @@ def _one_line(text):
     return " ".join(str(text or "").split())
 
 
+def carried_note(finding):
+    """Why a carried finding is listed and what it means (#119)."""
+    parts = ["carried from %s" % (
+        "review %s" % finding["first_review"]
+        if finding.get("first_review") else "an earlier review")]
+    if finding.get("origin") == "pre-existing":
+        parts.append("pre-existing, outside this change")
+    if finding.get("touched"):
+        parts.append("its file changed in this range and it was not "
+                     "raised again, so it may be fixed; a full review "
+                     "re-checks it")
+    else:
+        parts.append("not re-checked in this range")
+    return "; ".join(parts)
+
+
 def bad_cites_line(finding):
     """The warning for cited lines past the end of their file (#59), or
     None."""
@@ -1346,10 +1362,11 @@ def render_markdown(payload, chunks, scope):
                 finding.get("line_start", ""),
             ))
         for finding in _carried:
-            lines.append("- %s (%s:%s) (carried from an earlier review, not re-checked in this range)" % (
+            lines.append("- %s (%s:%s) (%s)" % (
                 finding.get("title", ""),
                 finding.get("file", ""),
                 finding.get("line_start", ""),
+                carried_note(finding),
             ))
     else:
         lines.append("(none)")

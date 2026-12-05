@@ -1042,7 +1042,11 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
             hist = record.get("history") or []
             for item in hist:
                 if isinstance(item, dict) and item.get("review") in want:
-                    carried.append(dict(record))
+                    entry = dict(record)
+                    # Its file changed in this range but the finding was
+                    # not raised again: it may be fixed (#119).
+                    entry["touched"] = str(record.get("file")) in scope_set
+                    carried.append(entry)
                     break
 
     save_store(store_path, store)
