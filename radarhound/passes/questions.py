@@ -1578,16 +1578,16 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     _guarded_text, _sites, _serror = None, [], "search failed"
                 if _serror is not None:
                     print(
-                        "radarhound: sibling search for guard %d failed (%s); "
-                        "skipped" % (_gn, _serror),
+                        "radarhound: could not look for other places that "
+                        "may need the check this change adds (guard %d: "
+                        "%s); the rest of the review is unaffected"
+                        % (_gn, _serror),
                         file=_sibling_sys.stderr,
                     )
                     continue
                 if not _sites:
-                    print(
-                        "radarhound: sibling guard %d: no sites found" % (_gn,),
-                        file=_sibling_sys.stderr,
-                    )
+                    # No other place does the same thing: the normal
+                    # outcome, so nothing to say (#120).
                     continue
                 try:
                     _blocked = budget.check(_reserve_pct)

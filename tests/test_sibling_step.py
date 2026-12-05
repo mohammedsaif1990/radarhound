@@ -1037,10 +1037,10 @@ class Fix2K5B9b2Test(unittest.TestCase):
                     ask_engine=("ask", ask_fake), triage_engine=None)
         return {"ask": ask_fake, "stderr": err.getvalue()}
 
-    def test_sibling_no_sites_prints_line(self):
+    def test_sibling_no_sites_is_quiet(self):
+        # #120: "sibling guard 1: no sites found" told a reader nothing.
         out = self._run_with_guard("no_such_call_xyz\\(")
-        self.assertIn("sibling guard 1: no sites found",
-                      out["stderr"])
+        self.assertNotIn("sibling", out["stderr"])
         self.assertEqual([c for c in out["ask"].calls
                           if c["task_name"].startswith("sibling-")], [])
 

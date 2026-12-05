@@ -37,6 +37,9 @@ change behaviour.
   branch said "already running" until the file was deleted. The lock now
   records the process and machine, like the review lock, and a lock whose
   follower is gone is replaced (#121).
+- A review no longer prints "sibling guard N: no sites found": finding no
+  other place that needs the same check is the normal outcome. A failed
+  search says in plain words what was not looked for (#120).
 
 ## [0.1.8] - 2026-12-05
 
