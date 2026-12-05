@@ -17,6 +17,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import gitutil
 from .engines.template import SHIPPED_ENGINES
 
 
@@ -727,6 +728,33 @@ def warn_engine_overrides(cfg, names=None):
                 )
 
 
+def _warn_missing_target_branch(root, branch):
+    """Check only existing local and remote-tracking refs, without fetching."""
+    prefixes = ("refs/heads/", "refs/remotes/")
+    try:
+        refs = gitutil.run(
+            ["for-each-ref", "--format=%(refname)", *prefixes], cwd=root,
+        ).splitlines()
+    except gitutil.GitError:
+        # Config files can also be loaded outside a Git working tree.
+        return
+
+    available = set()
+    for ref in refs:
+        prefix = next((p for p in prefixes if ref.startswith(p)), None)
+        if prefix is None:
+            continue
+        name = ref.removeprefix(prefix)
+        if branch in (name, ref, ref.removeprefix("refs/")):
+            return
+        available.add(name)
+    _warn_once(
+        "radarhound: warning: target_branch %r is not a local or "
+        "remote-tracking branch; available branches: %s"
+        % (branch, ", ".join(sorted(available)) or "(none)")
+    )
+
+
 def load(root=None):
     """Load and merge config: defaults plus ``.radarhound/config.toml``."""
     root = Path(root) if root is not None else Path.cwd()
@@ -797,6 +825,8 @@ def load(root=None):
             file=sys.stderr,
         )
         raise SystemExit(2)
+    if "target_branch" in data:
+        _warn_missing_target_branch(root, cfg.target_branch)
     return cfg
 
 

@@ -4,6 +4,13 @@ What changed in each release. The newest release is first. Versions follow
 [semantic versioning](https://semver.org); before 1.0, a minor version may
 change behaviour.
 
+## [Unreleased]
+
+### Fixed
+
+- A configured `target_branch` that is not a local or remote-tracking branch
+  now warns on config load and lists the available branches (#88).
+
 ## [0.1.7] - 2026-12-05
 
 ### Fixed

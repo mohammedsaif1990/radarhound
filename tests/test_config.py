@@ -73,6 +73,34 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.target_branch, "main")
         self.assertEqual(cfg.chunk_diff_lines, 1200)
 
+    def test_missing_target_branch_warns_once_and_lists_available_branches(self):
+        _git(self.repo, "branch", "release/current")
+        _git(self.repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        _git(self.repo, "tag", "retired-base")
+        _write_config(self.repo, 'target_branch = "retired-base"\n')
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            cfg = config.load(self.repo)
+            config.describe(self.repo)
+
+        self.assertEqual(cfg.target_branch, "retired-base")
+        warning = err.getvalue()
+        self.assertEqual(warning.count("warning:"), 1)
+        for expected in ("target_branch", "retired-base", "main",
+                         "release/current", "origin/trunk"):
+            self.assertIn(expected, warning)
+
+    def test_local_and_remote_target_branches_do_not_warn(self):
+        _git(self.repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        for branch in ("main", "origin/trunk", "refs/remotes/origin/trunk"):
+            with self.subTest(branch=branch):
+                _write_config(self.repo, 'target_branch = "%s"\n' % branch)
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(config.load(self.repo).target_branch, branch)
+                self.assertEqual(err.getvalue(), "")
+
     def test_wrong_type_exits_2_naming_key(self):
         _write_config(self.repo, 'code_lines_deep = "lots"\n')
         err = io.StringIO()
