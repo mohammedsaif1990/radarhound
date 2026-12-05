@@ -43,7 +43,8 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
                out=None, report_mode=None):
     """Fetch ``branch`` from ``source`` and review every new push.
 
-    Returns an exit code (0 ok, 2 the follower cannot run here).
+    Returns an exit code (0 ok, 1 the ``once`` review failed, 2 the
+    follower cannot run here, for example a ``base`` that names nothing).
     """
     from . import gitutil
 
@@ -60,15 +61,35 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
     rh_dir = root / ".radarhound"
     rh_dir.mkdir(parents=True, exist_ok=True)
     lock_path = rh_dir / ("follow-%s.lock" % branch.replace("/", "_"))
-    try:
-        fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        _emit(out, "radarhound: a follower for %s is already running (%s)"
-              % (branch, lock_path))
-        return 2
+    from . import review as review_mod
+    payload = json.dumps({"pid": os.getpid(), "host": review_mod._lock_host(),
+                          "started": time.time()})
+    fd = None
+    for _attempt in (1, 2):
+        try:
+            fd = os.open(str(lock_path),
+                         os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            # A follower that was killed leaves its lock; replace it when
+            # its process is gone (#121). An old bare-pid lock stays.
+            data, _readable = review_mod._read_review_lock_info(lock_path)
+            if _attempt == 1 and review_mod._lock_holder_dead(data):
+                _emit(out, "radarhound: replacing the lock of a follower "
+                           "for %s that is no longer running (pid %s)"
+                      % (branch, data.get("pid")))
+                try:
+                    lock_path.unlink()
+                except OSError:
+                    pass
+                continue
+            _emit(out, "radarhound: a follower for %s is already running "
+                       "(%s); if it died, delete that file"
+                  % (branch, lock_path))
+            return 2
     try:
         try:
-            os.write(fd, str(os.getpid()).encode("utf-8"))
+            os.write(fd, payload.encode("utf-8"))
         finally:
             os.close(fd)
         try:
@@ -82,6 +103,18 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
             _emit(out, "radarhound: %s is checked out here; "
                        "check out another branch first" % branch)
             return 2
+
+        if base is not None:
+            # A typo would fail every tick until `hours` ran out (#118).
+            try:
+                gitutil.run(["rev-parse", "--verify", "--quiet",
+                             "%s^{commit}" % base], cwd=str(root))
+            except Exception:
+                from . import config as config_mod
+                _emit(out, "radarhound: --base %r is not a branch, tag or "
+                           "commit in this clone; branches: %s"
+                      % (base, config_mod.branch_list(root)))
+                return 2
 
         start = now_fn()
 
@@ -128,11 +161,11 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
                 _emit(out, "radarhound: review failed for %s %s: "
                            "exit %s" % (branch, head[:7],
                                         _one_line(exc.code)))
-                return None
+                return "failed"
             except Exception as exc:
                 _emit(out, "radarhound: review failed for %s %s: %s"
                       % (branch, head[:7], _one_line(exc)))
-                return None
+                return "failed"
             if not isinstance(info, dict):
                 info = {}
             if info.get("already_reviewed"):
@@ -164,10 +197,11 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
                   % (stamp, head[:7], status, count, docs, md_path))
             return None
 
-        if _tick() == "stopped":
+        first = _tick()
+        if first == "stopped":
             return 0
         if once:
-            return 0
+            return 1 if first == "failed" else 0
         while True:
             if now_fn() - start >= hours * 3600:
                 return 0

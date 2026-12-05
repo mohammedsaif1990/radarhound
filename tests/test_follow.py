@@ -172,6 +172,50 @@ class FollowOnceTest(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue(lock.exists())
 
+    def test_a_dead_followers_lock_is_replaced(self):
+        # #121: a killed follower blocked its branch until the file was
+        # deleted by hand.
+        import json
+        import unittest.mock as mock
+        from radarhound import review as review_mod
+
+        lock = self._lock()
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(json.dumps({"pid": 424242,
+                                    "host": review_mod._lock_host(),
+                                    "started": 1}), encoding="utf-8")
+        calls = []
+        buf = io.StringIO()
+        with mock.patch.object(review_mod, "_pid_running",
+                               return_value=False):
+            code = self.run_follow(
+                repo=self.follower, source=str(self.src), branch="feat",
+                once=True, review_fn=_stub(calls), out=buf)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("replacing the lock of a follower for feat that is "
+                      "no longer running (pid 424242)", buf.getvalue())
+        self.assertFalse(lock.exists())
+
+    def test_a_live_followers_lock_still_blocks(self):
+        import json
+        import unittest.mock as mock
+        from radarhound import review as review_mod
+
+        lock = self._lock()
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(json.dumps({"pid": 424242,
+                                    "host": review_mod._lock_host(),
+                                    "started": 1}), encoding="utf-8")
+        buf = io.StringIO()
+        with mock.patch.object(review_mod, "_pid_running",
+                               return_value=True):
+            code = self.run_follow(
+                repo=self.follower, source=str(self.src), branch="feat",
+                once=True, review_fn=_stub([]), out=buf)
+        self.assertEqual(code, 2)
+        self.assertTrue(lock.exists())
+
     def test_review_error_prints_one_line_and_keeps_lock_clean(self):
         calls = []
         buf = io.StringIO()
@@ -179,7 +223,8 @@ class FollowOnceTest(unittest.TestCase):
             repo=self.follower, source=str(self.src), branch="feat",
             once=True,
             review_fn=_stub(calls, exc=RuntimeError("boom")), out=buf)
-        self.assertEqual(code, 0)
+        # #118: a failed --once review is not a success.
+        self.assertEqual(code, 1)
         self.assertEqual(len(calls), 1)
         lines = buf.getvalue().strip().splitlines()
         self.assertEqual(len(lines), 1)
@@ -192,10 +237,23 @@ class FollowOnceTest(unittest.TestCase):
             repo=self.follower, source=str(self.src), branch="feat",
             once=True,
             review_fn=_stub([], exc=SystemExit(2)), out=buf)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         lines = buf.getvalue().strip().splitlines()
         self.assertEqual(len(lines), 1)
         self.assertIn("exit 2", lines[0])
+        self.assertFalse(self._lock().exists())
+
+    def test_a_base_that_names_nothing_stops_before_the_loop(self):
+        calls = []
+        buf = io.StringIO()
+        code = self.run_follow(
+            repo=self.follower, source=str(self.src), branch="feat",
+            base="mian", once=False, review_fn=_stub(calls), out=buf,
+            sleep_fn=lambda _s: self.fail("must not loop"))
+        self.assertEqual(code, 2)
+        self.assertEqual(calls, [])
+        self.assertIn("--base 'mian' is not a branch, tag or commit in "
+                      "this clone; branches: ", buf.getvalue())
         self.assertFalse(self._lock().exists())
 
     def test_checked_out_branch_refuses_before_loop(self):
