@@ -382,6 +382,13 @@ def main(argv=None):
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)
             return 2
+        except ImportError as exc:
+            # #125: radarhound's own files went away under this run.
+            print("radarhound: part of radarhound could not be loaded "
+                  "(%s); it was probably upgraded or reinstalled while "
+                  "this review ran. Rerun the review." % exc,
+                  file=sys.stderr)
+            return 2
         if isinstance(info, dict) and info.get("json"):
             from pathlib import Path as _Path
 

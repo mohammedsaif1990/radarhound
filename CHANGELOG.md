@@ -45,6 +45,10 @@ change behaviour.
   error line with keys and the home folder masked, `exit N` or `timed out`,
   and an error in `calls.jsonl`; the matcher also points at `rh canary`
   (#117).
+- An upgrade or reinstall during a review crashed it half way with an
+  `ImportError` and no report. A review now loads all of radarhound before
+  it starts, a late import failure says to rerun the review, and the
+  README says to let running reviews finish before upgrading (#125).
 
 ## [0.1.8] - 2026-12-05
 

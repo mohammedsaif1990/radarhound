@@ -76,6 +76,11 @@ command). To try it without installing, run `uvx radarhound --help`.
 For the newest unreleased code, install from GitHub instead:
 `uv tool install git+https://github.com/mohammedsaif1990/radarhound`.
 
+To upgrade, run `uv tool upgrade radarhound` (add `--refresh` right after
+a release). Let running reviews finish first: an upgrade replaces the
+files a running review uses, and that review then stops and asks you to
+rerun it.
+
 ## Quick start
 
 In your project:

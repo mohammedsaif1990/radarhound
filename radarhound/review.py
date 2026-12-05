@@ -2790,6 +2790,19 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     }
 
 
+def _preload_modules():
+    """Import every radarhound module now (#125). Most imports are inside
+    functions; an upgrade or reinstall during a review removed the files
+    under it, and the first late import failed half way through."""
+    import importlib
+    import pkgutil
+
+    from . import __path__ as _pkg_path
+
+    for info in pkgutil.walk_packages(_pkg_path, __package__ + "."):
+        importlib.import_module(info.name)
+
+
 def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                engines=None, memory_dir=None, mr=None, post=False,
                client=None, title=None, description_file=None,
@@ -2802,6 +2815,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
     exits 3 when another review holds it. ``again`` re-reviews a
     range that already has a reviewed report.
     """
+    _preload_modules()
     if dry_run:
         return _run_review_impl(
             repo=repo, base=base, head=head, full=full,
