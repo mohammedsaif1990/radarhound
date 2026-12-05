@@ -271,9 +271,71 @@ def build_parser():
     return parser
 
 
+def _value_options(parser):
+    """Option strings of ``parser`` that take a value."""
+    out = set()
+    for action in parser._actions:
+        if action.option_strings and action.nargs != 0:
+            out.update(action.option_strings)
+    return out
+
+
+def _takes_value(token, options):
+    """True when ``token`` is one of ``options`` or, as argparse allows,
+    a unique prefix of one (``--tit`` for ``--title``)."""
+    if token in options:
+        return True
+    if not token.startswith("--") or "=" in token:
+        return False
+    return len([name for name in options if name.startswith(token)]) == 1
+
+
+def _shorthand_refs(argv):
+    """``rh review !12`` means ``--mr 12`` and ``rh review PR#7`` or
+    ``#7`` means ``--pr 7`` (#115): the forms GitLab and GitHub print.
+    A value of an option, anything after ``--``, and ``!0`` stay as
+    typed."""
+    import re
+
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser()
+    try:
+        review = parser._subparsers._group_actions[0].choices["review"]
+    except (AttributeError, IndexError, KeyError):
+        return argv
+    top_values = _value_options(parser)
+    start = 0
+    while start < len(argv) and argv[start] != "review":
+        token = argv[start]
+        if not token.startswith("-"):
+            return argv     # another command
+        start += 2 if _takes_value(token, top_values) else 1
+    if start >= len(argv):
+        return argv
+    takes_value = _value_options(review)
+    out = argv[:start + 1]
+    rest = argv[start + 1:]
+    for index, token in enumerate(rest):
+        if token == "--":
+            out += rest[index:]
+            break
+        if out[-1] != "review" and _takes_value(out[-1], takes_value):
+            out.append(token)
+            continue
+        mr = re.fullmatch(r"!([1-9]\d*)", token)
+        pr = re.fullmatch(r"(?:PR)?#([1-9]\d*)", token, re.IGNORECASE)
+        if mr:
+            out += ["--mr", mr.group(1)]
+        elif pr:
+            out += ["--pr", pr.group(1)]
+        else:
+            out.append(token)
+    return out
+
+
 def main(argv=None):
     """Entry point (``rh`` console script). Returns an exit code."""
-    args = build_parser().parse_args(argv)
+    args = build_parser().parse_args(_shorthand_refs(argv))
     memory_dir = getattr(args, "memory_dir", None)
     if memory_dir == ".radarhound/memory":
         pass

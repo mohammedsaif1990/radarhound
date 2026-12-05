@@ -110,6 +110,7 @@ rh review --pr 42              # review GitHub pull request 42 (fetches it if ne
 rh review --pr 42 --post       # ...and post the review as one comment on the PR
 rh review --pr 42 --post --scope latest   # after a push: a new comment, only if it found something
 rh review --mr 123             # review GitLab merge request 123
+rh review '!123'               # the same; '#42' or PR#42 means --pr 42 (quote them in a shell)
 rh follow --source origin --branch my-branch   # review every new push
 rh feedback <fingerprint> decline --reason "by design"
 rh page                        # an HTML page of every option and the recent runs

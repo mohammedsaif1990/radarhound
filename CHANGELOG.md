@@ -6,6 +6,12 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `rh review !123` means `--mr 123`, and `#42` or `PR#42` means `--pr 42`:
+  the forms GitLab and GitHub print. Before, `!123` was refused as an
+  unknown argument with no hint (#115).
+
 ### Fixed
 
 - A finding carried into an incremental review's Still open said only
