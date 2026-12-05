@@ -771,16 +771,52 @@ def _resolve_hunt_engines(cfg, entries):
     return usable, tried
 
 
+def _engines_without_canary(cfg, entries):
+    """The engines this config uses (hunt, verify, ask, triage,
+    classifier, distill, with blanks resolved as a review resolves them)
+    that would not pass the canary gate, in that order (#122): one
+    `rh canary` command checks them all. A tools-off hunt engine is left
+    out: no canary makes it hunt."""
+    from . import canary as canary_mod
+
+    hunt = list(getattr(cfg, "hunt_engines", None) or [])
+    names = canary_mod.configured_engines(cfg)
+    distill = (getattr(cfg, "distill_engine", "") or
+               canary_mod.engine_for_key(
+                   "verify_engine", getattr(cfg, "verify_engine", "")))
+    if distill and distill not in names:
+        names.append(distill)
+    missing = []
+    for name in names:
+        if name == "fake":
+            continue
+        spec = _spec_for(cfg, name)
+        tools_off = spec is not None and spec.get("tools", "readonly") == "none"
+        if name in hunt and tools_off and name not in names[len(hunt):]:
+            continue
+        need_find = name in hunt and not tools_off
+        try:
+            ok, _message = canary_mod.engine_ok(
+                entries, name, "review", need_find, cfg=cfg)
+        except Exception:
+            ok = False
+        if not ok:
+            missing.append(name)
+    return missing
+
+
 def _pick_hunt_engine(cfg, entries, injected):
     """First hunt engine usable tools-on with a passing canary."""
     usable, tried = _resolve_hunt_engines(cfg, entries)
     if usable:
         return usable[0]
     if tried:
+        missing = _engines_without_canary(cfg, entries) or list(tried)
         _fail(
-            "no hunt engine with a passing canary (tried: %s); "
-            "run `rh canary <engine>` for one of them first"
-            % ", ".join(tried)
+            "no hunt engine with a passing canary (tried: %s); run "
+            "`rh canary %s` first: it checks every engine this config "
+            "uses that has not passed yet"
+            % (", ".join(tried), " ".join(missing))
         )
     _fail("no hunt engines configured; set hunt_engines")
 

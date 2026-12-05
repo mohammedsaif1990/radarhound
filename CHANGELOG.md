@@ -13,6 +13,11 @@ change behaviour.
   pre-existing (outside this change), and, when its file changed in the
   range but it was not raised again, says it may be fixed and that a full
   review re-checks it (#119).
+- The first review in a new clone stopped with "run `rh canary <engine>`
+  for one of them", so people checked the hunt engine only and the next
+  review quietly ran ask and triage on a fallback. The message now gives
+  one command for every engine the config uses that has not passed yet,
+  for example `rh canary claude claude-opus` (#122).
 
 ## [0.1.8] - 2026-12-05
 
