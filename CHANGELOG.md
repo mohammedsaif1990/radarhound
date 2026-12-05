@@ -18,6 +18,11 @@ change behaviour.
   review quietly ran ask and triage on a fallback. The message now gives
   one command for every engine the config uses that has not passed yet,
   for example `rh canary claude claude-opus` (#122).
+- The `Proposed:` line counts code findings only, so a report with
+  grouped, pre-existing or test findings seemed to have fewer than its
+  JSON held. A `Findings:` line under it now adds up to every finding:
+  code (and how many of them are pre-existing), tests and docs, and
+  those grouped with another finding (#123).
 
 ## [0.1.8] - 2026-12-05
 
