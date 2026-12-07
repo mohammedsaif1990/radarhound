@@ -11,6 +11,11 @@ change behaviour.
 - `rh feedback` on a finding that covers others ended with the hint
   about `--own`, so a reader of the last line could not tell the verdict
   was recorded. The "recorded ..." line now comes first and again last (#162).
+- A finding the verifier left UNSURE still said "fix now" and
+  "introduced" in its `Call:` line and counted as a fix now, though the
+  doubt was often the very premise of "introduced". It now says
+  "check first" and "introduced?", and is not counted as a fix now
+  (#163).
 
 ## [0.1.12] - 2026-12-07
 

@@ -277,10 +277,18 @@ def _call_line(finding):
         visible = finding.get("visible")
     except Exception:
         visible = None
+    unsure = _is_unsure(finding)
     if call:
-        parts.append(str(call))
+        # #163: an UNSURE finding is not a "fix now": the verifier doubts
+        # it, so the call is to check it first.
+        parts.append("check first" if unsure and call == "fix now"
+                     else str(call))
     if cost:
         parts.append(str(cost))
+    if unsure and origin in ("introduced", "worsened"):
+        # The verifier's doubt is often the very premise of "introduced"
+        # (that the old code handled the case): show it as a question.
+        origin = origin + "?"
     if origin:
         try:
             corrected = finding.get("origin_corrected")
@@ -297,7 +305,8 @@ def _call_line(finding):
             # (#96).
             parts.append("%s (the verifier said %s; corrected: %s)"
                          % (origin, was, corrected))
-        elif origin in ("introduced", "worsened") and cause and cause != "none":
+        elif (origin.rstrip("?") in ("introduced", "worsened") and cause
+              and cause != "none"):
             parts.append("%s (cause %s)" % (origin, cause))
         elif (origin == "pre-existing" and finding.get("origin_base")
               and _head_is_preexisting(finding)):
@@ -328,8 +337,18 @@ def _call_line(finding):
     return "Call: %s" % " · ".join(parts)
 
 
+def _is_unsure(finding):
+    """Whether the verifier left ``finding`` UNSURE."""
+    try:
+        return bool(finding.get("verdict") == "UNSURE"
+                    or finding.get("unsure"))
+    except Exception:
+        return False
+
+
 def _proposed_counts(blocks):
-    """Count ``call`` values over the shown code blocks."""
+    """Count ``call`` values over the shown code blocks. An UNSURE
+    "fix now" is shown as "check first" and not counted as one (#163)."""
     fix_now = 0
     lean = 0
     separate = 0
@@ -339,7 +358,8 @@ def _proposed_counts(blocks):
         except Exception:
             call = None
         if call == "fix now":
-            fix_now += 1
+            if not _is_unsure(finding):
+                fix_now += 1
         elif call == "lean":
             lean += 1
         elif call == "separate task":
