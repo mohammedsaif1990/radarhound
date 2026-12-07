@@ -210,6 +210,19 @@ class GroupVerdictCliTest(GroupVerdictTest):
         self.assertTrue(out.strip().splitlines()[-1].startswith(
             "recorded decline for head"), out)
 
+    def test_an_update_and_a_repeat_end_with_what_happened(self):
+        # #169 review: the "updated" and "already" lines come last too.
+        self._cli(["feedback", "head", "accept"])
+        code, out, err = self._cli(["feedback", "head", "fixed"])
+        self.assertEqual(code, 0, err)
+        lines = out.strip().splitlines()
+        self.assertTrue(lines[0].startswith("updated head to fixed"), out)
+        self.assertEqual(lines[-1], lines[0])
+        code, out, err = self._cli(["feedback", "head", "fixed"])
+        self.assertEqual(code, 0, err)
+        lines = out.strip().splitlines()
+        self.assertTrue(lines[-1].startswith("head is already fixed"), out)
+
     def test_own_with_miss_is_refused(self):
         code, _out, err = self._cli(["feedback", "--miss", "--file", "a.py",
                                      "--title", "x", "--own"])
