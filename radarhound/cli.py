@@ -381,7 +381,8 @@ def main(argv=None):
             raise
         print("radarhound: part of radarhound could not be loaded (%s); "
               "it was probably upgraded or reinstalled while `rh %s` ran. "
-              "Run it again." % (exc, command or "..."), file=sys.stderr)
+              "Run it again; if it fails the same way, reinstall radarhound."
+              % (exc, command or "..."), file=sys.stderr)
         # Its own exit code (#173): not a refusal or a git error, so a
         # job runner can tell it apart and run it again.
         return EXIT_CHANGED_UNDER_IT

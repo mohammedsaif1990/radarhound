@@ -32,8 +32,9 @@ Useful flags:
 
 Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error,
 3 an engine has no passing canary or another review is already running, 5
-radarhound was upgraded or reinstalled while it ran (run it again once). On
-any other non-zero exit, report what it printed and stop.
+radarhound was upgraded or reinstalled while it ran (run it again once; if it
+exits 5 again, the install is broken: report that it needs reinstalling and
+stop). On any other non-zero exit, report what it printed and stop.
 
 ## 2. Present the findings
 

@@ -54,7 +54,8 @@ class PreloadTest(unittest.TestCase):
                     code = cli.main(argv)
             self.assertEqual(code, 5)
             self.assertIn("probably upgraded or reinstalled while `rh %s` "
-                          "ran. Run it again." % argv[0], err.getvalue())
+                          "ran. Run it again; if it fails the same way, reinstall radarhound."
+                          % argv[0], err.getvalue())
 
     def test_a_missing_package_file_says_run_it_again(self):
         package = Path(cli.__file__).resolve().parent
@@ -64,7 +65,7 @@ class PreloadTest(unittest.TestCase):
         with mock.patch.object(cli, "_main", side_effect=missing):
             with redirect_stderr(err):
                 self.assertEqual(cli.main(["review"]), 5)
-        self.assertIn("Run it again.", err.getvalue())
+        self.assertIn("Run it again; if it fails the same way", err.getvalue())
         other = FileNotFoundError(2, "No such file", "/elsewhere/x")
         with mock.patch.object(cli, "_main", side_effect=other):
             with self.assertRaises(FileNotFoundError):
@@ -78,9 +79,13 @@ class BundledTest(unittest.TestCase):
     def test_preload_reads_every_shipped_file(self):
         from radarhound import bundled
         names = {p.name for p in bundled.DIR.iterdir() if p.is_file()}
-        self.assertGreaterEqual(bundled.preload(), len(names))
+        bundled._TEXT.clear()
+        self.assertEqual(bundled.preload(), len(names))
         self.assertIn("hunt_prefix.md", names)
-        self.assertTrue(set(names) <= set(bundled._TEXT))
+        self.assertEqual(set(bundled._TEXT), names)
+        for name in names:
+            self.assertEqual(bundled._TEXT[name],
+                             (bundled.DIR / name).read_text(encoding="utf-8"))
 
     def test_a_preloaded_prompt_survives_its_file_going_away(self):
         from radarhound import bundled

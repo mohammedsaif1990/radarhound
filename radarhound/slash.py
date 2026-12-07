@@ -106,7 +106,8 @@ def _review_body(cmd_line, limit):
         "(1 incomplete or failed calls, 2 refused or git error, 3 an engine "
         "has no passing canary or another review is already running, 5 "
         "radarhound was upgraded or reinstalled while it ran: run it again "
-        "once).",
+        "once, and if it exits 5 again, report that radarhound needs "
+        "reinstalling).",
         "",
         "Otherwise the last line it prints is the path of the report "
         "(a .md file). Read that file, then tell the user:",
