@@ -6,6 +6,13 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Use the arrow keys to choose an agent in `rh setup` on supported terminals.
+  The whole list stays on screen, each agent marked found or not found, and
+  a `>` marks the highlighted one. The numbered prompt is still available
+  when arrow-key input is unavailable.
+
 ## [0.1.12] - 2026-12-07
 
 ### Fixed

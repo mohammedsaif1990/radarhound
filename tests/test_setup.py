@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -200,6 +201,152 @@ class SetupTest(unittest.TestCase):
                          "codex")
         self.assertEqual(setup_mod.choose_agent(out, ["opencode"], lambda _p: ""), "opencode")
         self.assertEqual(setup_mod.choose_agent(out, [], lambda _p: ""), "none")
+
+    def test_terminal_chooser_uses_arrows_and_enter_or_defaults_on_eof(self):
+        for final_key, selected in (("enter", "codex"), ("eof", "claude-code")):
+            with self.subTest(final_key=final_key):
+                stream = _Stream()
+                stream.isatty = lambda: True
+                stdin = _Stream("1\n")
+                stdin.isatty = lambda: True
+                out = setup_mod._Out(stream, False, False)
+                keys = iter(["down", "", "down", "up", final_key])
+                with (
+                    mock.patch.object(sys, "stdin", stdin),
+                    mock.patch.dict(os.environ, {"TERM": "xterm"}),
+                    contextlib.redirect_stdout(stream),
+                    mock.patch.object(
+                        setup_mod, "_terminal_keys",
+                        return_value=contextlib.nullcontext(lambda: next(keys)),
+                    ),
+                ):
+                    self.assertEqual(setup_mod.choose_agent(out, ["claude-code"]), selected)
+                self.assertIn("Up/Down", stream.getvalue())
+                self.assertIn("> Codex", stream.getvalue())
+                self.assertNotIn("Choose 1-4", stream.getvalue())
+
+    def test_posix_escape_does_not_swallow_enter(self):
+        for keys in ([b"\x1b", b"\r"], [b"\x1b", b"[", b"\n"]):
+            with self.subTest(keys=keys):
+                with mock.patch.object(os, "read", side_effect=keys), \
+                        mock.patch("select.select", return_value=([0], [], [])):
+                    self.assertEqual(setup_mod._posix_key(0, lambda: b"\x04"), "enter")
+
+    def test_posix_key_distinguishes_configured_and_disabled_eof(self):
+        with mock.patch.object(os, "read", side_effect=[b"\x07", b"\x04", b""]):
+            self.assertEqual(setup_mod._posix_key(0, lambda: b"\x07"), "eof")
+            self.assertEqual(setup_mod._posix_key(0, lambda: None), "")
+            self.assertEqual(setup_mod._posix_key(0, lambda: None), "eof")
+
+    def test_terminal_chooser_falls_back_when_key_input_is_unavailable(self):
+        stream = _Stream()
+        stream.isatty = lambda: True
+        stdin = _Stream("3\n")
+        stdin.isatty = lambda: True
+        out = setup_mod._Out(stream, False, False)
+        with (
+            mock.patch.object(sys, "stdin", stdin),
+            mock.patch.dict(os.environ, {"TERM": "xterm"}),
+            contextlib.redirect_stdout(stream),
+            mock.patch.object(
+                setup_mod, "_terminal_keys", side_effect=OSError,
+            ),
+        ):
+            self.assertEqual(setup_mod.choose_agent(out, ["claude-code"]), "opencode")
+        self.assertIn("3. OpenCode", stream.getvalue())
+
+    def test_windows_console_keys(self):
+        keys = iter(["\x00", "H", "\xe0", "P", "\xe0", "K", "\r"])
+        self.assertEqual([setup_mod._windows_key(keys.__next__) for _ in range(4)],
+                         ["up", "down", "", "enter"])
+
+    def test_windows_ctrl_z_is_eof(self):
+        keys = iter(["\x1a"])
+        self.assertEqual(setup_mod._windows_key(keys.__next__), "eof")
+
+    def _choose_with_keys(self, read_key, found=("claude-code",), columns=80):
+        stream = _Stream()
+        stream.isatty = lambda: True
+        stdin = _Stream()
+        stdin.isatty = lambda: True
+        out = setup_mod._Out(stream, False, False)
+        with (
+            mock.patch.object(sys, "stdin", stdin),
+            mock.patch.dict(os.environ, {"TERM": "xterm"}),
+            mock.patch.object(shutil, "get_terminal_size",
+                              return_value=os.terminal_size((columns, 24))),
+            mock.patch.object(
+                setup_mod, "_terminal_keys",
+                return_value=contextlib.nullcontext(read_key),
+            ),
+        ):
+            selected = setup_mod.choose_agent(out, list(found))
+        text = stream.getvalue()
+        self.assertNotIn("Choose 1-4", text)
+        hint = "  Use Up/Down to choose and Enter to select.\n"
+        # What follows the hint is the list and its redraws.
+        return selected, text[text.index(hint) + len(hint):]
+
+    def test_terminal_chooser_shows_every_agent_and_moves_the_marker(self):
+        keys = iter(["down", "down", "enter"])
+        selected, body = self._choose_with_keys(lambda: next(keys))
+        self.assertEqual(selected, "opencode")
+        frames = body.split("\x1b[4A")
+        self.assertEqual(len(frames), 3)
+        expected_states = ["(found)", "(not found)", "(not found)", "(terminal only)"]
+        labels = ["Claude Code", "Codex", "OpenCode (Muse)", "None"]
+        for marked, frame in enumerate(frames):
+            rows = [row for row in frame.split("\n") if row]
+            self.assertEqual(len(rows), 4, frame)
+            for number, row in enumerate(rows):
+                row = row.replace("\r\x1b[2K", "")
+                self.assertIn(labels[number], row)
+                self.assertTrue(row.endswith(expected_states[number]), row)
+                self.assertEqual(row.startswith("  > "), number == marked, row)
+        self.assertTrue(body.endswith("(terminal only)\n"))
+
+    def test_terminal_chooser_redraws_exactly_its_rows_in_place(self):
+        keys = iter(["down", "up", "", "eof"])
+        selected, body = self._choose_with_keys(lambda: next(keys), found=[])
+        self.assertEqual(selected, "none")
+        # The first draw starts where the cursor is; each redraw moves up the
+        # four rows it drew and rewrites them, so nothing is left behind.
+        self.assertTrue(body.startswith("\r\x1b[2K    Claude Code"), body)
+        self.assertEqual(body.count("\x1b[4A"), 3)
+        self.assertNotRegex(body, r"\x1b\[(?!4A|2K)")
+        self.assertEqual(body.count("\x1b[2K"), 16)
+        self.assertEqual(body.count("\n"), 16)
+        self.assertTrue(body.endswith("\n"))
+
+    def test_terminal_chooser_draws_a_fresh_list_after_a_resume(self):
+        reader = setup_mod._KeyReader(None)
+        keys = iter(["down", "enter"])
+
+        def read():
+            reader.resumed = True
+            return next(keys)
+
+        reader._read = read
+        selected, body = self._choose_with_keys(reader)
+        self.assertEqual(selected, "codex")
+        self.assertNotIn("\x1b[4A", body)
+        self.assertEqual(body.count("\n"), 8)
+        self.assertIn("  > Codex", body)
+
+    def test_terminal_chooser_rows_never_wrap(self):
+        keys = iter(["enter"])
+        _selected, body = self._choose_with_keys(lambda: next(keys), columns=20)
+        rows = [row.replace("\r\x1b[2K", "") for row in body.split("\n") if row]
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(len(row) <= 19 for row in rows), rows)
+
+    def test_terminal_chooser_ctrl_z_on_windows_picks_the_default(self):
+        keys = iter(["\xe0", "P", "\xe0", "P", "\x1a"])
+        reader = setup_mod._KeyReader(lambda: setup_mod._windows_key(keys.__next__))
+        selected, body = self._choose_with_keys(reader, found=["codex"])
+        self.assertEqual(selected, "codex")
+        # The marker reached None before Ctrl+Z took the default instead.
+        self.assertTrue(body.endswith("  > None               (terminal only)\n"), body)
 
     def test_outside_a_git_repo_it_refuses(self):
         outside = Path(tempfile.mkdtemp(prefix="rh-test-nogit-")).resolve()

@@ -10,10 +10,14 @@ themselves is kept back unless a step fails.
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
+import os
 import shlex
 import shutil
+import signal
 import sys
+import threading
 from pathlib import Path
 
 from . import banner
@@ -76,16 +80,234 @@ def detect_agents():
     return [key for key, _label, prog, _dirs in AGENTS if shutil.which(prog)]
 
 
+def _windows_key(getwch):
+    key = getwch()
+    if key in ("\x00", "\xe0"):
+        return {"H": "up", "P": "down"}.get(getwch(), "")
+    if key == "\x03":
+        raise KeyboardInterrupt
+    if key == "\x1a":
+        # Ctrl+Z is the console's EOF key: take the default, as on POSIX.
+        return "eof"
+    return "enter" if key == "\r" else ""
+
+
+def _posix_key(fd, get_eof_key):
+    import select
+
+    key = os.read(fd, 1)
+    if key == b"\x1b" and select.select([fd], [], [], 0.1)[0]:
+        key = os.read(fd, 1)
+        if key in (b"[", b"O") and select.select([fd], [], [], 0.1)[0]:
+            key = os.read(fd, 1)
+            if key in (b"A", b"B"):
+                return "up" if key == b"A" else "down"
+    # An incomplete escape can end with an ordinary key, including Enter.
+    # A suspended read can finish after the terminal EOF key changes.
+    if not key or key == get_eof_key():
+        return "eof"
+    return "enter" if key in (b"\r", b"\n") else ""
+
+
+class _TerminalRestoreError(RuntimeError):
+    pass
+
+
+class _KeyReader:
+    """Call to read one key. ``resumed`` turns true after a job-control stop."""
+
+    def __init__(self, read):
+        self._read = read
+        self.resumed = False
+
+    def __call__(self):
+        return self._read()
+
+
+def _restore_terminal(fd, previous):
+    import termios
+
+    while True:
+        try:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
+            return
+        except (termios.error, OSError) as exc:
+            if exc.args[:1] != (errno.EINTR,):
+                raise _TerminalRestoreError(
+                    "could not restore terminal input mode: %s" % exc
+                ) from exc
+
+
+@contextlib.contextmanager
+def _terminal_keys(stream):
+    """Yield a key reader, restoring POSIX terminal settings on exit."""
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
+        mode = wintypes.DWORD()
+        if not ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            raise OSError("stdin is not a Windows console")
+        yield _KeyReader(lambda: _windows_key(msvcrt.getwch))
+        return
+
+    # Python can only install signal handlers from the main thread.
+    if threading.current_thread() is not threading.main_thread():
+        raise OSError("terminal input mode requires the main thread")
+
+    import termios
+    import tty
+
+    fd = stream.fileno()
+    try:
+        previous = eof_key = None
+        guarded = []
+        restore_needed = False
+        reader = _KeyReader(lambda: _posix_key(fd, lambda: eof_key))
+
+        def enter_cbreak(when):
+            nonlocal previous, eof_key, restore_needed
+            # A background job can otherwise change the shell's terminal
+            # modes if SIGTTOU is ignored. An unavailable check also falls back.
+            if os.tcgetpgrp(fd) != os.getpgrp():
+                raise OSError("terminal input requires a foreground process group")
+
+            # The shell can change any tty setting while this job is stopped.
+            previous = termios.tcgetattr(fd)
+            eof_key = previous[6][termios.VEOF]
+            if isinstance(eof_key, int):
+                eof_key = bytes([eof_key])
+            if eof_key[0] == os.fpathconf(fd, "PC_VDISABLE"):
+                eof_key = None
+            restore_needed = True
+            tty.setcbreak(fd, when)
+
+        def restore():
+            nonlocal restore_needed
+            if restore_needed:
+                _restore_terminal(fd, previous)
+                restore_needed = False
+
+        def handle_signal(signum, _frame):
+            resume_cbreak = restore_needed
+            try:
+                try:
+                    restore()
+                except _TerminalRestoreError:
+                    restore()
+            finally:
+                # Preserve the default signal outcome even if the tty is gone
+                # or the first restore attempt failed.
+                signal.signal(signum, signal.SIG_DFL)
+                signal.raise_signal(signum)
+
+            # The default SIGTSTP action returns here after SIGCONT (or if
+            # job control discards the stop for an orphaned process group).
+            signal.signal(signum, handle_signal)
+            # The shell may have written below the list while this job was
+            # stopped, so the chooser must not redraw over it in place.
+            reader.resumed = True
+            if resume_cbreak:
+                enter_cbreak(termios.TCSANOW)
+
+        try:
+            # Leave inherited custom and ignored dispositions alone.
+            for signum in (signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP, signal.SIGTSTP):
+                if signal.getsignal(signum) == signal.SIG_DFL:
+                    guarded.append(signum)
+                    signal.signal(signum, handle_signal)
+            try:
+                enter_cbreak(termios.TCSAFLUSH)
+                yield reader
+            finally:
+                restore()
+        finally:
+            for signum in guarded:
+                signal.signal(signum, signal.SIG_DFL)
+    except termios.error as exc:
+        raise OSError("could not use terminal input mode") from exc
+
+
+def _choice_rows(choices, index, width, colour):
+    """The chooser's rows, ``>`` on the highlighted one, each under ``width``."""
+    rows = []
+    for row, (label, state) in enumerate(choices):
+        marker = ">" if row == index else " "
+        text = "  %s %-18s %s" % (marker, label, state)
+        if len(text) > width:
+            # A wrapped row would break the count of rows to move up.
+            rows.append(text[:width])
+        else:
+            rows.append("  %s %-18s %s" % (marker, label, banner.dim(state, colour)))
+    return rows
+
+
+def _arrow_choice(out, choices, default_index):
+    """Choose from the whole list with Up/Down, redrawn in place.
+
+    Returns a key from AGENT_KEYS, or None when key input is unavailable.
+    """
+    # The redraw moves the cursor with ANSI escapes.
+    if not banner._enable_windows_vt(out.stream):
+        return None
+    index = default_index
+    try:
+        with _terminal_keys(sys.stdin) as read_key:
+            out.line("  Use Up/Down to choose and Enter to select.")
+            drawn = 0  # rows of the list above the cursor
+            at_line_start = True
+            try:
+                while True:
+                    if getattr(read_key, "resumed", False):
+                        # Draw a fresh list below whatever the shell printed.
+                        read_key.resumed = False
+                        drawn = 0
+                    width = max(1, shutil.get_terminal_size((80, 24)).columns - 1)
+                    rows = _choice_rows(choices, index, width, out.colour)
+                    # Up to the first row, then rewrite each row whole; every
+                    # row ends with a newline, so the cursor ends below the list.
+                    frame = ("\x1b[%dA" % drawn if drawn else "") + "".join(
+                        "\r\x1b[2K%s\n" % row for row in rows)
+                    at_line_start = False
+                    out.stream.write(frame)
+                    out.stream.flush()
+                    at_line_start = True
+                    drawn = len(rows)
+                    key = read_key()
+                    if key == "enter":
+                        return AGENT_KEYS[index]
+                    if key == "eof":
+                        return AGENT_KEYS[default_index]
+                    if key == "up":
+                        index = (index - 1) % len(choices)
+                    elif key == "down":
+                        index = (index + 1) % len(choices)
+            finally:
+                if not at_line_start:
+                    out.line()
+    except (OSError, ImportError, ValueError):
+        return None
+
+
 def choose_agent(out, found, ask=input):
     """Ask which agent the user works in. Returns a key from AGENT_KEYS."""
     default = found[0] if found else "none"
     out.heading("Which coding agent do you work in?")
-    for number, (key, label, prog, _dirs) in enumerate(AGENTS, 1):
-        state = "found" if key in found else "not found"
-        out.line("  %d. %-18s %s" % (number, label, banner.dim("(%s)" % state, out.colour)))
-    out.line("  %d. %-18s %s" % (len(AGENTS) + 1, "None",
-                                   banner.dim("(terminal only)", out.colour)))
-    default_number = AGENT_KEYS.index(default) + 1
+    choices = [(label, "(found)" if key in found else "(not found)")
+               for key, label, _prog, _dirs in AGENTS]
+    choices.append(("None", "(terminal only)"))
+    default_index = AGENT_KEYS.index(default)
+    if (ask is input and sys.stdin.isatty() and out.stream.isatty()
+            and os.environ.get("TERM") != "dumb"):
+        selected = _arrow_choice(out, choices, default_index)
+        if selected is not None:
+            return selected
+
+    for number, (label, state) in enumerate(choices, 1):
+        out.line("  %d. %-18s %s" % (number, label, banner.dim(state, out.colour)))
+    default_number = default_index + 1
     while True:
         try:
             answer = ask("Choose 1-%d [%d]: " % (len(AGENT_KEYS), default_number))
@@ -205,7 +427,11 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     interactive = not yes and _is_tty()
     found = detect_agents()
     if agent is None:
-        agent = choose_agent(out, found, ask) if interactive else (found[0] if found else "none")
+        try:
+            agent = choose_agent(out, found, ask) if interactive else (found[0] if found else "none")
+        except _TerminalRestoreError as exc:
+            out.bad(str(exc))
+            return 2
         out.line()
     label = dict((key, lab) for key, lab, _p, _d in AGENTS).get(agent, "None")
     out.heading("Setting up Radarhound for %s" % label)
