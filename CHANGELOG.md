@@ -16,6 +16,10 @@ change behaviour.
   doubt was often the very premise of "introduced". It now says
   "check first" and "introduced?", and is not counted as a fix now
   (#163).
+- A serious doc or test finding was headed "Major" in the report but
+  "Major (docs)" in Record your verdicts. Both now carry the same notes.
+  A finding with no file location or evidence now says so instead of
+  printing an empty line (#164).
 
 ## [0.1.12] - 2026-12-07
 

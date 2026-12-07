@@ -175,6 +175,12 @@ def _verdict_label(finding):
         label = str(_shown_severity(finding) or finding.get("severity") or "")
     except Exception:
         label = str(finding.get("severity") or "")
+    return label + _label_notes(finding)
+
+
+def _label_notes(finding):
+    """`` (docs)``, `` (tests, pre-existing)`` or "": the notes a finding's
+    heading and its verdict line both carry (#164)."""
     notes = []
     kind = finding.get("kind")
     if kind == "test":
@@ -183,9 +189,7 @@ def _verdict_label(finding):
         notes.append("docs")
     if _head_is_preexisting(finding):
         notes.append("pre-existing")
-    if notes:
-        label += " (%s)" % ", ".join(notes)
-    return label
+    return " (%s)" % ", ".join(notes) if notes else ""
 
 
 def _head_is_preexisting(finding):
@@ -1123,9 +1127,9 @@ def render_markdown(payload, chunks, scope):
 
     def _render_block(severity_label, finding):
         is_code = _is_code_finding(finding)
-        title_suffix = ""
-        if not is_code and _head_is_preexisting(finding):
-            title_suffix = " (pre-existing)"
+        # The heading carries the same notes as the verdict line (#164);
+        # a code finding's section already says it is pre-existing.
+        title_suffix = "" if is_code else _label_notes(finding)
         if _report_mode == "hound" and (
                 finding.get("verdict") == "UNSURE"
                 or finding.get("unsure")):
@@ -1158,20 +1162,25 @@ def render_markdown(payload, chunks, scope):
             _sites_suffix,
         ))
         lines.append("")
-        lines.append("%s:%s-%s" % (
-            finding.get("file", ""),
-            finding.get("line_start", ""),
-            finding.get("line_end", ""),
-        ))
+        if finding.get("file"):
+            lines.append("%s:%s-%s" % (
+                finding.get("file", ""),
+                finding.get("line_start", ""),
+                finding.get("line_end", ""),
+            ))
+        else:
+            # #164: say so rather than print ":-" or nothing.
+            lines.append("(no file location)")
         lines.append("")
         lines.append(str(finding.get("body", "")))
         lines.append("")
         lines.append("Trigger: %s" % finding.get("trigger", ""))
         lines.append("")
-        lines.append("Evidence: %s" % ", ".join(
-            finding.get("evidence", "") if isinstance(
-                finding.get("evidence"), list)
-            else [str(finding.get("evidence"))]))
+        _evidence = finding.get("evidence")
+        _evidence = ([str(item) for item in _evidence if item]
+                     if isinstance(_evidence, list)
+                     else ([str(_evidence)] if _evidence else []))
+        lines.append("Evidence: %s" % (", ".join(_evidence) or "(none)"))
         _bad_cites = bad_cites_line(finding)
         if _bad_cites:
             lines.append(_bad_cites)

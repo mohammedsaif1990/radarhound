@@ -166,7 +166,7 @@ class PreExistingHeadingsTest(unittest.TestCase):
                          "(none)")
         pre = _section(text, "## Pre-existing (not from this change)",
                        "## Tests and docs")
-        self.assertIn("### Major: Old cleanup leak (pre-existing)", pre)
+        self.assertIn("### Major: Old cleanup leak (tests, pre-existing)", pre)
 
 
 if __name__ == "__main__":
