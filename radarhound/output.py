@@ -178,6 +178,19 @@ def _verdict_label(finding):
     return label + _label_notes(finding)
 
 
+def _where(finding):
+    """``file:line`` for a list entry, ``file`` with no line, or "no file
+    location" (#171 review): never a bare ``:`` or ``:0``."""
+    try:
+        path = finding.get("file") or ""
+        line = finding.get("line_start") or ""
+    except Exception:
+        return "no file location"
+    if not path:
+        return "no file location"
+    return "%s:%s" % (path, line) if line else str(path)
+
+
 def _label_notes(finding):
     """`` (docs)``, `` (tests, pre-existing)`` or "": the notes a finding's
     heading and its verdict line both carry (#164)."""
@@ -289,7 +302,9 @@ def _call_line(finding):
                      else str(call))
     if cost:
         parts.append(str(cost))
-    if unsure and origin in ("introduced", "worsened"):
+    if (unsure and origin in ("introduced", "worsened")
+            and not finding.get("origin_corrected")):
+        # An origin the diff corrected is not in doubt (#170 review).
         # The verifier's doubt is often the very premise of "introduced"
         # (that the old code handled the case): show it as a question.
         origin = origin + "?"
@@ -1349,9 +1364,9 @@ def render_markdown(payload, chunks, scope):
         except Exception:
             _repeat_pre = []
         for finding in _new_pre:
-            lines.append("- %s: %s (%s:%s)" % (
+            lines.append("- %s: %s (%s)" % (
                 _shown_severity(finding), finding.get("title", ""),
-                finding.get("file", ""), finding.get("line_start", ""),
+                _where(finding),
             ))
         if _repeat_pre:
             try:
@@ -1407,10 +1422,9 @@ def render_markdown(payload, chunks, scope):
                 _td_count = len(finding.get("also") or [])
             except TypeError:
                 _td_count = 0
-            _td_line = "- %s %s:%s %s" % (
+            _td_line = "- %s %s %s" % (
                 _td_sev,
-                finding.get("file", ""),
-                finding.get("line_start", ""),
+                _where(finding),
                 finding.get("title", ""),
             )
             if _td_count:
@@ -1427,10 +1441,9 @@ def render_markdown(payload, chunks, scope):
                     _doc_count = len(finding.get("also") or [])
                 except TypeError:
                     _doc_count = 0
-                _doc_line = "  - %s %s:%s %s" % (
+                _doc_line = "  - %s %s %s" % (
                     _doc_sev,
-                    finding.get("file", ""),
-                    finding.get("line_start", ""),
+                    _where(finding),
                     finding.get("title", ""),
                 )
                 if _doc_count:
@@ -1445,16 +1458,14 @@ def render_markdown(payload, chunks, scope):
     _carried = list(payload.get("carried") or [])
     if _still or _carried:
         for finding in _still:
-            lines.append("- %s (%s:%s)" % (
+            lines.append("- %s (%s)" % (
                 finding.get("title", ""),
-                finding.get("file", ""),
-                finding.get("line_start", ""),
+                _where(finding),
             ))
         for finding in _carried:
-            lines.append("- %s (%s:%s) (%s)" % (
+            lines.append("- %s (%s) (%s)" % (
                 finding.get("title", ""),
-                finding.get("file", ""),
-                finding.get("line_start", ""),
+                _where(finding),
                 carried_note(finding),
             ))
     else:
@@ -1486,10 +1497,9 @@ def render_markdown(payload, chunks, scope):
     _tracked = list(payload.get("tracked") or [])
     if _tracked:
         for finding in _tracked:
-            _line = "- %s (%s:%s) -> backlog %s" % (
+            _line = "- %s (%s) -> backlog %s" % (
                 finding.get("title", ""),
-                finding.get("file", ""),
-                finding.get("line_start", ""),
+                _where(finding),
                 finding.get("tracked_row", ""),
             )
             try:
@@ -1533,17 +1543,15 @@ def render_markdown(payload, chunks, scope):
                 for _entry in _entries:
                     if not isinstance(_entry, dict):
                         continue
-                    lines.append("- %s (%s:%s) reverses %s" % (
+                    lines.append("- %s (%s) reverses %s" % (
                         finding.get("title", ""),
-                        finding.get("file", ""),
-                        finding.get("line_start", ""),
+                        _where(finding),
                         _entry.get("fp", ""),
                     ))
             else:
-                lines.append("- %s (%s:%s) reverses %s" % (
+                lines.append("- %s (%s) reverses %s" % (
                     finding.get("title", ""),
-                    finding.get("file", ""),
-                    finding.get("line_start", ""),
+                    _where(finding),
                     "",
                 ))
     else:
@@ -1553,10 +1561,9 @@ def render_markdown(payload, chunks, scope):
     lines.append("")
     if payload["suppressed"]:
         for finding in payload["suppressed"]:
-            _line = "- %s (%s:%s)" % (
+            _line = "- %s (%s)" % (
                 finding.get("title", ""),
-                finding.get("file", ""),
-                finding.get("line_start", ""),
+                _where(finding),
             )
             _earlier = finding.get("repeat_of_declined")
             if isinstance(_earlier, dict):
@@ -1577,10 +1584,9 @@ def render_markdown(payload, chunks, scope):
         for entry in payload["refuted"]:
             finding = entry.get("finding", entry)
             reason = entry.get("reason", "")
-            lines.append("- %s (%s:%s): %s" % (
+            lines.append("- %s (%s): %s" % (
                 finding.get("title", ""),
-                finding.get("file", ""),
-                finding.get("line_start", ""),
+                _where(finding),
                 reason,
             ))
     else:
@@ -1644,11 +1650,10 @@ def render_markdown(payload, chunks, scope):
                            if _grouped else []):
                 # A member can still get its own verdict, which overrides
                 # the group's for that one.
-                lines.append("#   covers %s  %s: %s (%s:%s)" % (
+                lines.append("#   covers %s  %s: %s (%s)" % (
                     _one_line(member.get("fp", "")), _verdict_label(member),
                     _one_line(member.get("title", "")),
-                    _one_line(member.get("file", "")),
-                    _one_line(member.get("line_start", ""))))
+                    _one_line(_where(member))))
         if any(_members.values()):
             # #135: a group can join findings the reader sees as two
             # defects; say how to judge one of them apart.
