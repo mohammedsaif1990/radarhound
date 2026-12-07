@@ -188,6 +188,10 @@ class GroupVerdictCliTest(GroupVerdictTest):
         self.assertEqual(code, 0, err)
         self.assertIn("also accept: m1 a.py:? m1", out)
         self.assertIn("--own", out)
+        # #162: the first and the last line say what was recorded.
+        lines = out.strip().splitlines()
+        self.assertTrue(lines[0].startswith("recorded accept for head"), out)
+        self.assertEqual(lines[-1], lines[0])
         code, out, err = self._cli(["feedback", "m1", "accept"])
         self.assertEqual(code, 0, err)
         self.assertIn("m1 is already accepted through its group head head "
@@ -203,6 +207,8 @@ class GroupVerdictCliTest(GroupVerdictTest):
         self.assertEqual(code, 0, err)
         self.assertIn("2 findings its group verdict covered are open again "
                       "and need a verdict: m1, m2", out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith(
+            "recorded decline for head"), out)
 
     def test_own_with_miss_is_refused(self):
         code, _out, err = self._cli(["feedback", "--miss", "--file", "a.py",

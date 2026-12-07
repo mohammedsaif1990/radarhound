@@ -6,6 +6,12 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- `rh feedback` on a finding that covers others ended with the hint
+  about `--own`, so a reader of the last line could not tell the verdict
+  was recorded. The "recorded ..." line now comes first and again last (#162).
+
 ## [0.1.12] - 2026-12-07
 
 ### Fixed

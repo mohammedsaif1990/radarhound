@@ -646,16 +646,17 @@ def _main_feedback(args, memory_dir=None):
     moved_text = (" (and the %d similar finding%s in its group)"
                   % (moved, "" if moved == 1 else "s")) if moved else ""
     if already == "same":
-        print("%s is already %s; nothing new recorded%s"
-              % (args.fp, item.get("status"),
-                 "; it now also covers %d similar finding%s" % (
-                     moved, "" if moved == 1 else "s") if moved else ""))
-        _print_covered(item, args.verb)
+        _print_covered(item, args.verb, "%s is already %s; nothing new "
+                       "recorded%s" % (
+                           args.fp, item.get("status"),
+                           "; it now also covers %d similar finding%s" % (
+                               moved, "" if moved == 1 else "s")
+                           if moved else ""))
         return 0
     if already == "updated":
-        print("updated %s to %s%s (the same kind of verdict; not counted "
-              "again)" % (args.fp, item.get("status"), moved_text))
-        _print_covered(item, args.verb)
+        _print_covered(item, args.verb, "updated %s to %s%s (the same kind "
+                       "of verdict; not counted again)"
+                       % (args.fp, item.get("status"), moved_text))
         return 0
     if item.get("replaces"):
         print("radarhound: this replaces the earlier %s verdict on %s; its "
@@ -667,12 +668,13 @@ def _main_feedback(args, memory_dir=None):
               file=sys.stderr)
     covered = len(item.get("group_members") or [])
     if covered:
-        print("recorded %s for %s and the %d similar finding%s in its group"
-              % (args.verb, args.fp, covered, "" if covered == 1 else "s"))
-        _print_covered(item, args.verb)
+        _print_covered(item, args.verb, "recorded %s for %s and the %d "
+                       "similar finding%s in its group"
+                       % (args.verb, args.fp, covered,
+                          "" if covered == 1 else "s"))
     else:
-        print("recorded %s for %s" % (args.verb, args.fp))
-        _print_covered(item, args.verb)
+        _print_covered(item, args.verb,
+                       "recorded %s for %s" % (args.verb, args.fp))
     return 0
 
 
@@ -959,9 +961,13 @@ def _main_page(args):
     return 0
 
 
-def _print_covered(item, verb):
-    """List the group members a verdict covered, and how to undo one
-    (#135): a group can join findings the reader sees as different."""
+def _print_covered(item, verb, summary):
+    """Print ``summary`` (what was recorded), then the group members a
+    verdict covered and how to undo one (#135): a group can join findings
+    the reader sees as different. When anything follows the summary, it
+    is printed again last, so the last line always says what was
+    recorded (#162)."""
+    print(summary)
     where = item.get("group_members_where") or []
     for member_fp, member_where in where:
         print("  also %s: %s %s" % (verb, member_fp, member_where or ""))
@@ -976,6 +982,8 @@ def _print_covered(item, verb):
                   "is" if len(released) == 1 else "are",
                   "s" if len(released) == 1 else "",
                   ", ".join(released)))
+    if where or released:
+        print(summary)
 
 
 def _main_slash(args):
