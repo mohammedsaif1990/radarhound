@@ -24,9 +24,7 @@ change behaviour.
   with any signal was reviewed as a decision document, so notes and
   prompts produced test and doc findings. Without the classifier only
   documents with strong signals (score 3 or more) are reviewed, and the
-  engine note says how many were left out. A changed document whose lines
-  are nearly all in another changed document is reviewed once, as part of
-  the longer one (#165).
+  engine note says how many were left out (#165).
 
 ## [0.1.12] - 2026-12-07
 

@@ -281,9 +281,7 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(len(engine_calls), 1)
         small_cfg = dataclasses.replace(
             config_mod.default_config(), doc_classify_max_chars=10)
-        # Two different docs: a near-copy is classified once (#165).
-        two = [("a.md", SPEC_TEXT),
-               ("b.md", SPEC_TEXT.replace(chr(10), chr(10) + "b: "))]
+        two = [("a.md", SPEC_TEXT), ("b.md", SPEC_TEXT)]
         engine_calls2 = []
         engine2 = _classifier_engine({"a.md": "decision", "b.md": "decision"}, engine_calls2)
         doctype_mod.decide(two, small_cfg, lambda: engine2)

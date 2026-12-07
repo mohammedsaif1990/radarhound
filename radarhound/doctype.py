@@ -497,42 +497,6 @@ def _parse_answer(answer_text, batch):
     return by_path
 
 
-#: A changed doc whose lines are at least this share of another changed
-#: doc's is a copy of it, reviewed once (#165).
-COPY_SHARE = 0.9
-COPY_MIN_LINES = 5
-
-
-def _drop_copies(pending, verdicts):
-    """Keep one of each set of near-copies among ``pending`` docs (#165):
-    a doc whose non-blank lines are almost all in a longer pending doc is
-    marked prose ("copy of ...") and not classified or reviewed again."""
-    def lines_of(body):
-        return {line.strip() for line in str(body or "").splitlines()
-                if line.strip()}
-    ordered = sorted(pending, key=lambda entry: (-len(lines_of(entry[5])),
-                                                 entry[0]))
-    kept = []
-    kept_lines = []
-    for entry in ordered:
-        own = lines_of(entry[5])
-        original = None
-        if len(own) >= COPY_MIN_LINES:
-            for other, other_lines in zip(kept, kept_lines):
-                if len(own & other_lines) >= COPY_SHARE * len(own):
-                    original = other[0]
-                    break
-        if original is None:
-            kept.append(entry)
-            kept_lines.append(own)
-            continue
-        verdicts[entry[0]] = Verdict(kind="prose", score=entry[3],
-                                     signals=list(entry[4]), by="signals",
-                                     why="copy of %s" % original)
-    order = {entry[0]: index for index, entry in enumerate(pending)}
-    return sorted(kept, key=lambda entry: order[entry[0]])
-
-
 def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doctype", workdir=None):
     """Classify docs; return {path: Verdict}."""
     global LAST_STATUS, LAST_NOTE
@@ -583,8 +547,6 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
             )
         else:
             pending.append((str(doc_path), line_count, excerpt, score, list(sig_names), body))
-    if mode == "auto":
-        pending = _drop_copies(pending, verdicts)
     if mode != "auto" or not pending:
         return verdicts
     batches = _batch_docs(
@@ -738,8 +700,12 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
         for parsed_path, _parsed_lines, _parsed_names, _parsed_excerpt in batch:
             parsed_score, parsed_signals = path_meta.get(parsed_path, (0, []))
             if parsed_path not in parsed:
-                verdicts[parsed_path] = _fail_open(
-                    parsed_score, parsed_signals,
+                # The classifier ran and skipped this doc: review it, as
+                # before, rather than leave it out with no note (#172
+                # review).
+                verdicts[parsed_path] = Verdict(
+                    kind="decision", score=parsed_score,
+                    signals=list(parsed_signals), by="fail-open",
                     why="missing from model answer",
                 )
                 continue

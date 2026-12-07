@@ -647,7 +647,8 @@ def _resolve_classifier_engine(cfg, entries, injected=None, notes=None):
 
     ``classifier_engine`` when its canary passes; otherwise the first hunt
     engine whose canary passes, with a note; otherwise None, and the
-    callers fail open (the change is reviewed, docs count as decisions).
+    callers fail open (the change is reviewed; docs with strong signals
+    count as decisions, the rest as prose, #165).
     Before, a missing canary entry ended the review at once.
     """
     from . import canary as canary_mod
@@ -672,8 +673,8 @@ def _resolve_classifier_engine(cfg, entries, injected=None, notes=None):
             return other
     _engine_fallback(
         notes, "classifier_engine '%s' not usable (%s); no other engine "
-        "passed its canary, so no doc or change was skipped on the "
-        "classifier's advice" % (name, message))
+        "passed its canary, so docs were sorted by their signals alone"
+        % (name, message))
     return None
 
 
@@ -1392,7 +1393,8 @@ def _classify_changed_docs(root, scope, cfg, engines, calls_file, review_id,
             classifier_name = _resolve_classifier_engine(
                 cfg, canary_mod.read_canary(root), engines)
         if classifier_name is None:
-            # doctype.decide fails open: each doc counts as a decision.
+            # doctype.decide fails open: a doc with strong signals counts
+            # as a decision, the rest as prose (#165).
             raise RuntimeError("no classifier engine passed its canary")
         if isinstance(engines, dict) and classifier_name in engines:
             return engines[classifier_name]
@@ -1422,12 +1424,11 @@ def _classify_changed_docs(root, scope, cfg, engines, calls_file, review_id,
                 fallback_score, fallback_names = doctype_mod.signals(
                     fallback_path, fallback_body, root)
             except Exception:
-                fallback_score, fallback_names = (0, [])
-            out_fallback[fallback_path] = doctype_mod.Verdict(
-                kind="decision", score=fallback_score,
-                signals=list(fallback_names), by="fail-open",
-                why="classifier unavailable",
-            )
+                # No score: review it rather than guess it is prose.
+                fallback_score, fallback_names = (None, [])
+            # The same rule as doctype.decide's own fail-open (#165).
+            out_fallback[fallback_path] = doctype_mod._fail_open(
+                fallback_score, fallback_names, "classifier unavailable")
         return out_fallback
 
 

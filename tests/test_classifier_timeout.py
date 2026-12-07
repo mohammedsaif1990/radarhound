@@ -32,13 +32,6 @@ It should always reconcile totals.
 """
 
 
-def _doc(name):
-    """DECISION_TEXT with lines of its own, so two docs are not copies
-    of each other (#165)."""
-    return DECISION_TEXT + "".join(
-        "- %s only, line %d" % (name, n) + chr(10) for n in range(4))
-
-
 class _StubEngine:
     """Classifier stub: answers per path, or fails every call (B16)."""
 
@@ -261,7 +254,7 @@ class BreakerDecideTest(unittest.TestCase):
         engine = _StubEngine(name="stubc", answers={
             "a.md": "decision", "b.md": "decision"})
         out = doctype_mod.decide(
-            [("a.md", _doc("a")), ("b.md", _doc("b"))],
+            [("a.md", DECISION_TEXT), ("b.md", DECISION_TEXT)],
             cfg, lambda: engine, calls_file=calls_path)
         self.assertEqual(len(engine.calls), 0)
         self.assertEqual(set(out), {"a.md", "b.md"})
@@ -285,8 +278,8 @@ class BreakerDecideTest(unittest.TestCase):
         engine = _StubEngine(name="stubc", answers={
             "a.md": "decision", "b.md": "decision", "c.md": "decision"})
         out = doctype_mod.decide(
-            [("a.md", _doc("a")), ("b.md", _doc("b")),
-             ("c.md", _doc("c"))],
+            [("a.md", DECISION_TEXT), ("b.md", DECISION_TEXT),
+             ("c.md", DECISION_TEXT)],
             cfg, lambda: engine, calls_file=calls_path)
         self.assertEqual(len(engine.calls), 3)
         self.assertEqual(out["a.md"].by, "model")
@@ -301,8 +294,8 @@ class InRunStopTest(unittest.TestCase):
             config_mod.default_config(), doc_classify_max_chars=10)
         engine = _StubEngine(name="stubc", fail_rc=True)
         out = doctype_mod.decide(
-            [("a.md", _doc("a")), ("b.md", _doc("b")),
-             ("c.md", _doc("c"))],
+            [("a.md", DECISION_TEXT), ("b.md", DECISION_TEXT),
+             ("c.md", DECISION_TEXT)],
             cfg, lambda: engine)
         self.assertEqual(len(engine.calls), 1)
         self.assertEqual(out["a.md"].by, "fail-open")
@@ -322,7 +315,7 @@ class ClassifierNoteTest(unittest.TestCase):
         from radarhound import doctype as doctype_mod
         cfg = dataclasses.replace(
             config_mod.default_config(), doc_classify_max_chars=10)
-        paths = [("%s.md" % name, _doc(name)) for name in "abc"[:docs]]
+        paths = [("%s.md" % name, DECISION_TEXT) for name in "abc"[:docs]]
         doctype_mod.decide(paths, cfg, getter or (lambda: engine),
                            calls_file=calls_file)
         return doctype_mod.LAST_NOTE
