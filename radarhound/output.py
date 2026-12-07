@@ -289,7 +289,9 @@ def _call_line(finding):
                      else str(call))
     if cost:
         parts.append(str(cost))
-    if unsure and origin in ("introduced", "worsened"):
+    if (unsure and origin in ("introduced", "worsened")
+            and not finding.get("origin_corrected")):
+        # An origin the diff corrected is not in doubt (#170 review).
         # The verifier's doubt is often the very premise of "introduced"
         # (that the old code handled the case): show it as a question.
         origin = origin + "?"
