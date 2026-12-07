@@ -8,6 +8,10 @@ change behaviour.
 
 ### Fixed
 
+- An upgrade or reinstall of radarhound while a review ran removed the
+  prompt files it read at each pass, so the review stopped part way with
+  exit 2, the code for a refusal. A review now reads every prompt when it
+  starts, and this case exits 5 (run it again) (#173).
 - `rh feedback` on a finding that covers others ended with the hint
   about `--own`, so a reader of the last line could not tell the verdict
   was recorded. The "recorded ..." line now comes first and again last (#162).

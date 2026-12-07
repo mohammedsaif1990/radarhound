@@ -169,7 +169,7 @@ questions, so run `rh setup` in a terminal.
 | `rh --version` | Print the version and the folder it runs from |
 | `rh page` | Write a page showing every option and the recent runs |
 
-Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error, 3 an engine has no passing canary or another review is already running.
+Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error, 3 an engine has no passing canary or another review is already running, 5 radarhound was upgraded or reinstalled while it ran (run it again).
 
 When the range was already reviewed with the same scope, `rh review` runs
 nothing, says when that review ran, and exits 0; the last line it prints is

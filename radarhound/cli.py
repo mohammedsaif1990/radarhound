@@ -354,6 +354,11 @@ def _command_of(argv):
 LONG_COMMANDS = ("review", "follow", "learn", "eval")
 
 
+#: The exit code when radarhound's own files went missing while it ran
+#: (an upgrade or reinstall), so the run can be retried (#173).
+EXIT_CHANGED_UNDER_IT = 5
+
+
 def main(argv=None):
     """Entry point (``rh`` console script). Returns an exit code.
 
@@ -377,7 +382,9 @@ def main(argv=None):
         print("radarhound: part of radarhound could not be loaded (%s); "
               "it was probably upgraded or reinstalled while `rh %s` ran. "
               "Run it again." % (exc, command or "..."), file=sys.stderr)
-        return 2
+        # Its own exit code (#173): not a refusal or a git error, so a
+        # job runner can tell it apart and run it again.
+        return EXIT_CHANGED_UNDER_IT
 
 
 def _main(argv):

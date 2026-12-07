@@ -159,8 +159,8 @@ def exclude_paths(root, patterns):
 
 
 def skill_text(max_minutes=30):
-    path = Path(__file__).resolve().parent / "resources" / "skill.md"
-    text = path.read_text(encoding="utf-8")
+    from . import bundled
+    text = bundled.text("skill.md")
     return text.replace("{rh}", rh_command()).replace("{max_minutes}", str(max_minutes))
 
 

@@ -218,8 +218,8 @@ ROUTER_B_TASK = "router_b.md"
 
 def load_router_b():
     """Return the shipped ``resources/router_b.md`` prompt text."""
-    path = Path(__file__).resolve().parent / "resources" / ROUTER_B_TASK
-    return path.read_text(encoding="utf-8")
+    from . import bundled
+    return bundled.text(ROUTER_B_TASK)
 
 
 def build_summary(root, scope, cfg):

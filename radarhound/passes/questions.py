@@ -21,20 +21,20 @@ INTRODUCED_ONLY_RULE = (
 
 def load_ask_prefix():
     """Return the shipped ask prompt prefix."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "ask_prefix.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("ask_prefix.md")
 
 
 def load_probe_prefix():
     """Return the shipped probe prompt prefix."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "probe_prefix.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("probe_prefix.md")
 
 
 def load_probe_group_prefix():
     """Return the shipped group probe prompt prefix."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "probe_group_prefix.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("probe_group_prefix.md")
 
 
 def _probe_group_max(cfg):
@@ -192,8 +192,8 @@ def group_probe_questions(kept, max_size, span):
 
 def load_sibling_prefix():
     """Return the shipped sibling prompt prefix."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "sibling_prefix.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("sibling_prefix.md")
 
 
 def _clean_text(text):

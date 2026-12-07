@@ -333,11 +333,10 @@ def load_stop_words():
     global _STOP_CACHE
     if _STOP_CACHE is not None:
         return _STOP_CACHE
-    path = Path(__file__).resolve().parent / "resources" / \
-        "related_stop.txt"
+    from . import bundled
     words = set()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = bundled.text("related_stop.txt")
     except OSError:
         _STOP_CACHE = words
         return words

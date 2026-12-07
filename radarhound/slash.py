@@ -104,7 +104,9 @@ def _review_body(cmd_line, limit):
         "With --dry-run nothing is written: report what it printed and stop.",
         "On a non-zero exit code, report what it printed and stop "
         "(1 incomplete or failed calls, 2 refused or git error, 3 an engine "
-        "has no passing canary or another review is already running).",
+        "has no passing canary or another review is already running, 5 "
+        "radarhound was upgraded or reinstalled while it ran: run it again "
+        "once).",
         "",
         "Otherwise the last line it prints is the path of the report "
         "(a .md file). Read that file, then tell the user:",

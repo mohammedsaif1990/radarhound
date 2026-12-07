@@ -502,8 +502,8 @@ def profile(root, scan_result, cfg, engine):
 
     root = Path(root)
     try:
-        prefix = (Path(__file__).resolve().parent / "resources"
-                  / "profile_prefix.md").read_text(encoding="utf-8")
+        from . import bundled
+        prefix = bundled.text("profile_prefix.md")
     except Exception:
         prefix = ("Describe this project: what it does, its main parts, "
                   "its high-risk domains, invariants with files, specs. "

@@ -16,8 +16,8 @@ from pathlib import Path
 
 def load_group_prefix():
     """Return the shipped group prompt prefix."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "group_prefix.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("group_prefix.md")
 
 
 def split_by_origin(groups, items):

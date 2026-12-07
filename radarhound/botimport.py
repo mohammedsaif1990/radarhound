@@ -39,8 +39,8 @@ def _now():
 
 def decline_pattern():
     """Compile the shipped DECLINE regex (case-insensitive)."""
-    path = Path(__file__).resolve().parent / "resources" / DECLINE_RESOURCE
-    text = path.read_text(encoding="utf-8").strip()
+    from . import bundled
+    text = bundled.text(DECLINE_RESOURCE).strip()
     return re.compile(text, re.IGNORECASE)
 
 

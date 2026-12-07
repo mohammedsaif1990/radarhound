@@ -52,7 +52,7 @@ class PreloadTest(unittest.TestCase):
                     side_effect=ImportError("cannot import name 'feedback'")):
                 with redirect_stderr(err):
                     code = cli.main(argv)
-            self.assertEqual(code, 2)
+            self.assertEqual(code, 5)
             self.assertIn("probably upgraded or reinstalled while `rh %s` "
                           "ran. Run it again." % argv[0], err.getvalue())
 
@@ -63,12 +63,50 @@ class PreloadTest(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.object(cli, "_main", side_effect=missing):
             with redirect_stderr(err):
-                self.assertEqual(cli.main(["review"]), 2)
+                self.assertEqual(cli.main(["review"]), 5)
         self.assertIn("Run it again.", err.getvalue())
         other = FileNotFoundError(2, "No such file", "/elsewhere/x")
         with mock.patch.object(cli, "_main", side_effect=other):
             with self.assertRaises(FileNotFoundError):
                 cli.main(["review"])
+
+
+class BundledTest(unittest.TestCase):
+    """#173: the prompts are read once, so removing them mid-run does
+    not end a review."""
+
+    def test_preload_reads_every_shipped_file(self):
+        from radarhound import bundled
+        names = {p.name for p in bundled.DIR.iterdir() if p.is_file()}
+        self.assertGreaterEqual(bundled.preload(), len(names))
+        self.assertIn("hunt_prefix.md", names)
+        self.assertTrue(set(names) <= set(bundled._TEXT))
+
+    def test_a_preloaded_prompt_survives_its_file_going_away(self):
+        from radarhound import bundled
+        from radarhound.passes import hunt as hunt_mod
+        from radarhound.passes import questions as questions_mod
+        bundled.preload()
+        expected = hunt_mod.load_prefix()
+        real_dir = bundled.DIR
+        self.addCleanup(setattr, bundled, "DIR", real_dir)
+        bundled.DIR = Path(real_dir.parent / "no-such-resources")
+        self.assertEqual(hunt_mod.load_prefix(), expected)
+        self.assertTrue(questions_mod.load_probe_prefix())
+
+    def test_a_file_not_preloaded_is_read_on_first_use(self):
+        from radarhound import bundled
+        self.addCleanup(bundled._TEXT.pop, "router_b.md", None)
+        bundled._TEXT.pop("router_b.md", None)
+        self.assertTrue(bundled.text("router_b.md"))
+        with self.assertRaises(OSError):
+            bundled.text("no-such-file.md")
+
+    def test_review_preloads_the_prompts(self):
+        from radarhound import bundled
+        with mock.patch.object(bundled, "preload") as preload:
+            review_mod._preload_modules()
+        preload.assert_called_once_with()
 
 
 if __name__ == "__main__":

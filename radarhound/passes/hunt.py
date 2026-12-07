@@ -47,20 +47,20 @@ repo files you read.
 
 def load_prefix():
     """Return the shipped hunt prompt prefix."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "hunt_prefix.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("hunt_prefix.md")
 
 
 def load_code_lenses():
     """Return the shipped code lenses text."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "hunt_code_lenses.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("hunt_code_lenses.md")
 
 
 def load_doc_lenses():
     """Return the shipped document lenses text."""
-    path = Path(__file__).resolve().parent.parent / "resources" / "hunt_doc_lenses.md"
-    return path.read_text(encoding="utf-8")
+    from .. import bundled
+    return bundled.text("hunt_doc_lenses.md")
 
 
 MERGE_INTRO = (

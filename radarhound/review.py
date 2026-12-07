@@ -2944,6 +2944,9 @@ def _preload_modules():
 
     for info in pkgutil.walk_packages(_pkg_path, __package__ + "."):
         importlib.import_module(info.name)
+    # The prompts too: each pass reads its own late (#173).
+    from . import bundled
+    bundled.preload()
 
 
 def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
