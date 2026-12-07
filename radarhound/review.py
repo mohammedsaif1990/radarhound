@@ -285,8 +285,7 @@ def _pre_existing_entry_lines(finding):
     lines.append("### %s: %s" % (
         output_mod._shown_severity(finding), finding.get("title", "")))
     lines.append("")
-    lines.append("%s:%s" % (
-        finding.get("file", ""), finding.get("line_start", "")))
+    lines.append(output_mod._where(finding))
     lines.append("")
     lines.append("Trigger: %s" % finding.get("trigger", ""))
     lines.append("")
@@ -3115,14 +3114,20 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
 def _finding_md_block(finding):
     """Render one finding as the md block used for ``--post`` bodies."""
     lines = []
-    lines.append("### %s: %s" % (
-        finding.get("severity", ""), finding.get("title", "")))
+    from . import output as _out
+    # The same notes and location wording as the report (#171 review).
+    lines.append("### %s: %s%s" % (
+        finding.get("severity", ""), finding.get("title", ""),
+        "" if _out._is_code_finding(finding) else _out._label_notes(finding)))
     lines.append("")
-    lines.append("%s:%s-%s" % (
-        finding.get("file", ""),
-        finding.get("line_start", ""),
-        finding.get("line_end", ""),
-    ))
+    if finding.get("file"):
+        lines.append("%s:%s-%s" % (
+            finding.get("file", ""),
+            finding.get("line_start", ""),
+            finding.get("line_end", ""),
+        ))
+    else:
+        lines.append("(no file location)")
     lines.append("")
     lines.append(str(finding.get("body", "")))
     from . import output as output_mod

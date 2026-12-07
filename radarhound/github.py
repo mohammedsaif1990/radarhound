@@ -315,11 +315,16 @@ def comment_body(payload, repo=None, head_sha=None):
                 anchor += "-L%s" % finding.get("line_end")
             location = "[`%s`](https://github.com/%s/blob/%s/%s%s)" % (
                 location, repo, head_sha, finding.get("file"), anchor)
-        else:
+        elif location:
             location = "`%s`" % location
+        else:
+            # #171 review: no empty code span for a finding with no file.
+            location = "(no file location)"
         similar = len(finding.get("also") or [])
-        block = ["", "### %s: %s" % (_severity(finding),
-                                      finding.get("title", "")),
+        notes = ("" if output_mod._is_code_finding(finding)
+                 else output_mod._label_notes(finding))
+        block = ["", "### %s: %s%s" % (_severity(finding),
+                                        finding.get("title", ""), notes),
                  location + (" (+%d similar)" % similar if similar else ""),
                  "", str(finding.get("body", "")).strip()]
         if finding.get("trigger"):
