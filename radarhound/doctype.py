@@ -43,18 +43,41 @@ def _docs_word(count):
     return "%d doc%s" % (count, "" if count == 1 else "s")
 
 
+#: Without the classifier, a doc is reviewed as a decision only when its
+#: signals are this strong (#165); the rest are left out as prose.
+FAIL_OPEN_MIN_SCORE = 3
+
+
+def _fail_open(score, names, why):
+    """The verdict for a doc the classifier did not answer for (#165):
+    a decision when its signals are strong, else prose."""
+    try:
+        strong = int(score) >= FAIL_OPEN_MIN_SCORE
+    except (TypeError, ValueError):
+        strong = True
+    return Verdict(kind="decision" if strong else "prose", score=score,
+                   signals=list(names), by="fail-open", why=why)
+
+
 def _cost_note(engine_name, why, verdicts):
-    """The note for a classifier that did not finish: ``why`` it stopped
-    and how many docs were reviewed as decisions without it."""
+    """The note for a classifier that did not finish: ``why`` it stopped,
+    how many docs were reviewed as decisions without it (strong signals)
+    and how many were left out as prose."""
     # A doc an answered batch left out fell open for another reason.
-    fell_open = sum(1 for verdict in verdicts.values()
-                    if getattr(verdict, "by", "") == "fail-open"
-                    and getattr(verdict, "why", "")
-                    != "missing from model answer")
-    return ("the doc classifier (%s) %s; %s reviewed as decisions "
+    fell = [verdict for verdict in verdicts.values()
+            if getattr(verdict, "by", "") == "fail-open"
+            and getattr(verdict, "why", "") != "missing from model answer"]
+    decided = sum(1 for verdict in fell
+                  if getattr(verdict, "kind", "") == "decision")
+    left = len(fell) - decided
+    note = ("the doc classifier (%s) %s; %s reviewed as decisions "
             "without it" % (
-                engine_name, why, _docs_word(fell_open)
-                + (" was" if fell_open == 1 else " were")))
+                engine_name, why, _docs_word(decided)
+                + (" was" if decided == 1 else " were")))
+    if left:
+        note += (" (strong signals), %s with weaker signals left out as "
+                 "prose" % _docs_word(left))
+    return note
 
 
 def recent_classifier_failures(calls_file, engine_name, n=3):
@@ -474,6 +497,42 @@ def _parse_answer(answer_text, batch):
     return by_path
 
 
+#: A changed doc whose lines are at least this share of another changed
+#: doc's is a copy of it, reviewed once (#165).
+COPY_SHARE = 0.9
+COPY_MIN_LINES = 5
+
+
+def _drop_copies(pending, verdicts):
+    """Keep one of each set of near-copies among ``pending`` docs (#165):
+    a doc whose non-blank lines are almost all in a longer pending doc is
+    marked prose ("copy of ...") and not classified or reviewed again."""
+    def lines_of(body):
+        return {line.strip() for line in str(body or "").splitlines()
+                if line.strip()}
+    ordered = sorted(pending, key=lambda entry: (-len(lines_of(entry[5])),
+                                                 entry[0]))
+    kept = []
+    kept_lines = []
+    for entry in ordered:
+        own = lines_of(entry[5])
+        original = None
+        if len(own) >= COPY_MIN_LINES:
+            for other, other_lines in zip(kept, kept_lines):
+                if len(own & other_lines) >= COPY_SHARE * len(own):
+                    original = other[0]
+                    break
+        if original is None:
+            kept.append(entry)
+            kept_lines.append(own)
+            continue
+        verdicts[entry[0]] = Verdict(kind="prose", score=entry[3],
+                                     signals=list(entry[4]), by="signals",
+                                     why="copy of %s" % original)
+    order = {entry[0]: index for index, entry in enumerate(pending)}
+    return sorted(kept, key=lambda entry: order[entry[0]])
+
+
 def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doctype", workdir=None):
     """Classify docs; return {path: Verdict}."""
     global LAST_STATUS, LAST_NOTE
@@ -524,6 +583,8 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
             )
         else:
             pending.append((str(doc_path), line_count, excerpt, score, list(sig_names), body))
+    if mode == "auto":
+        pending = _drop_copies(pending, verdicts)
     if mode != "auto" or not pending:
         return verdicts
     batches = _batch_docs(
@@ -536,11 +597,8 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
         engine = engine_getter()
     except Exception as getter_exc:
         for getter_path, _getter_lines, _getter_excerpt, getter_score, getter_names, _getter_body in pending:
-            verdicts[getter_path] = Verdict(
-                kind="decision",
-                score=getter_score,
-                signals=list(getter_names),
-                by="fail-open",
+            verdicts[getter_path] = _fail_open(
+                getter_score, getter_names,
                 why="model call failed: %s" % str(getter_exc)[:120],
             )
         try:
@@ -574,11 +632,8 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
             breaker_failures = 0
         if breaker_failures >= 3:
             for skip_path, _skip_lines, _skip_excerpt, skip_score, skip_names, _skip_body in pending:
-                verdicts[skip_path] = Verdict(
-                    kind="decision",
-                    score=skip_score,
-                    signals=list(skip_names),
-                    by="fail-open",
+                verdicts[skip_path] = _fail_open(
+                    skip_score, skip_names,
                     why=("classifier skipped: its last 3 calls failed "
                          "(engine %s)" % engine_name),
                 )
@@ -595,11 +650,8 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
         if classifier_stopped:
             for stop_path, _stop_lines, _stop_names, _stop_excerpt in batch:
                 stop_score, stop_signals = path_meta.get(stop_path, (0, []))
-                verdicts[stop_path] = Verdict(
-                    kind="decision",
-                    score=stop_score,
-                    signals=list(stop_signals),
-                    by="fail-open",
+                verdicts[stop_path] = _fail_open(
+                    stop_score, stop_signals,
                     why="classifier stopped after a failed batch",
                 )
             continue
@@ -667,11 +719,8 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
                     fail_why = "model call failed: %s" % fail_reason[:120]
                 else:
                     fail_why = "model call failed (rc %s)" % answer_rc
-                verdicts[fail_path] = Verdict(
-                    kind="decision",
-                    score=fail_score,
-                    signals=list(fail_signals),
-                    by="fail-open",
+                verdicts[fail_path] = _fail_open(
+                    fail_score, fail_signals,
                     why=fail_why,
                 )
             classifier_status = "failed"
@@ -689,11 +738,8 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
         for parsed_path, _parsed_lines, _parsed_names, _parsed_excerpt in batch:
             parsed_score, parsed_signals = path_meta.get(parsed_path, (0, []))
             if parsed_path not in parsed:
-                verdicts[parsed_path] = Verdict(
-                    kind="decision",
-                    score=parsed_score,
-                    signals=list(parsed_signals),
-                    by="fail-open",
+                verdicts[parsed_path] = _fail_open(
+                    parsed_score, parsed_signals,
                     why="missing from model answer",
                 )
                 continue
