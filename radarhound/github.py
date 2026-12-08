@@ -299,6 +299,12 @@ def comment_body(payload, repo=None, head_sha=None):
         lines.append("Only the commits since the last review were checked "
                      "(`--scope latest`). Findings in earlier comments are "
                      "not repeated here.")
+        # #187: files changed only by merging the base into the branch
+        # were left out; the PR reader is told which.
+        note = str(payload.get("scope_note") or "")
+        if "merging the base" in note:
+            lines.append("")
+            lines.append(note[:1].upper() + note[1:] + ".")
     elif payload.get("scope_note"):
         lines.append("")
         lines.append("`--scope latest` was asked for, but the whole range "

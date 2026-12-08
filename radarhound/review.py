@@ -2511,12 +2511,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         # #187: the base was merged into the branch since the last
         # review; the files only that merge changed are not the branch's.
         _base_note = ("%d file%s changed only by merging the base into the "
-                      "branch left out" % (len(_base_only),
-                                           "" if len(_base_only) == 1
-                                           else "s"))
-        print("radarhound: %s: %s" % (_base_note, ", ".join(
-            _base_only[:5]) + (", ..." if len(_base_only) > 5 else "")),
-              file=sys.stderr)
+                      "branch left out: %s" % (
+                          len(_base_only),
+                          "" if len(_base_only) == 1 else "s",
+                          ", ".join(_base_only[:5])
+                          + (", ..." if len(_base_only) > 5 else "")))
+        print("radarhound: %s" % _base_note, file=sys.stderr)
         _scope_note = "; ".join(
             part for part in (_scope_note, _base_note) if part)
 
