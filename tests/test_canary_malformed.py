@@ -1,0 +1,71 @@
+"""#190: a malformed or unreadable canary file does not stop a review."""
+
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest import mock
+
+from radarhound import canary as canary_mod
+
+
+class MalformedCanaryTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="rh-test-190-"))
+        self.addCleanup(shutil.rmtree, str(self.root), True)
+        (self.root / ".radarhound").mkdir()
+        self.path = self.root / canary_mod.CANARY_FILE
+        canary_mod._CANARY_NOTED.clear()
+
+    def _read(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            entries = canary_mod.read_canary(self.root)
+        return entries, err.getvalue()
+
+    def test_a_malformed_entry_is_left_out_and_named_once(self):
+        self.path.write_text(json.dumps({
+            "claude": {"cmd_hash": "h", "write_blocked": True},
+            "codex": "passed", "gemini": [1]}), encoding="utf-8")
+        entries, err = self._read()
+        self.assertEqual(list(entries), ["claude"])
+        self.assertIn("malformed entries for codex, gemini", err)
+        self.assertIn("those engines count as not checked", err)
+        self.assertEqual(self._read()[1], "")
+        ok, message = canary_mod.engine_ok(
+            {"codex": "passed"}, "codex", "hunt", True, current_hash="h")
+        self.assertFalse(ok)
+        self.assertIn("rh canary codex", message)
+        self.assertFalse(canary_mod.canary_passes("passed"))
+        self.assertFalse(canary_mod.write_shell_ok(["x"]))
+
+    def test_an_unreadable_or_odd_file_reads_as_empty(self):
+        self.path.write_text("{not json", encoding="utf-8")
+        entries, err = self._read()
+        self.assertEqual(entries, {})
+        self.assertIn("could not read .radarhound/canary.json "
+                      "(JSONDecodeError); all engines", err)
+        self.path.write_text("[1, 2]", encoding="utf-8")
+        entries, err = self._read()
+        self.assertEqual(entries, {})
+        self.assertIn("is not a JSON object", err)
+        with mock.patch.object(Path, "exists",
+                               side_effect=PermissionError("denied")):
+            entries, err = self._read()
+        self.assertEqual(entries, {})
+        self.assertIn("(PermissionError)", err)
+
+    def test_writing_drops_the_malformed_entry(self):
+        self.path.write_text(json.dumps({"codex": "passed"}),
+                             encoding="utf-8")
+        with redirect_stderr(io.StringIO()):
+            canary_mod.write_canary(self.root, {"claude": {"cmd_hash": "h"}})
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")),
+                         {"claude": {"cmd_hash": "h"}})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,13 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A malformed entry in `.radarhound/canary.json` (not an object) stopped
+  the review with a traceback, and an unreadable file raised. The entry
+  is now left out, so that engine counts as not checked, an unreadable
+  file reads as empty, and stderr says so once (#190).
+
 ## [0.1.14] - 2026-12-08
 
 ### Added

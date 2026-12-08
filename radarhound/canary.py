@@ -138,7 +138,7 @@ def current_cmd_hash(name, cfg=None, engine=None):
 def canary_passes(entry):
     """True when the entry proves tools-on use: find passed and both
     write and shell were blocked."""
-    if not entry:
+    if not isinstance(entry, dict):
         return False
     return bool(
         entry.get("find")
@@ -153,7 +153,7 @@ def write_shell_ok(entry):
     Requires ``write_blocked`` and ``shell_blocked`` true; ``find`` is
     not needed for tools-off passes (distill, matcher, classifier).
     """
-    if not entry:
+    if not isinstance(entry, dict):
         return False
     return bool(
         entry.get("write_blocked") and entry.get("shell_blocked"))
@@ -198,7 +198,7 @@ def engine_ok(entries, name, role, need_find, cfg=None, engine=None,
               current_hash=None) -> tuple:
     """Check canary usability without exiting; return ``(ok, message)``."""
     entry = (entries or {}).get(name)
-    if not entry or not entry.get("cmd_hash"):
+    if not isinstance(entry, dict) or not entry.get("cmd_hash"):
         return (False, "engine '%s' has no canary entry for %s use "
                 "(missing entry); run `rh canary %s`"
                 % (name, role, name))
@@ -459,16 +459,44 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
     return entry
 
 
+_CANARY_NOTED = set()
+
+
+def _canary_note(path, what):
+    """Say once per run that the canary file was not usable (#190)."""
+    key = (str(path), what)
+    if key in _CANARY_NOTED:
+        return
+    _CANARY_NOTED.add(key)
+    print("radarhound: %s; %s count as not checked (run `rh canary`)"
+          % (what, "those engines" if "entries" in what
+             else "all engines"), file=sys.stderr)
+
+
 def read_canary(root):
-    """Read ``.radarhound/canary.json`` ({} when missing/corrupt)."""
+    """Read ``.radarhound/canary.json``: ``{engine: entry}``, {} when it is
+    missing, unreadable or not an object. An entry that is not an object
+    is left out, so that engine reads as not checked instead of stopping
+    the review (#190); either case is said once on stderr."""
     path = Path(root) / CANARY_FILE
-    if not path.exists():
-        return {}
     try:
+        if not path.exists():
+            return {}
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        _canary_note(path, "could not read %s (%s)"
+                     % (CANARY_FILE, type(exc).__name__))
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        _canary_note(path, "%s is not a JSON object" % CANARY_FILE)
+        return {}
+    bad = sorted(str(name) for name, entry in data.items()
+                 if not isinstance(entry, dict))
+    if bad:
+        _canary_note(path, "%s has malformed entries for %s"
+                     % (CANARY_FILE, ", ".join(bad)))
+    return {name: entry for name, entry in data.items()
+            if isinstance(entry, dict)}
 
 
 def write_canary(root, entries):
