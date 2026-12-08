@@ -6,6 +6,8 @@ change behaviour.
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-08
+
 ### Added
 
 - `rh running` lists the reviews running on this machine and exits 1
@@ -548,6 +550,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.14]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.10...v0.1.11

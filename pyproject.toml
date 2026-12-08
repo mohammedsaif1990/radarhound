@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "radarhound"
-version = "0.1.13"
+version = "0.1.14"
 description = "Radarhound: a local code reviewer that investigates the repository and learns from feedback"
 readme = "README.md"
 license = "MIT"
