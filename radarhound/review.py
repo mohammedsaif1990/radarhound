@@ -1736,6 +1736,97 @@ def _refuse_if_behind_other_remote(root, base, remote, branch, remotes):
                 file=sys.stderr,
             )
             raise SystemExit(2)
+    _refuse_if_behind_checkout_upstream(root, base, remote, branch)
+
+
+def _local_remote_dir(root, remote):
+    """The folder of ``remote`` when its URL is a local path, else None."""
+    from . import gitutil
+
+    try:
+        url = gitutil.run(["remote", "get-url", "--", remote],
+                          cwd=str(root)).strip()
+    except gitutil.GitError:
+        return None
+    if url.startswith("file://"):
+        url = url[len("file://"):]
+        if re.match(r"^/[A-Za-z]:", url):
+            url = url[1:]
+    if not url:
+        return None
+    path = Path(url)
+    if not path.is_absolute():
+        path = Path(root) / path
+    return path if path.is_dir() else None
+
+
+def _refuse_if_behind_checkout_upstream(root, base, remote, branch):
+    """Exit 2 when ``remote`` is another local checkout whose ``branch``
+    is behind that checkout's own upstream (#180).
+
+    The review clone knows only the checkout, so the #40 check above has
+    no other remote to compare with. The upstream is read from the
+    checkout's config and fetched into the review clone (a private ref,
+    no password prompt, a time limit); the checkout itself is not
+    changed. One that cannot be read or reached is skipped, and a copy
+    that has diverged is left alone.
+    """
+    from . import gitutil
+
+    checkout = _local_remote_dir(root, remote)
+    if checkout is None:
+        return
+    try:
+        up_remote = gitutil.run(
+            ["config", "--get", "branch.%s.remote" % branch],
+            cwd=str(checkout)).strip()
+        up_merge = gitutil.run(
+            ["config", "--get", "branch.%s.merge" % branch],
+            cwd=str(checkout)).strip()
+    except gitutil.GitError:
+        return
+    if (not up_remote or up_remote == "." or up_remote.startswith("-")
+            or not up_merge.startswith("refs/heads/")):
+        return
+    try:
+        up_url = gitutil.run(["remote", "get-url", "--", up_remote],
+                             cwd=str(checkout)).strip()
+    except gitutil.GitError:
+        return
+    up_branch = up_merge[len("refs/heads/"):]
+    args = _fetch_args(root, up_url, up_branch)
+    if not up_url or args is None:
+        return
+    ref = "refs/radarhound/upstream/%s/%s" % (remote, branch)
+    try:
+        gitutil.run(["check-ref-format", ref], cwd=str(root))
+    except gitutil.GitError:
+        return
+    args[-1] = "+%s:%s" % (up_merge, ref)
+    try:
+        gitutil.run(args, cwd=str(root),
+                    env={"GIT_TERMINAL_PROMPT": "0"}, timeout=60)
+        gitutil.run(["merge-base", "--is-ancestor", base, ref],
+                    cwd=str(root))
+        behind = int(gitutil.run(
+            ["rev-list", "--count", "%s..%s" % (base, ref)],
+            cwd=str(root)).strip())
+    except (gitutil.GitError, TypeError, ValueError):
+        return
+    if behind > 0:
+        from .engines import mask_home
+
+        upstream = "%s/%s" % (up_remote, up_branch)
+        print(
+            "radarhound: %s is %d commits behind %s in the checkout %s "
+            "points to (%s), so the range would take in changes already "
+            "merged there; update %s in that checkout, or pass --no-fetch "
+            "to review against %s as it is"
+            % (base, behind, upstream, remote, mask_home(str(checkout)),
+               branch, base),
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
 
 
 def _latest_state_error(key):

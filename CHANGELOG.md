@@ -6,6 +6,15 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A review clone whose `origin` is another local checkout took in work
+  already merged upstream when that checkout's base branch was behind its
+  own upstream, and nothing warned. The review now fetches the
+  checkout's upstream into the review clone (the checkout is not
+  changed) and exits 2 when the base is behind it, saying which branch
+  to update (#180).
+
 ## [0.1.13] - 2026-12-08
 
 ### Fixed
