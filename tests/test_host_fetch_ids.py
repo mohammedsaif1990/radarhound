@@ -15,12 +15,14 @@ SHA = "a" * 40
 
 class HostFetchIdsTest(unittest.TestCase):
     def test_a_bad_commit_id_exits_2_before_any_git_call(self):
-        for bad in ("--upload-pack=x", "main", "", None):
+        cases = [(bad, SHA) for bad in ("--upload-pack=x", "main", "", None)]
+        cases.append((SHA, "--upload-pack=x"))
+        for base, head in cases:
             err = io.StringIO()
             with mock.patch("radarhound.gitutil.run") as run, \
                     redirect_stderr(err), \
                     self.assertRaises(SystemExit) as raised:
-                github_mod.ensure_commits(Path("."), 7, bad, SHA)
+                github_mod.ensure_commits(Path("."), 7, base, head)
             self.assertEqual(raised.exception.code, 2)
             run.assert_not_called()
             self.assertIn("is not a commit id", err.getvalue())
@@ -64,13 +66,15 @@ class HostFetchIdsTest(unittest.TestCase):
 
         with mock.patch("radarhound.gitutil.run", _run), \
                 mock.patch.object(gitlab_mod, "_has_commit",
-                                  side_effect=[False, False, True, True,
-                                               True, True]), \
+                                  side_effect=[False, False, False, True,
+                                               True]), \
                 mock.patch.object(gitlab_mod, "_fetch_remote",
                                   return_value="origin"):
             gitlab_mod.ensure_mr_commits(Path("."), "g/p", 3, "b" * 40, SHA)
         fetches = [call for call in calls if call[0][0] == "fetch"]
-        self.assertTrue(fetches)
+        # The merge request ref, then the base by id (#196 review).
+        self.assertEqual([args[-1] for args, _e, _t in fetches],
+                         ["refs/merge-requests/3/head", "b" * 40])
         for args, env, timeout in fetches:
             self.assertEqual(args[3], "--")
             self.assertEqual(env["GCM_INTERACTIVE"], "never")
