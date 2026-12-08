@@ -3386,8 +3386,10 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                   % (_pid2, _when2, _holder2),
                   file=sys.stderr)
             raise SystemExit(3)
+    from . import running as running_mod
     from . import sleepwatch
 
+    running_path = running_mod.register(root, payload.get("target"))
     try:
         with sleepwatch.SleepWatch() as _sleep_watch:
             return _run_review_impl(
@@ -3400,6 +3402,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 pre_existing=pre_existing, report_mode=report_mode,
                 again=again, pr=pr, sleep_watch=_sleep_watch)
     finally:
+        running_mod.unregister(running_path)
         try:
             current, ok = _read_review_lock_info(lock_path)
             if ok and isinstance(current, dict) and current.get(

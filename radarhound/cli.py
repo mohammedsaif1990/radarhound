@@ -114,6 +114,14 @@ def build_parser():
                         help="report mode for this run (default: config)")
     review.add_argument("--again", action="store_true",
                         help="review the range even if it was already reviewed")
+    running = sub.add_parser(
+        "running",
+        help="list radarhound reviews running on this machine (exit 1 "
+             "when there is one); run it before upgrading radarhound")
+    running.add_argument("--wait", action="store_true",
+                         help="wait until no review is running")
+    running.add_argument("--timeout", type=float, default=60.0,
+                         help="minutes --wait waits at most (default 60)")
     canary = sub.add_parser("canary", help="canary-check engines")
     canary.add_argument(
         "engines", nargs="*", help="engines to check (default: all)"
@@ -474,6 +482,10 @@ def _main(argv):
             once=args.once,
             report_mode=getattr(args, "report_mode", None),
         )
+    if args.cmd == "running":
+        from . import running as running_mod
+
+        return running_mod.main(wait=args.wait, timeout_min=args.timeout)
     if args.cmd == "canary":
         from . import gitutil
         from . import project as project_mod

@@ -79,7 +79,17 @@ For the newest unreleased code, install from GitHub instead:
 To upgrade, run `uv tool upgrade radarhound` (add `--refresh` right after
 a release). Let running reviews finish first: an upgrade replaces the
 files a running review uses, and that review then stops and asks you to
-rerun it.
+rerun it. On Windows it can also leave the tool half removed ("No
+pyvenv.cfg file"; then run `uv tool uninstall radarhound` and install it
+again). `rh running` lists the reviews running on this machine and exits 1
+when there is one; in an upgrade script, run
+
+```text
+rh running --wait && uv tool upgrade radarhound
+```
+
+`--wait` waits until none is left (at most `--timeout` minutes, 60 by
+default).
 
 ## Quick start
 

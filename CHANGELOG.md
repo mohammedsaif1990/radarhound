@@ -6,6 +6,13 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `rh running` lists the reviews running on this machine and exits 1
+  when there is one; `rh running --wait` waits until none is left, so an
+  upgrade script does not pull radarhound's files out from under a
+  review. The README shows the upgrade line (#173).
+
 ### Fixed
 
 - `rh feedback` on a group head printed the "recorded" line twice, and a
