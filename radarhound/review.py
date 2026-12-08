@@ -1959,14 +1959,28 @@ def _refuse_if_behind_checkout_upstream(root, base, remote, branch,
         raise SystemExit(2)
 
 
-def _latest_whole(key, candidate):
+def _latest_whole(key, candidate, root=None):
     """The note for ``--scope latest`` with nothing earlier to continue
     from (#179): the whole range is reviewed instead, and stderr and the
     report header say why."""
-    if candidate:
+    from . import gitutil
+
+    missing = False
+    if candidate and root is not None:
+        try:
+            gitutil.run(["cat-file", "-e", "%s^{commit}" % candidate],
+                        cwd=str(root))
+        except gitutil.GitError:
+            missing = True
+    if missing:
+        why = ("the commit the last review of '%s' ended at is not in this "
+               "clone (a shallow clone, or pruned? fetch it to continue "
+               "from it)" % (key,))
+        note = "last reviewed commit not in this clone"
+    elif candidate:
         why = ("the commit the last review of '%s' ended at is not in "
                "this branch (was it rebased?)" % (key,))
-        note = "last review's commit not in the branch"
+        note = "last reviewed commit not in the branch"
     else:
         why = "no earlier review under '%s'" % (key,)
         note = "no earlier review"
@@ -2418,7 +2432,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                     _ok = False
             _mr_full = False
             if not _ok:
-                _scope_note = _latest_whole(mr_branch, _candidate)
+                _scope_note = _latest_whole(mr_branch, _candidate, root)
                 _mr_full = True
         else:
             # The PR comment replaces the earlier one, so a posted review
@@ -2472,10 +2486,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 except gitutil.GitError:
                     _ok = False
             _local_full = False
-            if not _ok and (_key is None or _key == _head_tmp):
+            if not _ok and (_key is None
+                            or (branch is None and _key == _head_tmp)):
                 _latest_state_error(_key)
             if not _ok:
-                _scope_note = _latest_whole(_key, _candidate)
+                _scope_note = _latest_whole(_key, _candidate, root)
                 _local_full = True
         elif _scope_choice_str == "mr":
             _local_full = True
