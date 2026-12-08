@@ -497,8 +497,50 @@ def _parse_answer(answer_text, batch):
     return by_path
 
 
-def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doctype", workdir=None):
-    """Classify docs; return {path: Verdict}."""
+#: A changed doc that adds at least this many lines, every one of them
+#: also added by another changed doc, is reviewed once, through that doc
+#: (#165).
+COPY_MIN_LINES = 5
+
+
+def copies(added_by_path, paths):
+    """``{copy: original}`` among ``paths`` (#165).
+
+    A doc is a copy when it adds at least :data:`COPY_MIN_LINES`
+    non-blank lines and every one of them is also added by another of
+    ``paths``: reviewing the other one reviews all it changed. Only the
+    lines the change added count, not the whole file, so two templated
+    docs that share their headings but not their new lines are not
+    copies. Of two docs adding the same lines, the first path is kept.
+    """
+    added = {}
+    for path in paths:
+        lines = {str(line).strip() for line in
+                 (added_by_path or {}).get(path) or () if str(line).strip()}
+        added[path] = lines
+    order = sorted(paths, key=lambda path: (-len(added[path]), path))
+    kept = []
+    out = {}
+    for path in order:
+        own = added[path]
+        original = None
+        if len(own) >= COPY_MIN_LINES:
+            original = next((other for other in kept
+                             if own <= added[other]), None)
+        if original is None:
+            kept.append(path)
+        else:
+            out[path] = original
+    return out
+
+
+def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doctype", workdir=None,
+           added_by_path=None):
+    """Classify docs; return {path: Verdict}.
+
+    ``added_by_path`` (``{path: lines the change added}``) lets a doc
+    whose changes are all in another changed doc be reviewed once (#165).
+    """
     global LAST_STATUS, LAST_NOTE
     LAST_STATUS = None
     LAST_NOTE = None
@@ -547,6 +589,15 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
             )
         else:
             pending.append((str(doc_path), line_count, excerpt, score, list(sig_names), body))
+    if mode == "auto" and added_by_path:
+        copy_of = copies(added_by_path, [entry[0] for entry in pending])
+        for entry in pending:
+            if entry[0] in copy_of:
+                verdicts[entry[0]] = Verdict(
+                    kind="prose", score=entry[3], signals=list(entry[4]),
+                    by="copy", why="copy of %s: every line it adds is "
+                    "added there too" % copy_of[entry[0]])
+        pending = [entry for entry in pending if entry[0] not in copy_of]
     if mode != "auto" or not pending:
         return verdicts
     batches = _batch_docs(
