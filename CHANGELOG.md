@@ -8,6 +8,10 @@ change behaviour.
 
 ### Fixed
 
+- `rh feedback` on a group head printed the "recorded" line twice, and a
+  distillation the verdict set off printed its line before it. The
+  recorded line now comes once, first, with the covered findings
+  indented under it and the distillation line last (#185).
 - A classifier engine whose canary passed but whose calls then failed
   (an account or quota error, for example) left the docs sorted by their
   signals alone, although another engine passed its canary. The review

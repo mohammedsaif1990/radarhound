@@ -160,7 +160,7 @@ class GroupVerdictTest(unittest.TestCase):
 class GroupVerdictCliTest(GroupVerdictTest):
     """#135: the CLI lists what a verdict covered and offers --own."""
 
-    def _cli(self, argv):
+    def _cli(self, argv, distill=lambda *a, **k: None):
         import contextlib
         import io
         import os
@@ -177,7 +177,7 @@ class GroupVerdictCliTest(GroupVerdictTest):
         os.chdir(str(self.root))
         try:
             with mock.patch.object(feedback_mod, "maybe_distill",
-                                   lambda *a, **k: None),                     contextlib.redirect_stdout(out),                     contextlib.redirect_stderr(err):
+                                   distill),                     contextlib.redirect_stdout(out),                     contextlib.redirect_stderr(err):
                 code = cli_mod.main(argv)
         finally:
             os.chdir(old)
@@ -188,10 +188,12 @@ class GroupVerdictCliTest(GroupVerdictTest):
         self.assertEqual(code, 0, err)
         self.assertIn("also accept: m1 a.py:? m1", out)
         self.assertIn("--own", out)
-        # #162: the first and the last line say what was recorded.
+        # #162, #185: the first line says what was recorded, once.
         lines = out.strip().splitlines()
         self.assertTrue(lines[0].startswith("recorded accept for head"), out)
-        self.assertEqual(lines[-1], lines[0])
+        self.assertEqual(out.count("recorded accept for head"), 1, out)
+        self.assertTrue(all(line.startswith("  ") for line in lines[1:]),
+                        out)
         code, out, err = self._cli(["feedback", "m1", "accept"])
         self.assertEqual(code, 0, err)
         self.assertIn("m1 is already accepted through its group head head "
@@ -201,13 +203,24 @@ class GroupVerdictCliTest(GroupVerdictTest):
         self.assertEqual(code, 0, err)
         self.assertIn("recorded accept for m1", out)
 
+    def test_a_distillation_line_comes_after_the_recorded_line(self):
+        # #185: the verdict sets off a distillation that prints its own
+        # line; it used to come first.
+        code, out, _err = self._cli(
+            ["feedback", "head", "accept"],
+            distill=lambda *a, **k: print("distilled 5 items"))
+        self.assertEqual(code, 0)
+        lines = out.strip().splitlines()
+        self.assertTrue(lines[0].startswith("recorded accept for head"), out)
+        self.assertEqual(lines[-1], "distilled 5 items")
+
     def test_head_own_names_the_released_members(self):
         self._cli(["feedback", "head", "accept"])
         code, out, err = self._cli(["feedback", "head", "decline", "--own"])
         self.assertEqual(code, 0, err)
         self.assertIn("2 findings its group verdict covered are open again "
                       "and need a verdict: m1, m2", out)
-        self.assertTrue(out.strip().splitlines()[-1].startswith(
+        self.assertTrue(out.strip().splitlines()[0].startswith(
             "recorded decline for head"), out)
 
     def test_an_update_and_a_repeat_end_with_what_happened(self):
@@ -217,11 +230,11 @@ class GroupVerdictCliTest(GroupVerdictTest):
         self.assertEqual(code, 0, err)
         lines = out.strip().splitlines()
         self.assertTrue(lines[0].startswith("updated head to fixed"), out)
-        self.assertEqual(lines[-1], lines[0])
+        self.assertEqual(out.count("updated head to fixed"), 1, out)
         code, out, err = self._cli(["feedback", "head", "fixed"])
         self.assertEqual(code, 0, err)
         lines = out.strip().splitlines()
-        self.assertTrue(lines[-1].startswith("head is already fixed"), out)
+        self.assertTrue(lines[0].startswith("head is already fixed"), out)
 
     def test_own_with_miss_is_refused(self):
         code, _out, err = self._cli(["feedback", "--miss", "--file", "a.py",

@@ -633,13 +633,28 @@ def _main_feedback(args, memory_dir=None):
             file=sys.stderr,
         )
         return 2
+    # A distillation the verdict sets off prints its own line; it goes
+    # after the line saying what was recorded (#185).
+    import contextlib
+    import io
+
+    later = io.StringIO()
     try:
-        item = feedback_mod.record_feedback(
-            root, args.fp, args.verb, args.reason or "",
-            memory_dir=memory_dir, own=bool(getattr(args, "own", False)))
+        with contextlib.redirect_stdout(later):
+            item = feedback_mod.record_feedback(
+                root, args.fp, args.verb, args.reason or "",
+                memory_dir=memory_dir,
+                own=bool(getattr(args, "own", False)))
     except SystemExit as exc:
+        sys.stdout.write(later.getvalue())
         return exc.code if isinstance(exc.code, int) else 2
-    item = item or {}
+    try:
+        return _print_feedback(args, item or {})
+    finally:
+        sys.stdout.write(later.getvalue())
+
+
+def _print_feedback(args, item):
     already = item.get("already")
     if already == "group":
         head_where = item.get("group_head_where")
@@ -970,11 +985,10 @@ def _main_page(args):
 
 
 def _print_covered(item, verb, summary):
-    """Print ``summary`` (what was recorded), then the group members a
-    verdict covered and how to undo one (#135): a group can join findings
-    the reader sees as different. When anything follows the summary, it
-    is printed again last, so the last line always says what was
-    recorded (#162)."""
+    """Print ``summary`` (what was recorded) once, first (#162, #185),
+    then, indented under it, the group members a verdict covered and how
+    to undo one (#135): a group can join findings the reader sees as
+    different."""
     print(summary)
     where = item.get("group_members_where") or []
     for member_fp, member_where in where:
@@ -990,8 +1004,6 @@ def _print_covered(item, verb, summary):
                   "is" if len(released) == 1 else "are",
                   "s" if len(released) == 1 else "",
                   ", ".join(released)))
-    if where or released:
-        print(summary)
 
 
 def _main_slash(args):
