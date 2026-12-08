@@ -2886,8 +2886,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 {number: list(getattr(chunk, "files", []) or [])
                  for number, chunk in enumerate(chunks, 1)},
                 diff_text_by_file, snap)
-        except Exception:
-            pass
+        except Exception as exc:
+            _engine_notes.append(
+                "cited lines were not mapped from the diff to the file "
+                "(%s)" % type(exc).__name__)
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
         try:
             _reviews_scan = root / ".radarhound" / "reviews"
@@ -3450,6 +3452,10 @@ def _finding_md_block(finding):
     if bad_cites:
         lines.append("")
         lines.append(bad_cites)
+    moved = output_mod.relocated_cites_line(finding)
+    if moved:
+        lines.append("")
+        lines.append(moved)
     return "\n".join(lines)
 
 
@@ -3727,8 +3733,10 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
                 {number: list(getattr(chunk, "files", []) or [])
                  for number, chunk in enumerate(chunks, 1)},
                 diff_text_by_file, snap)
-        except Exception:
-            pass
+        except Exception as exc:
+            _eval_notes.append(
+                "cited lines were not mapped from the diff to the file "
+                "(%s)" % type(exc).__name__)
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
         kept, refuted, verify_calls = verify_mod.run_verify(
             deduped_findings, decision.depth, verify_engine, verify_name,

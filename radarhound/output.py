@@ -125,6 +125,17 @@ def _cite_in_text(path, number, text):
     return re.search(pattern, text.replace("\\", "/")) is not None
 
 
+def relocated_cites_line(finding):
+    """The note for cites mapped from diff positions to file lines
+    (#114), or None."""
+    moved = (finding.get("cites_relocated")
+             if isinstance(finding, dict) else None)
+    if not isinstance(moved, list) or not moved:
+        return None
+    return ("Cited lines mapped from the diff to the file: %s."
+            % ", ".join(str(item) for item in moved))
+
+
 def bad_cites_line(finding):
     """The warning for cited lines past the end of their file (#59), or
     None."""
@@ -1202,10 +1213,9 @@ def render_markdown(payload, chunks, scope):
         _bad_cites = bad_cites_line(finding)
         if _bad_cites:
             lines.append(_bad_cites)
-        _moved = finding.get("cites_relocated")
-        if isinstance(_moved, list) and _moved:
-            lines.append("Cited lines mapped from the diff to the file: %s."
-                         % ", ".join(str(item) for item in _moved))
+        _moved = relocated_cites_line(finding)
+        if _moved:
+            lines.append(_moved)
         try:
             _tracked_row = finding.get("tracked_row")
         except Exception:

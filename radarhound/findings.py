@@ -551,6 +551,14 @@ def dedupe(findings):
                 seen.add(item)
                 union_ev.append(item)
         match["evidence"] = union_ev
+        # Keep the record of cites mapped from the diff (#114) when the
+        # kept copy had none of its own.
+        moved = list(match.get("cites_relocated") or [])
+        for item in finding.get("cites_relocated") or []:
+            if item not in moved:
+                moved.append(item)
+        if moved:
+            match["cites_relocated"] = moved
         try:
             rank_old = _SEVERITY_RANK.get(
                 str(match.get("severity", "")), 0)
@@ -850,40 +858,104 @@ def snapshot_lines(snapshot_dir, file_path):
     return [line.strip() for line in text.splitlines()]
 
 
-_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_QUOTED_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12,
+                   "r": 13, '"': 34, "\\": 92}
+
+
+def _diff_header_path(target):
+    """The path of a ``+++`` header, with git's C-style quoting undone
+    (``"b/caf\303\251.py"``) and a trailing tab note dropped."""
+    target = str(target or "").rstrip("\r")
+    if len(target) >= 2 and target.startswith('"') and target.endswith('"'):
+        body = target[1:-1]
+        out = bytearray()
+        index = 0
+        while index < len(body):
+            char = body[index]
+            if char == "\\" and index + 1 < len(body):
+                nxt = body[index + 1]
+                digits = body[index + 1:index + 4]
+                if len(digits) == 3 and all(c in "01234567" for c in digits):
+                    out.append(int(digits, 8) & 0xFF)
+                    index += 4
+                    continue
+                if nxt in _QUOTED_ESCAPES:
+                    out.append(_QUOTED_ESCAPES[nxt])
+                    index += 2
+                    continue
+            out.extend(char.encode("utf-8"))
+            index += 1
+        target = out.decode("utf-8", errors="replace")
+    else:
+        target = target.split("\t", 1)[0].strip()
+    return target
+
+
+def _diff_positions(diff_text):
+    """``({position: (path, line)}, {position: hunk})`` for a diff text.
+
+    Inside a hunk the header counts say how many lines are left, so an
+    added line that starts ``++ `` or ``-- `` is a line, not a header."""
+    out = {}
+    hunk_of = {}
+    path = None
+    line = None
+    old_left = new_left = 0
+    hunk = 0
+    for position, raw in enumerate(str(diff_text or "").split("\n"), 1):
+        raw = raw.rstrip("\r")
+        if path is not None and line is not None and (old_left > 0
+                                                       or new_left > 0):
+            if raw.startswith("+"):
+                out[position] = (path, line)
+                hunk_of[position] = hunk
+                line += 1
+                new_left -= 1
+                continue
+            if raw.startswith(" ") or raw == "":
+                out[position] = (path, line)
+                hunk_of[position] = hunk
+                line += 1
+                new_left -= 1
+                old_left -= 1
+                continue
+            if raw.startswith("-"):
+                hunk_of[position] = hunk
+                old_left -= 1
+                continue
+            if raw.startswith("\\"):
+                hunk_of[position] = hunk
+                continue
+            # Anything else ends the hunk early; read it as a header.
+            old_left = new_left = 0
+        elif raw.startswith("\\") and line is not None:
+            hunk_of[position] = hunk
+            continue
+        if raw.startswith("diff --git "):
+            path, line = None, None
+            continue
+        if raw.startswith("+++ "):
+            target = _diff_header_path(raw[4:])
+            path = None if target == "/dev/null" else _cite_path(target)
+            line = None
+            continue
+        match = _HUNK_RE.match(raw)
+        if match:
+            old_left = int(match.group(1)) if match.group(1) else 1
+            line = int(match.group(2))
+            new_left = int(match.group(3)) if match.group(3) else 1
+            hunk += 1
+            continue
+        line = None
+    return out, hunk_of
 
 
 def diff_position_map(diff_text):
     """``{position: (path, line)}`` for a diff text: the 1-based line
     position of each added or context line in the text, and the file and
     new-file line it shows (#114)."""
-    out = {}
-    path = None
-    line = None
-    for position, raw in enumerate(str(diff_text or "").split("\n"), 1):
-        raw = raw.rstrip("\r")
-        if raw.startswith("diff --git "):
-            path, line = None, None
-            continue
-        if raw.startswith("+++ "):
-            target = raw[4:].strip()
-            path = None if target == "/dev/null" else _cite_path(target)
-            line = None
-            continue
-        match = _HUNK_RE.match(raw)
-        if match:
-            line = int(match.group(1))
-            continue
-        if path is None or line is None:
-            continue
-        if raw.startswith("+") or raw.startswith(" "):
-            out[position] = (path, line)
-            line += 1
-        elif raw.startswith("-") or raw.startswith("\\"):
-            continue
-        else:
-            line = None
-    return out
+    return _diff_positions(diff_text)[0]
 
 
 def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
@@ -916,21 +988,30 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             if key not in maps:
                 parts = [str((diff_text_by_file or {}).get(path) or "")
                          for path in files]
-                maps[key] = diff_position_map(
+                maps[key] = _diff_positions(
                     "\n".join(part for part in parts if part))
             out.append(maps[key])
         own = _cite_path(finding.get("file"))
         if own and (diff_text_by_file or {}).get(own):
             key = ("file", own)
             if key not in maps:
-                maps[key] = diff_position_map(diff_text_by_file[own])
+                maps[key] = _diff_positions(diff_text_by_file[own])
             out.append(maps[key])
         return out
 
-    def map_number(position_map, path, number):
-        for candidate in (number, number - 1, number + 1):
+    def map_number(maps_pair, path, number):
+        position_map, hunk_of = maps_pair
+        hit = position_map.get(number)
+        if hit:
+            return hit[1] if hit[0] == path else None
+        # One off is forgiven only inside the hunk the position is in:
+        # never across a hunk or file header (#198 review).
+        hunk = hunk_of.get(number)
+        if hunk is None:
+            return None
+        for candidate in (number - 1, number + 1):
             hit = position_map.get(candidate)
-            if hit and hit[0] == path:
+            if hit and hit[0] == path and hunk_of.get(candidate) == hunk:
                 return hit[1]
         return None
 
@@ -969,17 +1050,54 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                       and number > line_count(path))
         if not past:
             continue
-        mapping = None
-        for position_map in position_maps(finding):
+        def attempt(maps_pair, wanted):
             tried = {}
-            for path, number in past:
-                new = map_number(position_map, path, number)
-                if new is None or new > line_count(path):
-                    tried = None
-                    break
+            for path, number in wanted:
+                new = map_number(maps_pair, path, number)
+                if (new is None or line_count(path) is None
+                        or new > line_count(path)):
+                    return None
                 tried[(path, number)] = new
-            if tried:
-                mapping = tried
+            return tried
+
+        def ordered(mapping):
+            """Every cited range still runs forwards once mapped."""
+            pairs = []
+            try:
+                pairs.append((own, int(finding.get("line_start") or 0),
+                              int(finding.get("line_end") or 0)))
+            except (TypeError, ValueError):
+                pass
+            for text in texts:
+                for match in _CITE_RE.finditer(text):
+                    if match.group(3):
+                        path = _cite_path(match.group(1))
+                        if "/" not in path and path == own.rsplit("/", 1)[-1]:
+                            path = own
+                        pairs.append((path, int(match.group(2)),
+                                      int(match.group(3))))
+            for path, first, last in pairs:
+                if not first or not last:
+                    continue
+                first = mapping.get((path, first), first)
+                last = mapping.get((path, last), last)
+                if first > last:
+                    return False
+            return True
+
+        # A cite inside the file may still be a diff position: the
+        # hunter counted every line the same way. Map all of a finding's
+        # cites together when they all land on file lines; map only the
+        # past-end ones when that keeps every range forwards (#198).
+        everything = sorted(cites)
+        mapping = None
+        for maps_pair in position_maps(finding):
+            for wanted in (everything, past):
+                tried = attempt(maps_pair, wanted)
+                if tried and ordered(tried):
+                    mapping = tried
+                    break
+            if mapping:
                 break
         if not mapping:
             continue
@@ -1019,7 +1137,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                 finding[key] = fix(str(finding[key]))
         finding["cites_relocated"] = [
             "%s:%d -> %d" % (path, number, new)
-            for (path, number), new in sorted(mapping.items())]
+            for (path, number), new in sorted(mapping.items())
+            if number != new]
         changed += 1
     return changed
 

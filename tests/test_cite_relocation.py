@@ -104,5 +104,79 @@ class PositionMapTest(unittest.TestCase):
         self.assertEqual(mapping[lines.index("+new2") + 1], ("x.py", 12))
 
 
+class ReviewFixesTest(unittest.TestCase):
+    """#198 review: whole ranges, hunk-aware parsing, quoted paths."""
+
+    def setUp(self):
+        self.snap = Path(tempfile.mkdtemp(prefix="rh-test-198-"))
+        self.addCleanup(shutil.rmtree, str(self.snap), True)
+        self.lines = ["c%d = %d" % (i, i) for i in range(1, 31)]
+        (self.snap / "c.py").write_text(NL.join(self.lines) + NL,
+                                        encoding="utf-8")
+        self.diff = _new_file_diff("c.py", self.lines)
+        self.text = self.diff.split(NL)
+
+    def test_a_range_across_the_end_is_mapped_whole(self):
+        start = self.text.index("+c20 = 20") + 1
+        end = self.text.index("+c28 = 28") + 1
+        self.assertLessEqual(start, 30)
+        self.assertGreater(end, 30)
+        finding = {"chunk": 1, "file": "c.py", "line_start": start,
+                   "line_end": end, "evidence": ["c.py:%d-%d" % (start, end)]}
+        findings_mod.relocate_diff_positions(
+            [finding], {1: ["c.py"]}, {"c.py": self.diff}, self.snap)
+        self.assertEqual((finding["line_start"], finding["line_end"]),
+                         (20, 28))
+        self.assertEqual(finding["evidence"], ["c.py:20-28"])
+
+    def test_an_added_line_that_looks_like_a_header_is_a_line(self):
+        diff = NL.join([
+            "diff --git a/d.py b/d.py", "--- a/d.py", "+++ b/d.py",
+            "@@ -1,0 +1,3 @@", "+x = 1", "++++ b/other.py", "+y = 2"])
+        positions = findings_mod.diff_position_map(diff)
+        self.assertEqual(positions[6], ("d.py", 2))
+        self.assertEqual(positions[7], ("d.py", 3))
+
+    def test_one_off_does_not_cross_a_hunk_header(self):
+        diff = NL.join([
+            "diff --git a/c.py b/c.py", "--- a/c.py", "+++ b/c.py",
+            "@@ -1,1 +1,1 @@", "-old", "+c1 = 1",
+            "@@ -20,1 +20,1 @@", "-old", "+c20 = 20"])
+        maps = findings_mod._diff_positions(diff)
+        # Position 7 is the second hunk's header: not one off line 1.
+        self.assertNotIn(7, maps[1])
+        finding = {"chunk": 1, "file": "c.py", "line_start": 7,
+                   "line_end": 7, "evidence": ["c.py:7"]}
+        (self.snap / "c.py").write_text("x" + NL, encoding="utf-8")
+        changed = findings_mod.relocate_diff_positions(
+            [finding], {1: ["c.py"]}, {"c.py": diff}, self.snap)
+        self.assertEqual(changed, 0)
+
+    def test_a_quoted_non_ascii_path_is_unquoted(self):
+        diff = NL.join([
+            r'diff --git "a/caf\303\251.py" "b/caf\303\251.py"',
+            r'--- "a/caf\303\251.py"', r'+++ "b/caf\303\251.py"',
+            "@@ -0,0 +1,1 @@", "+x = 1"])
+        positions = findings_mod.diff_position_map(diff)
+        self.assertEqual(positions[5], ("caf" + chr(0xE9) + ".py", 1))
+
+    def test_dedupe_keeps_the_mapped_cites(self):
+        one = {"file": "c.py", "line_start": 3, "line_end": 3,
+               "title": "same defect here", "body": "x", "severity": "major",
+               "evidence": ["c.py:3"]}
+        two = dict(one, cites_relocated=["c.py:40 -> 3"])
+        kept, merged = findings_mod.dedupe([one, two])
+        self.assertEqual(merged, 1)
+        self.assertEqual(kept[0].get("cites_relocated"), ["c.py:40 -> 3"])
+
+    def test_the_note_is_in_the_posted_block(self):
+        from radarhound import review as review_mod
+        finding = {"file": "c.py", "line_start": 3, "line_end": 3,
+                   "severity": "major", "title": "t", "body": "b",
+                   "cites_relocated": ["c.py:40 -> 3"]}
+        block = review_mod._finding_md_block(finding)
+        self.assertIn("mapped from the diff to the file: c.py:40 -> 3", block)
+
+
 if __name__ == "__main__":
     unittest.main()
