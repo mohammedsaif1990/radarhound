@@ -610,14 +610,21 @@ def _main_feedback(args, memory_dir=None):
                 file=sys.stderr,
             )
             return 2
+        import contextlib
+        import io
+
+        later = io.StringIO()
         try:
-            feedback_mod.record_miss(
-                root, args.file, args.title, args.body or "",
-                args.severity or "Major", memory_dir=memory_dir,
-            )
+            with contextlib.redirect_stdout(later):
+                feedback_mod.record_miss(
+                    root, args.file, args.title, args.body or "",
+                    args.severity or "Major", memory_dir=memory_dir,
+                )
         except SystemExit as exc:
+            sys.stdout.write(later.getvalue())
             return exc.code if isinstance(exc.code, int) else 2
         print("recorded miss for %s" % args.file)
+        sys.stdout.write(later.getvalue())
         return 0
     if args.fp is None or args.verb is None:
         print(

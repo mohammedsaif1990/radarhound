@@ -3,6 +3,7 @@
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from radarhound import feedback as feedback_mod
@@ -213,6 +214,18 @@ class GroupVerdictCliTest(GroupVerdictTest):
         lines = out.strip().splitlines()
         self.assertTrue(lines[0].startswith("recorded accept for head"), out)
         self.assertEqual(lines[-1], "distilled 5 items")
+
+    def test_output_before_a_refusal_is_still_printed(self):
+        # #189 review: what the record step printed before it exited is
+        # not lost.
+        def _refuse(*a, **k):
+            print("distilled 1 items")
+            raise SystemExit(3)
+
+        with mock.patch.object(feedback_mod, "record_feedback", _refuse):
+            code, out, _err = self._cli(["feedback", "head", "accept"])
+        self.assertEqual(code, 3)
+        self.assertEqual(out.strip(), "distilled 1 items")
 
     def test_head_own_names_the_released_members(self):
         self._cli(["feedback", "head", "accept"])
