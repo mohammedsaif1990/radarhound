@@ -18,7 +18,8 @@ change behaviour.
 - `rh follow` fetched with no prompt guard and no time limit, so a remote
   that asked for a password, a passphrase or a credential dialog, or that
   hung, stopped the follower for good. The fetch now cannot prompt, gives
-  up after 2 minutes, and is retried at the next tick (#183).
+  up after 10 minutes (a first fetch that does says so), and is retried at
+  the next tick (#183).
 
 ## [0.1.14] - 2026-12-08
 

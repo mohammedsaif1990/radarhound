@@ -1,6 +1,7 @@
 """B17: `rh follow` reviews every new push of a branch."""
 
 import io
+import os
 import json
 import shutil
 import subprocess
@@ -310,7 +311,32 @@ class FollowOnceTest(unittest.TestCase):
         self.assertEqual(args[1], "--")
         self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
         self.assertEqual(env["GCM_INTERACTIVE"], "never")
+        if not (os.environ.get("GIT_SSH_COMMAND")
+                or os.environ.get("GIT_SSH")):
+            self.assertEqual(env.get("GIT_SSH_COMMAND"),
+                             "ssh -o BatchMode=yes")
         self.assertEqual(timeout, follow_mod.FETCH_TIMEOUT_S)
+
+    def test_a_first_fetch_that_times_out_says_so(self):
+        from unittest import mock
+
+        from radarhound import gitutil
+
+        real = gitutil.run
+
+        def _run(args, cwd=None, env=None, timeout=None):
+            if args and args[0] == "fetch":
+                raise gitutil.GitError("git fetch timed out after 600 s")
+            return real(args, cwd=cwd, env=env, timeout=timeout)
+
+        buf = io.StringIO()
+        with mock.patch.object(gitutil, "run", _run):
+            code = self.run_follow(repo=self.follower, source=str(self.src),
+                                   branch="feat", once=True,
+                                   review_fn=_stub([]), out=buf)
+        self.assertEqual(code, 2)
+        self.assertIn("took more than 10 minutes", buf.getvalue())
+        self.assertNotIn("check --source", buf.getvalue())
 
     def test_a_missing_target_branch_stops_before_the_loop(self):
         (self.follower / ".radarhound").mkdir(exist_ok=True)

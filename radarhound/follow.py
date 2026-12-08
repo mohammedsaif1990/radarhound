@@ -14,8 +14,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-# Seconds one follower fetch may take (#183).
-FETCH_TIMEOUT_S = 120
+# Seconds one follower fetch may take (#183): long enough for a first
+# fetch of a large branch over a slow link, short enough that a remote
+# that hangs does not stop the follower for good.
+FETCH_TIMEOUT_S = 600
 
 
 def _read_state(state_file):
@@ -162,6 +164,8 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
             except Exception as exc:
                 _emit(out, "radarhound: fetch failed for %s: %s"
                       % (branch, _one_line(exc)))
+                if "timed out" in str(exc):
+                    return "fetch timed out"
                 return "fetch failed"
             try:
                 # refs/heads/: a tag of the same name must not win.
@@ -244,6 +248,11 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
         if first == "stopped":
             return 0
         if first == "reinstalled":
+            return 2
+        if first == "fetch timed out":
+            _emit(out, "radarhound: the fetch of %s from %s took more than "
+                       "%d minutes; check the network and the remote"
+                  % (branch, source, FETCH_TIMEOUT_S // 60))
             return 2
         if first == "fetch failed":
             # The first fetch shows whether --source and --branch exist;
