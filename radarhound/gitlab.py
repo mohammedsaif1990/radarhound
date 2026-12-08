@@ -156,6 +156,8 @@ def ensure_mr_commits(root, project, number, base_sha, head_sha, fetch=True,
     fetched and a missing commit exits 2, naming the fetch to run.
     """
     from . import gitutil
+    from .github import HOST_FETCH_TIMEOUT_S
+    from .review import _quiet_fetch_env
 
     for sha in (head_sha, base_sha):
         # The ids come from the API; one that is not a commit id (or that
@@ -176,8 +178,9 @@ def ensure_mr_commits(root, project, number, base_sha, head_sha, fetch=True,
               file=sys.stderr)
         raise SystemExit(2)
     try:
-        gitutil.run(["fetch", "--quiet", "--no-tags", remote, refspec],
-                    cwd=str(root))
+        gitutil.run(["fetch", "--quiet", "--no-tags", "--", remote, refspec],
+                    cwd=str(root), env=_quiet_fetch_env(root),
+                    timeout=HOST_FETCH_TIMEOUT_S)
     except gitutil.GitError as exc:
         print("radarhound: could not fetch MR !%d from %s: %s"
               % (number, remote, exc), file=sys.stderr)
@@ -187,8 +190,10 @@ def ensure_mr_commits(root, project, number, base_sha, head_sha, fetch=True,
         # Not every server serves a commit by id; keep the reason for the
         # message below.
         try:
-            gitutil.run(["fetch", "--quiet", "--no-tags", remote, base_sha],
-                        cwd=str(root))
+            gitutil.run(["fetch", "--quiet", "--no-tags", "--", remote,
+                         base_sha],
+                        cwd=str(root), env=_quiet_fetch_env(root),
+                        timeout=HOST_FETCH_TIMEOUT_S)
         except gitutil.GitError as exc:
             # git's own words, not the command line.
             lines = [line.strip() for line in

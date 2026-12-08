@@ -20,6 +20,10 @@ change behaviour.
   hung, stopped the follower for good. The fetch now cannot prompt, gives
   up after 10 minutes (a first fetch that does says so), and is retried at
   the next tick (#183).
+- A pull request's commit ids from the GitHub API reached `git fetch`
+  unchecked. They are now checked as commit ids first, as merge request
+  ids already were, and the GitHub and GitLab fetches cannot prompt and
+  give up after 10 minutes (#195).
 
 ## [0.1.14] - 2026-12-08
 

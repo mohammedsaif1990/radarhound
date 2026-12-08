@@ -18,6 +18,7 @@ when it has something to say, and posts nothing otherwise.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -116,6 +117,10 @@ def _fetch_source(root, repo):
     return "https://github.com/%s.git" % repo
 
 
+# Seconds a pull request fetch may take: no prompt can stop it (#195).
+HOST_FETCH_TIMEOUT_S = 600
+
+
 def ensure_commits(root, number, base_sha, head_sha, repo=None, fetch=True):
     """Fetch the PR's head (and base) when they are missing locally.
 
@@ -123,7 +128,15 @@ def ensure_commits(root, number, base_sha, head_sha, repo=None, fetch=True):
     and a missing commit exits 2.
     """
     from . import gitutil
+    from .review import _quiet_fetch_env
 
+    for sha in (head_sha, base_sha):
+        # The ids come from the API; one that is not a commit id (or that
+        # starts with "-") never reaches a git command line (#195).
+        if not re.match(r"^[0-9a-fA-F]{7,64}$", str(sha or "")):
+            print("radarhound: pull request #%d names %r as a commit, which "
+                  "is not a commit id" % (number, sha), file=sys.stderr)
+            raise SystemExit(2)
     wanted = [sha for sha in (head_sha, base_sha) if not _has_commit(root, sha)]
     if not wanted:
         return
@@ -137,8 +150,9 @@ def ensure_commits(root, number, base_sha, head_sha, repo=None, fetch=True):
     refspecs = ["pull/%d/head" % number] + [
         sha for sha in wanted if sha == base_sha]
     try:
-        gitutil.run(["fetch", "--quiet", "--no-tags", source] + refspecs,
-                    cwd=str(root))
+        gitutil.run(["fetch", "--quiet", "--no-tags", "--", source] + refspecs,
+                    cwd=str(root), env=_quiet_fetch_env(root),
+                    timeout=HOST_FETCH_TIMEOUT_S)
     except gitutil.GitError as exc:
         print("radarhound: could not fetch pull request #%d from %s: %s"
               % (number, source, exc), file=sys.stderr)
