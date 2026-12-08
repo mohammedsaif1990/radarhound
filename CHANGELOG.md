@@ -23,6 +23,10 @@ change behaviour.
   reported as introduced. When every line it cites is a line the change
   removed elsewhere, and the verifier names no cause in a line the change
   wrote, it is now filed as pre-existing, with the reason (#175, #176).
+- Two findings of the same defect at the same line, worded differently,
+  could stay in separate groups and need two verdicts. Findings on the
+  same file and lines, of the same origin, whose titles and triggers
+  share most words are now put in one group (#137).
 
 ## [0.1.15] - 2026-12-08
 
