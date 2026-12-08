@@ -11,7 +11,10 @@ change behaviour.
 - A malformed entry in `.radarhound/canary.json` (not an object) stopped
   the review with a traceback, and an unreadable file raised. The entry
   is now left out, so that engine counts as not checked, an unreadable
-  file reads as empty, and stderr says so once (#190).
+  file reads as empty, and stderr and the engine note say so (#190). A
+  canary flag stored as a string ("false") no longer passes, and `rh
+  canary` no longer replaces a file it could not read with its own
+  results alone.
 - `rh follow` fetched with no prompt guard and no time limit, so a remote
   that asked for a password, a passphrase or a credential dialog, or that
   hung, stopped the follower for good. The fetch now cannot prompt, gives

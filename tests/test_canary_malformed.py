@@ -19,6 +19,7 @@ class MalformedCanaryTest(unittest.TestCase):
         (self.root / ".radarhound").mkdir()
         self.path = self.root / canary_mod.CANARY_FILE
         canary_mod._CANARY_NOTED.clear()
+        canary_mod._MALFORMED.clear()
 
     def _read(self):
         err = io.StringIO()
@@ -38,7 +39,14 @@ class MalformedCanaryTest(unittest.TestCase):
         ok, message = canary_mod.engine_ok(
             {"codex": "passed"}, "codex", "hunt", True, current_hash="h")
         self.assertFalse(ok)
-        self.assertIn("rh canary codex", message)
+        self.assertIn("engine 'codex' has a malformed entry in "
+                      ".radarhound/canary.json", message)
+        # A changed file is said again (a follower reads it every tick).
+        import os
+        stat = self.path.stat()
+        os.utime(self.path, ns=(stat.st_atime_ns,
+                                stat.st_mtime_ns + 10 ** 9))
+        self.assertIn("malformed entries", self._read()[1])
         self.assertFalse(canary_mod.canary_passes("passed"))
         self.assertFalse(canary_mod.write_shell_ok(["x"]))
 
@@ -57,6 +65,31 @@ class MalformedCanaryTest(unittest.TestCase):
             entries, err = self._read()
         self.assertEqual(entries, {})
         self.assertIn("(PermissionError)", err)
+
+    def test_string_flags_do_not_pass(self):
+        entry = {"cmd_hash": "h", "find": "false", "write_blocked": "false",
+                 "shell_blocked": "false"}
+        self.assertFalse(canary_mod.canary_passes(entry))
+        self.assertFalse(canary_mod.write_shell_ok(entry))
+        ok, _message = canary_mod.engine_ok({"x": entry}, "x", "hunt", True,
+                                            current_hash="h")
+        self.assertFalse(ok)
+
+    def test_an_unreadable_file_is_not_replaced_by_a_write(self):
+        self.path.write_text(json.dumps({"claude": {"cmd_hash": "h"}}),
+                             encoding="utf-8")
+        real = Path.read_text
+
+        def _locked(path, *a, **k):
+            if path.name == "canary.json":
+                raise PermissionError("locked")
+            return real(path, *a, **k)
+
+        with mock.patch.object(Path, "read_text", _locked), \
+                self.assertRaises(canary_mod.CanaryReadError):
+            canary_mod.write_canary(self.root, {"codex": {"cmd_hash": "c"}})
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")),
+                         {"claude": {"cmd_hash": "h"}})
 
     def test_writing_drops_the_malformed_entry(self):
         self.path.write_text(json.dumps({"codex": "passed"}),
