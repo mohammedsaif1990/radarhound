@@ -6,6 +6,8 @@ change behaviour.
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-08
+
 ### Fixed
 
 - A finding could cite lines far past the end of its file (`:328` in a
@@ -585,6 +587,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.16]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.12...v0.1.13
