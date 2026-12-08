@@ -23,7 +23,7 @@ Never start a second review while one is running.
 
 Useful flags:
 
-- `--scope latest`: only what changed since the last review (use after a fix; the whole range when there was none)
+- `--scope latest`: only what changed since the last review (use after a fix; the whole range when there was none or the branch was rebased)
 - `--mode scout`: material findings only
 - `--pr N`: review GitHub pull request N. Add `--post` only when the user asks
   to post the review on the pull request.

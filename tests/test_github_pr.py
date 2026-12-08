@@ -453,6 +453,17 @@ class CommentBodyTest(unittest.TestCase):
         # Whole findings only: every heading shown keeps its fp marker.
         self.assertEqual(body.count("\n### "), body.count("<!-- radarhound fp="))
 
+    def test_a_latest_review_of_the_whole_range_says_why(self):
+        # #186 review: the comment says --scope latest took everything.
+        payload = {"id": "r1", "range": "a..b", "findings": [],
+                   "scope_choice": "latest", "incremental": False,
+                   "scope_note": "no earlier review, so the whole range"}
+        body = github_mod.comment_body(payload)
+        self.assertIn("`--scope latest` was asked for, but there was no "
+                      "earlier review; the whole range was checked.", body)
+        payload["scope_note"] = ""
+        self.assertNotIn("--scope latest", github_mod.comment_body(payload))
+
     def test_a_heading_inside_a_body_does_not_move_the_cut(self):
         finding = {"severity": "Minor", "title": "T", "file": "f.py",
                    "line_start": 1, "line_end": 1, "fp": "0" * 16,

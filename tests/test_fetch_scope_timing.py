@@ -257,6 +257,18 @@ class ScopeBranchTest(unittest.TestCase):
         sha_b = _git(self.repo, "rev-parse", "HEAD").strip()
         return sha_a, sha_b
 
+    def test_detached_latest_without_branch_exits_2(self):
+        from radarhound.review import run_review
+        sha_a, _sha_b = self._two_commits_detached()
+        _git(self.repo, "checkout", "--detach", sha_a)
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            run_review(repo=self.repo, base="main", head="HEAD",
+                       scope_choice="latest", engines=_empty_engines())
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("HEAD is detached; pass --branch <name>",
+                      err.getvalue())
+
     def test_detached_latest_continues_under_branch(self):
         from radarhound.review import run_review
         sha_a, sha_b = self._two_commits_detached()
@@ -286,8 +298,8 @@ class ScopeBranchTest(unittest.TestCase):
             info = run_review(repo=self.repo, base="main", head="HEAD",
                               branch="feat-new", scope_choice="latest",
                               engines=_empty_engines())
-        self.assertIn("no earlier review under 'feat-new'; --scope latest "
-                      "reviews the whole range this time", err.getvalue())
+        self.assertIn("no earlier review under 'feat-new', so --scope "
+                      "latest takes the whole range", err.getvalue())
         self.assertFalse(info["scope"].incremental)
         self.assertEqual(info["scope"].range_from,
                          _git(self.repo, "rev-parse", "main").strip())
@@ -520,6 +532,17 @@ class MrScopeTest(unittest.TestCase):
         self.assertEqual(info["scope"].range_from, self.base)
         payload = _payload_of(info)
         self.assertEqual(payload["scope_choice"], "latest")
+
+    def test_mr_latest_without_source_branch_exits_2(self):
+        from radarhound.review import run_review
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            run_review(repo=self.repo, mr=10,
+                       client=FakeGlab(dict(self._mr(), source_branch="")),
+                       engines=_empty_engines(), scope_choice="latest")
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("needs the merge request's source branch",
+                      err.getvalue())
 
     def test_mr_latest_without_state_reviews_the_whole_mr(self):
         from radarhound.review import run_review

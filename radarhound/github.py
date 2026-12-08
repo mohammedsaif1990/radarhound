@@ -285,6 +285,11 @@ def comment_body(payload, repo=None, head_sha=None):
         lines.append("Only the commits since the last review were checked "
                      "(`--scope latest`). Findings in earlier comments are "
                      "not repeated here.")
+    elif payload.get("scope_note"):
+        lines.append("")
+        lines.append("`--scope latest` was asked for, but there was %s; "
+                     "the whole range was checked." % str(
+                         payload.get("scope_note")).split(", so ")[0])
     if status not in ("reviewed", "skipped"):
         # The report's own first line says what was not checked and why
         # (a failed ask step, a spent budget, a computer that slept).

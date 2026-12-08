@@ -1908,8 +1908,8 @@ def _latest_whole(key, candidate):
     else:
         why = "no earlier review under '%s'" % (key,)
         note = "no earlier review"
-    print("radarhound: %s; --scope latest reviews the whole range this "
-          "time" % why, file=sys.stderr)
+    print("radarhound: %s, so --scope latest takes the whole range"
+          % why, file=sys.stderr)
     return note + ", so the whole range"
 
 
@@ -2337,6 +2337,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         if _scope_choice_str == "mr":
             _mr_full = True
         elif _scope_choice_str == "latest":
+            if not mr_branch:
+                print("radarhound: --scope latest needs the merge "
+                      "request's source branch, and the host gave none; "
+                      "run with --scope mr", file=sys.stderr)
+                raise SystemExit(2)
             _candidate = state.get(mr_branch)
             _ok = False
             if isinstance(_candidate, str) and _candidate:
@@ -2405,7 +2410,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 except gitutil.GitError:
                     _ok = False
             _local_full = False
-            if not _ok and _key is None:
+            if not _ok and (_key is None or _key == _head_tmp):
                 _latest_state_error(_key)
             if not _ok:
                 _scope_note = _latest_whole(_key, _candidate)
@@ -2855,7 +2860,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 root, review_id, _pre_range, kept, snap)
             kept = [finding for finding in kept
                     if not output_mod._head_is_preexisting(finding)]
-        if _scope_choice_str == "latest":
+        if _scope_choice_str == "latest" and scope.incremental:
             _carry_from = _branch_review_ids
         else:
             _carry_from = None
