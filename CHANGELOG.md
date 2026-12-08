@@ -8,6 +8,10 @@ change behaviour.
 
 ### Fixed
 
+- `--scope latest` on a branch with no earlier review, or one whose last
+  reviewed commit was rebased away, exited 2, so a pipeline that always
+  passes it failed on the first push. It now reviews the whole range and
+  says why on stderr and in the report's `Scope:` line (#179).
 - A review clone whose `origin` is another local checkout took in work
   already merged upstream when that checkout's base branch was behind its
   own upstream, and nothing warned. The review now fetches the

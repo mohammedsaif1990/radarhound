@@ -109,7 +109,7 @@ Useful variations:
 
 ```text
 rh review --dry-run            # print the decision and the chunks, write nothing
-rh review --scope latest       # only what changed since the last review
+rh review --scope latest       # only what changed since the last review (all of it on the first)
 rh review --mode scout         # material findings only (default: hound, everything real)
 rh review --pr 42              # review GitHub pull request 42 (fetches it if needed)
 rh review --pr 42 --post       # ...and post the review as one comment on the PR

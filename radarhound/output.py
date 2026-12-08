@@ -429,7 +429,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   probe_failures=None, probe_skipped=None,
                   rules_errors=None, grouping=None,
                   scope_choice="auto", time_by_pass=None,
-                  carried=None, tracked=None, pre_existing=None,
+                  scope_note=None, carried=None, tracked=None, pre_existing=None,
                   pre_existing_config=None, call_budget=None,
                   minute_budget=None, call_budget_base=None,
                   calls_per_file=None, max_calls_ceiling=None,
@@ -511,6 +511,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "rules_errors": list(rules_errors or []),
         "grouping": dict(grouping or {}),
         "scope_choice": str(scope_choice or "auto"),
+        "scope_note": str(scope_note or ""),
         "time_by_pass": list(time_by_pass or []),
         "carried": list(carried or []),
         "tracked": list(tracked or []),
@@ -788,9 +789,11 @@ def render_markdown(payload, chunks, scope):
         else:
             lines.append("Scope: auto (merge-base, key %s)" % _state_key)
     else:
-        lines.append("Scope: %s (%s)" % (
+        lines.append("Scope: %s (%s%s)" % (
             _scope_choice,
             "incremental" if payload["incremental"] else "merge-base",
+            ("; " + payload["scope_note"]) if payload.get("scope_note")
+            else "",
         ))
     if payload.get("pre_existing_config") is not None:
         lines.append("Pre-existing: %s (%s)" % (

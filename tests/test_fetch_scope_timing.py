@@ -276,18 +276,43 @@ class ScopeBranchTest(unittest.TestCase):
         md = Path(info2["md"]).read_text(encoding="utf-8")
         self.assertIn("Scope: latest (incremental)", md)
 
-    def test_latest_without_state_exits_2(self):
+    def test_latest_without_state_reviews_the_whole_range(self):
+        # #179: a pipeline that always passes --scope latest works on
+        # the first push too.
         from radarhound.review import run_review
         _commit(self.repo, "a.py", "print('a')\n")
         err = io.StringIO()
         with redirect_stderr(err):
-            with self.assertRaises(SystemExit) as raised:
-                run_review(repo=self.repo, base="main", head="HEAD",
-                           branch="feat-new", scope_choice="latest",
-                           engines=_empty_engines())
-        self.assertEqual(raised.exception.code, 2)
-        self.assertIn("no earlier review under 'feat-new'",
+            info = run_review(repo=self.repo, base="main", head="HEAD",
+                              branch="feat-new", scope_choice="latest",
+                              engines=_empty_engines())
+        self.assertIn("no earlier review under 'feat-new'; --scope latest "
+                      "reviews the whole range this time", err.getvalue())
+        self.assertFalse(info["scope"].incremental)
+        self.assertEqual(info["scope"].range_from,
+                         _git(self.repo, "rev-parse", "main").strip())
+        payload = _payload_of(info)
+        self.assertEqual(payload["scope_note"],
+                         "no earlier review, so the whole range")
+        md = Path(info["md"]).read_text(encoding="utf-8")
+        self.assertIn("Scope: latest (merge-base; no earlier review, so "
+                      "the whole range)", md)
+
+    def test_latest_after_a_rebase_reviews_the_whole_range(self):
+        from radarhound.review import run_review
+        _commit(self.repo, "a.py", "print('a')\n")
+        with redirect_stderr(io.StringIO()):
+            run_review(repo=self.repo, base="main", head="HEAD",
+                       branch="feat-rb", engines=_empty_engines())
+        _git(self.repo, "commit", "--amend", "-q", "-m", "rewritten")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            info = run_review(repo=self.repo, base="main", head="HEAD",
+                              branch="feat-rb", scope_choice="latest",
+                              engines=_empty_engines(), again=True)
+        self.assertIn("is not in this branch (was it rebased?)",
                       err.getvalue())
+        self.assertFalse(info["scope"].incremental)
 
     def test_scope_mr_ignores_state(self):
         from radarhound.review import run_review
@@ -496,18 +521,17 @@ class MrScopeTest(unittest.TestCase):
         payload = _payload_of(info)
         self.assertEqual(payload["scope_choice"], "latest")
 
-    def test_mr_latest_without_state_exits_2(self):
+    def test_mr_latest_without_state_reviews_the_whole_mr(self):
         from radarhound.review import run_review
         err = io.StringIO()
         with redirect_stderr(err):
-            with self.assertRaises(SystemExit) as raised:
-                run_review(repo=self.repo, mr=10,
-                           client=FakeGlab(self._mr()),
-                           engines=_empty_engines(),
-                           scope_choice="latest")
-        self.assertEqual(raised.exception.code, 2)
+            info = run_review(repo=self.repo, mr=10,
+                              client=FakeGlab(self._mr()),
+                              engines=_empty_engines(),
+                              scope_choice="latest")
         self.assertIn(
             "no earlier review under 'feat-mr'", err.getvalue())
+        self.assertFalse(info["scope"].incremental)
 
 
 class TimeByPassTest(unittest.TestCase):

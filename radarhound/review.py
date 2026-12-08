@@ -1897,11 +1897,29 @@ def _refuse_if_behind_checkout_upstream(root, base, remote, branch,
         raise SystemExit(2)
 
 
+def _latest_whole(key, candidate):
+    """The note for ``--scope latest`` with nothing earlier to continue
+    from (#179): the whole range is reviewed instead, and stderr and the
+    report header say why."""
+    if candidate:
+        why = ("the commit the last review of '%s' ended at is not in "
+               "this branch (was it rebased?)" % (key,))
+        note = "last review's commit not in the branch"
+    else:
+        why = "no earlier review under '%s'" % (key,)
+        note = "no earlier review"
+    print("radarhound: %s; --scope latest reviews the whole range this "
+          "time" % why, file=sys.stderr)
+    return note + ", so the whole range"
+
+
 def _latest_state_error(key):
+    """``--scope latest`` with no key to find the last review under:
+    HEAD is detached and no ``--branch`` was given."""
     print(
-        "radarhound: no earlier review under '%s' to continue from; "
-        "run with --scope mr (or pass --branch <name> when HEAD is "
-        "detached)" % (key,),
+        "radarhound: --scope latest needs the branch the last review ran "
+        "under, and HEAD is detached; pass --branch <name>, or run with "
+        "--scope mr",
         file=sys.stderr,
     )
     raise SystemExit(2)
@@ -2270,6 +2288,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         )
         raise SystemExit(2)
     _scope_choice_str = scope_choice or "auto"
+    _scope_note = None
 
     state_file = root / ".radarhound" / "state.json"
     state = _read_state(state_file)
@@ -2330,9 +2349,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                     _ok = True
                 except gitutil.GitError:
                     _ok = False
-            if not _ok:
-                _latest_state_error(mr_branch)
             _mr_full = False
+            if not _ok:
+                _scope_note = _latest_whole(mr_branch, _candidate)
+                _mr_full = True
         else:
             # The PR comment replaces the earlier one, so a posted review
             # covers the whole pull request unless --scope latest is asked.
@@ -2384,9 +2404,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                     _ok = True
                 except gitutil.GitError:
                     _ok = False
-            if not _ok:
-                _latest_state_error(_key)
             _local_full = False
+            if not _ok and _key is None:
+                _latest_state_error(_key)
+            if not _ok:
+                _scope_note = _latest_whole(_key, _candidate)
+                _local_full = True
         elif _scope_choice_str == "mr":
             _local_full = True
         else:
@@ -2610,7 +2633,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             doc_verdicts=doc_verdicts,
             hunt_mode=_effective_hunt_mode, questions=[],
             probe_failures=[], probe_skipped=[], rules_errors=[],
-            scope_choice=_scope_choice_str,
+            scope_choice=_scope_choice_str, scope_note=_scope_note,
             pre_existing=("on" if _pre_existing_on else "off"),
             pre_existing_config=getattr(cfg, "pre_existing", "mr"),
             call_budget=_early_call, minute_budget=_early_minute,
@@ -2982,7 +3005,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         hunt_mode=_effective_hunt_mode, questions=questions_list,
         probe_failures=probe_failures, probe_skipped=probe_skipped,
         rules_errors=_rules_errors_out, grouping=grouping,
-        scope_choice=_scope_choice_str, time_by_pass=_time_rows,
+        scope_choice=_scope_choice_str, scope_note=_scope_note,
+        time_by_pass=_time_rows,
         carried=folded.get("carried"),
         tracked=folded.get("tracked"),
         pre_existing=("on" if _pre_existing_on else "off"),

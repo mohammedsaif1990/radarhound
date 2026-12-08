@@ -79,7 +79,7 @@ def build_parser():
     )
     review.add_argument(
         "--scope", default=None, choices=("mr", "latest"),
-        help="mr: review the whole MR range; latest: review only what changed since the last review under this key (exit 2 when there is none)",
+        help="mr: review the whole MR range; latest: review only what changed since the last review under this key (the whole range when there is none)",
     )
     review.add_argument(
         "--pre-existing", default=None, choices=("on", "off"),
