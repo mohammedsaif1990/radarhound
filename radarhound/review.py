@@ -1260,10 +1260,10 @@ def _build_review_context(title, description):
     return {"title": str(title or ""), "description": clean_desc}
 
 
-def _doc_added_lines(root, scope, paths):
-    """``{path: lines the reviewed range added}`` for the changed docs
-    ``paths`` (#165); a doc whose diff cannot be read is left out, so it
-    is never taken for a copy."""
+def _doc_changed_lines(root, scope, paths):
+    """``{path: (added lines, removed lines)}`` of the reviewed range for
+    the changed docs ``paths`` (#165); a doc whose diff cannot be read is
+    left out, so it is never taken for a copy."""
     from . import findings as findings_mod
     from . import gitutil as gitutil_mod
 
@@ -1280,7 +1280,8 @@ def _doc_added_lines(root, scope, paths):
                  path], cwd=str(root))
         except Exception:
             continue
-        out[path] = findings_mod._diff_line_texts(diff, "+")
+        out[path] = (findings_mod._diff_line_texts(diff, "+"),
+                     findings_mod._diff_line_texts(diff, "-"))
     return out
 
 
@@ -1433,8 +1434,8 @@ def _classify_changed_docs(root, scope, cfg, engines, calls_file, review_id,
         auto_verdicts = doctype_mod.decide(
             pairs, cfg, _engine_getter, repo=root,
             calls_file=calls_file, review_id=review_id,
-            added_by_path=_doc_added_lines(root, scope,
-                                           [path for path, _b in pairs]),
+            changed_by_path=_doc_changed_lines(
+                root, scope, [path for path, _b in pairs]),
         )
         merged_verdicts = dict(agent_verdicts)
         merged_verdicts.update(history_verdicts)

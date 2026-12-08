@@ -29,11 +29,12 @@ change behaviour.
   prompts produced test and doc findings. Without the classifier only
   documents with strong signals (score 3 or more) are reviewed, and the
   engine note says how many were left out (#165).
-- A changed document whose added lines were all added by another changed
+- A changed document whose changes were all made in another changed
   document too (a prompt copied from a brief) was classified and reviewed
   twice. It is now reviewed once, through the other document; only the
-  lines the change added are compared, so templated documents with lines
-  of their own are still reviewed each (#165).
+  lines the change added and removed are compared, so templated documents
+  with lines of their own, and a copy that also drops a line the other
+  keeps, are still reviewed each (#165).
 
 ## [0.1.12] - 2026-12-07
 

@@ -503,30 +503,46 @@ def _parse_answer(answer_text, batch):
 COPY_MIN_LINES = 5
 
 
-def copies(added_by_path, paths):
+def _changed_pair(value):
+    """``(added, removed)`` sets of stripped, non-blank lines; a plain
+    iterable counts as added lines only."""
+    if isinstance(value, tuple) and len(value) == 2:
+        added, removed = value
+    else:
+        added, removed = value, ()
+
+    def norm(lines):
+        return {str(line).strip() for line in lines or ()
+                if str(line).strip()}
+    return norm(added), norm(removed)
+
+
+def copies(changed_by_path, paths):
     """``{copy: original}`` among ``paths`` (#165).
 
-    A doc is a copy when it adds at least :data:`COPY_MIN_LINES`
-    non-blank lines and every one of them is also added by another of
-    ``paths``: reviewing the other one reviews all it changed. Only the
-    lines the change added count, not the whole file, so two templated
-    docs that share their headings but not their new lines are not
-    copies. Of two docs adding the same lines, the first path is kept.
+    ``changed_by_path`` maps a path to ``(added, removed)`` lines. A doc
+    is a copy when it adds at least :data:`COPY_MIN_LINES` non-blank
+    lines, every one of them is also added by another of ``paths``, and
+    every line it removes is removed there too: reviewing the other one
+    reviews all it changed. Only the changed lines count, not the whole
+    file, so two templated docs that share their headings but not their
+    new lines are not copies. Of two docs changing the same lines, the
+    first path is kept.
     """
-    added = {}
-    for path in paths:
-        lines = {str(line).strip() for line in
-                 (added_by_path or {}).get(path) or () if str(line).strip()}
-        added[path] = lines
-    order = sorted(paths, key=lambda path: (-len(added[path]), path))
+    changed = {path: _changed_pair((changed_by_path or {}).get(path))
+               for path in paths}
+    order = sorted(paths, key=lambda path: (
+        -len(changed[path][0]), -len(changed[path][1]), path))
     kept = []
     out = {}
     for path in order:
-        own = added[path]
+        added, removed = changed[path]
         original = None
-        if len(own) >= COPY_MIN_LINES:
-            original = next((other for other in kept
-                             if own <= added[other]), None)
+        if len(added) >= COPY_MIN_LINES:
+            original = next(
+                (other for other in kept
+                 if added <= changed[other][0]
+                 and removed <= changed[other][1]), None)
         if original is None:
             kept.append(path)
         else:
@@ -535,10 +551,10 @@ def copies(added_by_path, paths):
 
 
 def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doctype", workdir=None,
-           added_by_path=None):
+           changed_by_path=None):
     """Classify docs; return {path: Verdict}.
 
-    ``added_by_path`` (``{path: lines the change added}``) lets a doc
+    ``changed_by_path`` (``{path: (added lines, removed lines)}``) lets a doc
     whose changes are all in another changed doc be reviewed once (#165).
     """
     global LAST_STATUS, LAST_NOTE
@@ -589,14 +605,14 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
             )
         else:
             pending.append((str(doc_path), line_count, excerpt, score, list(sig_names), body))
-    if mode == "auto" and added_by_path:
-        copy_of = copies(added_by_path, [entry[0] for entry in pending])
+    if mode == "auto" and changed_by_path:
+        copy_of = copies(changed_by_path, [entry[0] for entry in pending])
         for entry in pending:
             if entry[0] in copy_of:
                 verdicts[entry[0]] = Verdict(
                     kind="prose", score=entry[3], signals=list(entry[4]),
-                    by="copy", why="copy of %s: every line it adds is "
-                    "added there too" % copy_of[entry[0]])
+                    by="copy", why="copy of %s: every line it adds or "
+                    "removes is changed there too" % copy_of[entry[0]])
         pending = [entry for entry in pending if entry[0] not in copy_of]
     if mode != "auto" or not pending:
         return verdicts
