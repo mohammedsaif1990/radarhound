@@ -41,9 +41,10 @@ class CheckoutUpstreamTest(unittest.TestCase):
 
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            kwargs.setdefault("head", "feat")
             try:
                 info = run_review(repo=self.repo, base="origin/main",
-                                  head="feat", dry_run=True, **kwargs)
+                                  dry_run=True, **kwargs)
             except SystemExit as exc:
                 return exc.code, err.getvalue(), None
         return 0, err.getvalue(), info
@@ -68,12 +69,56 @@ class CheckoutUpstreamTest(unittest.TestCase):
         self.assertEqual([item.path for item in info["scope"].files],
                          ["f.py"])
 
-    def test_no_upstream_unreachable_upstream_or_no_fetch_is_not_refused(self):
+    def test_an_unreachable_upstream_is_said_and_no_upstream_is_skipped(self):
         _git(self.local, "remote", "set-url", "origin",
              str(self.tmp / "gone"))
-        self.assertEqual(self._review()[0], 0)
+        code, err, _info = self._review()
+        self.assertEqual(code, 0)
+        self.assertIn("could not fetch origin/main, the upstream of the "
+                      "checkout origin points to", err)
         _git(self.local, "branch", "--quiet", "--unset-upstream", "main")
-        self.assertEqual(self._review()[0], 0)
+        code, err, _info = self._review()
+        self.assertEqual(code, 0)
+        self.assertNotIn("could not fetch", err)
+
+    def test_a_branch_cut_from_the_old_base_is_not_refused(self):
+        # The range of a branch that lacks the newer commits holds only
+        # its own commits (#182 review).
+        _git(self.repo, "checkout", "--quiet", "-b", "old", "origin/main")
+        (self.repo / "o.py").write_text("old = 1\n", encoding="utf-8")
+        _git(self.repo, "add", "o.py")
+        _git(self.repo, "commit", "-m", "old")
+        code, _err, info = self._review(head="old")
+        self.assertEqual(code, 0)
+        self.assertEqual([item.path for item in info["scope"].files],
+                         ["o.py"])
+
+    def test_a_relative_or_file_url_or_url_valued_upstream_is_checked(self):
+        # Relative to the checkout, not to the review clone.
+        shutil.copytree(str(self.hosted), str(self.local / "sub" / "up"))
+        _git(self.local, "remote", "set-url", "origin", "./sub/up")
+        self.assertFalse((self.repo / "sub").exists())
+        self.assertEqual(self._review()[0], 2)
+        spaced = self.tmp / "my repo"
+        shutil.copytree(str(self.hosted), str(spaced))
+        url = "file:///" + str(spaced).replace("\\", "/").lstrip("/")
+        _git(self.local, "remote", "set-url", "origin",
+             url.replace(" ", "%20"))
+        self.assertEqual(self._review()[0], 2)
+        _git(self.local, "config", "branch.main.remote", str(spaced))
+        code, err, _info = self._review()
+        self.assertEqual(code, 2)
+        self.assertIn("behind main (", err)
+
+    def test_the_fetch_cannot_prompt(self):
+        from radarhound import review as review_mod
+
+        env = review_mod._quiet_fetch_env(self.repo)
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(env["GCM_INTERACTIVE"], "never")
+        _git(self.repo, "config", "core.sshCommand", "ssh -i key")
+        self.assertNotIn("GIT_SSH_COMMAND",
+                         review_mod._quiet_fetch_env(self.repo))
 
     def test_no_fetch_skips_the_check(self):
         self.assertEqual(self._review(no_fetch=True)[0], 0)

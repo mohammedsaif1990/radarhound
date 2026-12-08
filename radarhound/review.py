@@ -1519,7 +1519,7 @@ def _no_branch_exit(ref):
     raise SystemExit(2)
 
 
-def _ensure_base_fresh(root, base, no_fetch):
+def _ensure_base_fresh(root, base, no_fetch, head=None):
     """Fetch the base first (B11).
 
     ``base`` is the ref ``scope.resolve`` would use. Commit ids and
@@ -1568,7 +1568,7 @@ def _ensure_base_fresh(root, base, no_fetch):
                 )
                 raise SystemExit(2)
             _refuse_if_behind_other_remote(
-                root, base, maybe_remote, maybe_branch, remotes)
+                root, base, maybe_remote, maybe_branch, remotes, head)
             return
     try:
         upstream = gitutil.run(
@@ -1619,7 +1619,7 @@ def _ensure_base_fresh(root, base, no_fetch):
         raise SystemExit(2)
     if up_remote in remotes:
         _refuse_if_behind_other_remote(
-            root, base, up_remote, up_branch, remotes)
+            root, base, up_remote, up_branch, remotes, head)
 
 
 def _ensure_head_fresh(root, head):
@@ -1686,7 +1686,48 @@ def _refuse_empty_head(root, base, head):
     raise SystemExit(2)
 
 
-def _refuse_if_behind_other_remote(root, base, remote, branch, remotes):
+def _quiet_fetch_env(root):
+    """Environment for a fetch nobody asked for: no terminal, credential
+    dialog or ssh passphrase prompt (#182 review). A user's own ssh
+    command (``GIT_SSH_COMMAND``, ``GIT_SSH`` or ``core.sshCommand``) is
+    kept."""
+    from . import gitutil
+
+    env = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    if not os.environ.get("GIT_SSH_COMMAND") and not os.environ.get("GIT_SSH"):
+        try:
+            own = gitutil.run(["config", "--get", "core.sshCommand"],
+                              cwd=str(root)).strip()
+        except gitutil.GitError:
+            own = ""
+        if not own:
+            env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+    return env
+
+
+def _merged_in_range(root, base, ref, head):
+    """How many commits of ``ref`` that ``base`` lacks the review range
+    would take in: all of them without ``head``, else only those ``head``
+    contains (a branch cut from the old base takes in none). Raises
+    ``gitutil.GitError`` when git cannot tell."""
+    from . import gitutil
+
+    tip = ref
+    if head is not None:
+        try:
+            tip = gitutil.run(["merge-base", str(ref), str(head)],
+                              cwd=str(root)).strip()
+        except gitutil.GitError:
+            return 0
+        if not tip:
+            return 0
+    return int(gitutil.run(
+        ["rev-list", "--count", "%s..%s" % (base, tip)],
+        cwd=str(root)).strip())
+
+
+def _refuse_if_behind_other_remote(root, base, remote, branch, remotes,
+                                   head=None):
     """Exit 2 when ``base`` is behind ``branch`` on another remote.
 
     A clone whose ``origin`` is another local checkout can have a stale
@@ -1695,7 +1736,8 @@ def _refuse_if_behind_other_remote(root, base, remote, branch, remotes):
     times what the branch needs. Only remotes that already track the
     branch are fetched, with no password prompt and a time limit; one that
     cannot be reached is skipped. A copy that has diverged (a fork with
-    commits of its own) is not "ahead" and is left alone.
+    commits of its own) is not "ahead" and is left alone, and so is a
+    ``head`` that does not contain the newer commits.
     """
     from . import gitutil
 
@@ -1712,8 +1754,8 @@ def _refuse_if_behind_other_remote(root, base, remote, branch, remotes):
         if args is None:
             continue
         try:
-            gitutil.run(args, cwd=str(root),
-                        env={"GIT_TERMINAL_PROMPT": "0"}, timeout=60)
+            gitutil.run(args, cwd=str(root), env=_quiet_fetch_env(root),
+                        timeout=60)
         except gitutil.GitError:
             continue
         try:
@@ -1722,9 +1764,7 @@ def _refuse_if_behind_other_remote(root, base, remote, branch, remotes):
         except gitutil.GitError:
             continue
         try:
-            behind = int(gitutil.run(
-                ["rev-list", "--count", "%s..%s" % (base, ref)],
-                cwd=str(root)).strip())
+            behind = _merged_in_range(root, base, ref, head)
         except (gitutil.GitError, TypeError, ValueError):
             continue
         if behind > 0:
@@ -1736,7 +1776,7 @@ def _refuse_if_behind_other_remote(root, base, remote, branch, remotes):
                 file=sys.stderr,
             )
             raise SystemExit(2)
-    _refuse_if_behind_checkout_upstream(root, base, remote, branch)
+    _refuse_if_behind_checkout_upstream(root, base, remote, branch, head)
 
 
 def _local_remote_dir(root, remote):
@@ -1748,28 +1788,44 @@ def _local_remote_dir(root, remote):
                           cwd=str(root)).strip()
     except gitutil.GitError:
         return None
-    if url.startswith("file://"):
-        url = url[len("file://"):]
+    return _local_dir(root, url)
+
+
+def _local_dir(base_dir, url):
+    """The folder ``url`` names when it is a local path or a ``file://``
+    URL (resolved against ``base_dir`` when relative), else None."""
+    url = str(url or "").strip()
+    if url[:7].lower() == "file://":
+        from urllib.parse import unquote, urlsplit
+
+        parts = urlsplit(url)
+        if parts.netloc.lower() not in ("", "localhost"):
+            return None
+        url = unquote(parts.path)
         if re.match(r"^/[A-Za-z]:", url):
             url = url[1:]
+    elif re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", url):
+        return None
     if not url:
         return None
     path = Path(url)
     if not path.is_absolute():
-        path = Path(root) / path
-    return path if path.is_dir() else None
+        path = Path(base_dir) / path
+    return path.resolve() if path.is_dir() else None
 
 
-def _refuse_if_behind_checkout_upstream(root, base, remote, branch):
+def _refuse_if_behind_checkout_upstream(root, base, remote, branch,
+                                        head=None):
     """Exit 2 when ``remote`` is another local checkout whose ``branch``
     is behind that checkout's own upstream (#180).
 
     The review clone knows only the checkout, so the #40 check above has
     no other remote to compare with. The upstream is read from the
     checkout's config and fetched into the review clone (a private ref,
-    no password prompt, a time limit); the checkout itself is not
-    changed. One that cannot be read or reached is skipped, and a copy
-    that has diverged is left alone.
+    no prompt, a time limit); the checkout itself is not changed. When
+    the upstream cannot be reached the review goes on and says that the
+    check did not run. No upstream, a diverged copy, and a ``head`` that
+    does not contain the newer commits are left alone.
     """
     from . import gitutil
 
@@ -1791,10 +1847,15 @@ def _refuse_if_behind_checkout_upstream(root, base, remote, branch):
     try:
         up_url = gitutil.run(["remote", "get-url", "--", up_remote],
                              cwd=str(checkout)).strip()
+        upstream = "%s/%s" % (up_remote, up_merge[len("refs/heads/"):])
     except gitutil.GitError:
-        return
-    up_branch = up_merge[len("refs/heads/"):]
-    args = _fetch_args(root, up_url, up_branch)
+        # branch.<b>.remote may hold a URL instead of a remote name.
+        up_url = up_remote
+        upstream = "%s (%s)" % (up_merge[len("refs/heads/"):], up_remote)
+    up_dir = _local_dir(checkout, up_url)
+    if up_dir is not None:
+        up_url = str(up_dir)
+    args = _fetch_args(root, up_url, up_merge[len("refs/heads/"):])
     if not up_url or args is None:
         return
     ref = "refs/radarhound/upstream/%s/%s" % (remote, branch)
@@ -1804,19 +1865,26 @@ def _refuse_if_behind_checkout_upstream(root, base, remote, branch):
         return
     args[-1] = "+%s:%s" % (up_merge, ref)
     try:
-        gitutil.run(args, cwd=str(root),
-                    env={"GIT_TERMINAL_PROMPT": "0"}, timeout=60)
+        gitutil.run(args, cwd=str(root), env=_quiet_fetch_env(root),
+                    timeout=60)
+    except gitutil.GitError:
+        print(
+            "radarhound: could not fetch %s, the upstream of the checkout "
+            "%s points to, so it is not known whether %s is behind it; if "
+            "the review takes in work already merged, update %s there"
+            % (upstream, remote, base, branch),
+            file=sys.stderr,
+        )
+        return
+    try:
         gitutil.run(["merge-base", "--is-ancestor", base, ref],
                     cwd=str(root))
-        behind = int(gitutil.run(
-            ["rev-list", "--count", "%s..%s" % (base, ref)],
-            cwd=str(root)).strip())
+        behind = _merged_in_range(root, base, ref, head)
     except (gitutil.GitError, TypeError, ValueError):
         return
     if behind > 0:
         from .engines import mask_home
 
-        upstream = "%s/%s" % (up_remote, up_branch)
         print(
             "radarhound: %s is %d commits behind %s in the checkout %s "
             "points to (%s), so the range would take in changes already "
@@ -2278,8 +2346,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             base if base is not None
             else config_mod.load(root).target_branch)
         if not no_fetch:
-            _ensure_base_fresh(root, _base_for_fetch, False)
-            if _ensure_head_fresh(root, head):
+            # The head first: the stale-base checks ask whether the
+            # range would take in newer base commits (#182 review).
+            _head_fetched = _ensure_head_fresh(root, head)
+            _ensure_base_fresh(root, _base_for_fetch, False,
+                               head=head if head is not None else "HEAD")
+            if _head_fetched:
                 _refuse_empty_head(root, _base_for_fetch, head)
         head_ref = head if head is not None else "HEAD"
         if branch is not None:
