@@ -12,6 +12,10 @@ change behaviour.
   the review with a traceback, and an unreadable file raised. The entry
   is now left out, so that engine counts as not checked, an unreadable
   file reads as empty, and stderr says so once (#190).
+- `rh follow` fetched with no prompt guard and no time limit, so a remote
+  that asked for a password, a passphrase or a credential dialog, or that
+  hung, stopped the follower for good. The fetch now cannot prompt, gives
+  up after 2 minutes, and is retried at the next tick (#183).
 
 ## [0.1.14] - 2026-12-08
 

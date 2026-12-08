@@ -285,6 +285,33 @@ class FollowOnceTest(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertFalse(self._lock().exists())
 
+    def test_the_fetch_cannot_prompt_and_has_a_time_limit(self):
+        # #183: an unattended follower must not wait on a password,
+        # passphrase or credential dialog, or on a remote that hangs.
+        from unittest import mock
+
+        from radarhound import follow as follow_mod
+        from radarhound import gitutil
+
+        real = gitutil.run
+        seen = []
+
+        def _run(args, cwd=None, env=None, timeout=None):
+            if args and args[0] == "fetch":
+                seen.append((list(args), env, timeout))
+            return real(args, cwd=cwd, env=env, timeout=timeout)
+
+        with mock.patch.object(gitutil, "run", _run):
+            self.run_follow(repo=self.follower, source=str(self.src),
+                            branch="feat", once=True,
+                            review_fn=_stub([]), out=io.StringIO())
+        self.assertTrue(seen)
+        args, env, timeout = seen[0]
+        self.assertEqual(args[1], "--")
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(env["GCM_INTERACTIVE"], "never")
+        self.assertEqual(timeout, follow_mod.FETCH_TIMEOUT_S)
+
     def test_a_missing_target_branch_stops_before_the_loop(self):
         (self.follower / ".radarhound").mkdir(exist_ok=True)
         (self.follower / ".radarhound" / "config.toml").write_text(

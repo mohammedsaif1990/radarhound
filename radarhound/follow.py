@@ -14,6 +14,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+# Seconds one follower fetch may take (#183).
+FETCH_TIMEOUT_S = 120
+
 
 def _read_state(state_file):
     if not state_file.exists():
@@ -144,11 +147,17 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
         start = now_fn()
 
         def _tick():
+            from .review import _quiet_fetch_env
+
             try:
+                # No password, passphrase or credential prompt, and a time
+                # limit: an unattended follower must not wait forever
+                # (#183). A failed fetch is said and retried next tick.
                 gitutil.run(
-                    ["fetch", str(source),
+                    ["fetch", "--", str(source),
                      "+refs/heads/%s:refs/heads/%s" % (branch, branch)],
-                    cwd=str(root),
+                    cwd=str(root), env=_quiet_fetch_env(root),
+                    timeout=FETCH_TIMEOUT_S,
                 )
             except Exception as exc:
                 _emit(out, "radarhound: fetch failed for %s: %s"

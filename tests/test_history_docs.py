@@ -426,7 +426,11 @@ class FollowerCountsTest(unittest.TestCase):
         def stub_review(**kwargs):
             return {"status": "ok", "findings": findings, "md": "m"}
 
-        def fake_run(argv, cwd=None):
+        def fake_run(argv, cwd=None, env=None, timeout=None):
+            from radarhound.gitutil import GitError
+
+            if argv[0] == "config":
+                raise GitError("unset")
             if argv[0] == "symbolic-ref":
                 return "main\n"
             if argv[0] == "rev-parse":
