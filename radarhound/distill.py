@@ -454,7 +454,20 @@ def _distill_error(result, done=True):
 
 
 def run_distillation(root, cfg=None, engine=None, memory_dir=None):
-    """Distill all undistilled feedback items; returns a summary dict."""
+    """Distill all undistilled feedback items; returns a summary dict.
+    Listed by ``rh running`` while it runs (#191 review)."""
+    from . import running as running_mod
+
+    running_path = running_mod.register(root, "distilling lessons",
+                                        limit_s=3600.0)
+    try:
+        return _run_distillation(root, cfg=cfg, engine=engine,
+                                 memory_dir=memory_dir)
+    finally:
+        running_mod.unregister(running_path)
+
+
+def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
     from . import calllog
     from . import canary as canary_mod
     from . import config as config_mod

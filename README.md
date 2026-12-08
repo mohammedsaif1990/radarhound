@@ -81,8 +81,8 @@ a release). Let running reviews finish first: an upgrade replaces the
 files a running review uses, and that review then stops and asks you to
 rerun it. On Windows it can also leave the tool half removed ("No
 pyvenv.cfg file"; then run `uv tool uninstall radarhound` and install it
-again). `rh running` lists the reviews running on this machine and exits 1
-when there is one; in an upgrade script, run
+again). `rh running` lists the reviews and distillations running on this
+machine and exits 1 when there is one; in an upgrade script, run
 
 ```text
 rh running --wait && uv tool upgrade radarhound

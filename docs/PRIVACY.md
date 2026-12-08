@@ -20,9 +20,13 @@ review that repository with a hosted engine.
 
 ## What is stored
 
-Everything Radarhound writes stays in the `.radarhound/` folder of your
-repository: the config, the reviews, the raw engine output, your feedback, the
-lessons and the call log. Nothing is uploaded. Add `.radarhound/` to your
+Everything Radarhound writes about a review stays in the `.radarhound/` folder
+of your repository: the config, the reviews, the raw engine output, your
+feedback, the lessons and the call log. Nothing is uploaded. While a review or
+a distillation runs, one small file in `~/.radarhound/running/` (or
+`$RADARHOUND_RUNNING_DIR`) holds its process id, start time, repository path
+and target, so `rh running` can list it; the file is removed when the run ends,
+or when it is read after the run died or outlived its limit. Add `.radarhound/` to your
 `.gitignore` unless you want to share reviews and lessons with your team.
 
 `rh review --pr N --post` posts the review as a comment on GitHub pull request

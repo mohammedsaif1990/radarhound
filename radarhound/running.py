@@ -1,10 +1,13 @@
-"""Reviews running on this machine, for upgrade steps (#173).
+"""Reviews and distillations running on this machine, for upgrade steps
+(#173).
 
-Every ``rh review`` writes one small file in a per-user folder while it
-runs and removes it at the end. ``rh running`` lists the live ones, and
-``rh running --wait`` waits until there are none, so a script can upgrade
-radarhound without pulling its files out from under a review. A file
-whose process is gone (a review that was killed) is removed when read.
+Every ``rh review`` and every distillation writes one small file in a
+per-user folder while it runs and removes it at the end. ``rh running``
+lists the live ones, and ``rh running --wait`` waits until there are
+none, so a script can upgrade radarhound without pulling its files out
+from under a run. A file whose process is gone (a run that was killed),
+or that is older than the limit it was written with (a reboot, another
+machine sharing the folder), is removed when read.
 """
 
 import json
@@ -14,6 +17,7 @@ import time
 from pathlib import Path
 
 ENV_DIR = "RADARHOUND_RUNNING_DIR"
+DEFAULT_LIMIT_S = 6 * 3600.0
 
 
 def folder():
@@ -24,7 +28,16 @@ def folder():
     return Path.home() / ".radarhound" / "running"
 
 
-def register(root, target=""):
+def _number(value, default=0.0):
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if number == number and abs(number) != float("inf") \
+        else default
+
+
+def register(root, target="", limit_s=None):
     """List this process as running a review of ``root``; returns the file
     to pass to :func:`unregister`, or None when it could not be written
     (a review never fails for this)."""
@@ -38,6 +51,7 @@ def register(root, target=""):
             "pid": os.getpid(), "host": _lock_host(),
             "started": time.time(), "repo": str(root),
             "target": str(target or ""),
+            "limit_s": _number(limit_s, DEFAULT_LIMIT_S) or DEFAULT_LIMIT_S,
         }) + "\n", encoding="utf-8")
         return path
     except Exception:
@@ -54,8 +68,8 @@ def unregister(path):
 
 
 def live():
-    """The running reviews, oldest first; files of finished processes are
-    removed."""
+    """The running reviews, oldest first; files of finished processes, and
+    files older than their limit, are removed."""
     from .review import _lock_host, _pid_running
 
     out = []
@@ -74,8 +88,13 @@ def live():
         if data.get("host") == host and _pid_running(data.get("pid")) is False:
             unregister(path)
             continue
+        started = _number(data.get("started"))
+        limit = _number(data.get("limit_s"), DEFAULT_LIMIT_S) or DEFAULT_LIMIT_S
+        if time.time() - started > limit:
+            unregister(path)
+            continue
         out.append(data)
-    out.sort(key=lambda item: item.get("started") or 0)
+    out.sort(key=lambda item: _number(item.get("started")))
     return out
 
 
@@ -97,16 +116,18 @@ def main(wait=False, timeout_min=60.0, poll_s=10.0, out=None):
     """``rh running``: exit 0 when no review runs, 1 when one does (after
     ``timeout_min`` minutes with ``wait``)."""
     out = out or sys.stdout
-    deadline = time.time() + max(0.0, float(timeout_min)) * 60.0
+    timeout_min = max(0.0, _number(timeout_min))
+    deadline = time.time() + timeout_min * 60.0
     said = None
     while True:
         items = live()
         if not items:
-            print("no radarhound review is running", file=out)
+            print("no radarhound review or distillation is running",
+                  file=out)
             return 0
         lines = [describe(item) for item in items]
         if lines != said:
-            print("%d radarhound review%s running:" % (
+            print("%d radarhound run%s in progress:" % (
                 len(items), "" if len(items) == 1 else "s"), file=out)
             for line in lines:
                 print("  " + line, file=out)

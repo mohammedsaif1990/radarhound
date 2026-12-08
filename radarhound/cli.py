@@ -116,11 +116,12 @@ def build_parser():
                         help="review the range even if it was already reviewed")
     running = sub.add_parser(
         "running",
-        help="list radarhound reviews running on this machine (exit 1 "
-             "when there is one); run it before upgrading radarhound")
+        help="list radarhound reviews and distillations running on this "
+             "machine (exit 1 when there is one); run it before upgrading "
+             "radarhound")
     running.add_argument("--wait", action="store_true",
                          help="wait until no review is running")
-    running.add_argument("--timeout", type=float, default=60.0,
+    running.add_argument("--timeout", type=_minutes_arg, default=60.0,
                          help="minutes --wait waits at most (default 60)")
     canary = sub.add_parser("canary", help="canary-check engines")
     canary.add_argument(
@@ -365,6 +366,21 @@ LONG_COMMANDS = ("review", "follow", "learn", "eval")
 #: The exit code when radarhound's own files went missing while it ran
 #: (an upgrade or reinstall), so the run can be retried (#173).
 EXIT_CHANGED_UNDER_IT = 5
+
+
+def _minutes_arg(text):
+    """A finite number of minutes, 0 or more."""
+    import argparse
+    import math
+
+    try:
+        value = float(text)
+    except ValueError:
+        value = float("nan")
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(
+            "%r is not a number of minutes (0 or more)" % (text,))
+    return value
 
 
 def main(argv=None):

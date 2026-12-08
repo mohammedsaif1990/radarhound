@@ -3389,7 +3389,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
     from . import running as running_mod
     from . import sleepwatch
 
-    running_path = running_mod.register(root, payload.get("target"))
+    running_path = running_mod.register(root, payload.get("target"),
+                                        limit_s=limit_s)
     try:
         with sleepwatch.SleepWatch() as _sleep_watch:
             return _run_review_impl(
