@@ -15,6 +15,10 @@ change behaviour.
   finding no longer turns UNSURE because of its own line. The report says
   which cites were mapped; a cite that does not map cleanly keeps the
   #105 handling (#114).
+- An incremental review after the base branch was merged into the
+  branch reviewed the files that merge brought in, as if the branch had
+  changed them. Files changed only by merging the base are now left out;
+  the review says how many and which (#187).
 
 ## [0.1.15] - 2026-12-08
 

@@ -795,8 +795,10 @@ def render_markdown(payload, chunks, scope):
     _state_key = payload.get("branch", "")
     if _scope_choice == "auto":
         if payload["incremental"]:
-            lines.append("Scope: auto (incremental from %s, key %s)" % (
-                str(payload.get("range_from", ""))[:7], _state_key))
+            lines.append("Scope: auto (incremental from %s, key %s%s)" % (
+                str(payload.get("range_from", ""))[:7], _state_key,
+                ("; " + payload["scope_note"]) if payload.get("scope_note")
+                else ""))
         else:
             lines.append("Scope: auto (merge-base, key %s)" % _state_key)
     else:

@@ -29,6 +29,42 @@ class Scope:
     range_from: str
     files: list = field(default_factory=list)
     incremental: bool = False
+    # Files an incremental range left out because only a merge of the
+    # base into the branch changed them since the last review (#187).
+    base_only: list = field(default_factory=list)
+
+
+def drop_base_only(repo, files, base_sha, last_sha, head_sha):
+    """``(kept, left_out)``: when the base was merged into the branch
+    after the review that ended at ``last_sha`` (the merge-base is not an
+    ancestor of it), the range ``last_sha..head`` takes in every file the
+    base changed. A file that the branch itself does not change against
+    the base (``base..head``) is left out (#187). On any git error the
+    files are kept."""
+    from . import gitutil
+
+    if not base_sha or base_sha == head_sha:
+        # The head is on the base itself: nothing to tell apart.
+        return list(files), []
+    try:
+        gitutil.run(["merge-base", "--is-ancestor", base_sha, last_sha],
+                    cwd=str(repo))
+        return list(files), []
+    except gitutil.GitError:
+        pass
+    try:
+        raw = gitutil.run(["diff", "-z", "--name-only", "-M",
+                           "%s..%s" % (base_sha, head_sha)], cwd=str(repo))
+    except gitutil.GitError:
+        return list(files), []
+    own = {name for name in raw.split("\0") if name}
+    kept, left_out = [], []
+    for item in files:
+        if item.path in own or (item.old_path and item.old_path in own):
+            kept.append(item)
+        else:
+            left_out.append(item.path)
+    return kept, left_out
 
 
 def state_key(repo, head, head_sha):
@@ -250,10 +286,15 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
                 )
             )
     files.sort(key=lambda item: item.path)
+    base_only = []
+    if incremental:
+        files, base_only = drop_base_only(
+            repo, files, merge_base, range_from, head_sha)
     return Scope(
         base_sha=merge_base,
         head_sha=head_sha,
         range_from=range_from,
         files=files,
         incremental=incremental,
+        base_only=base_only,
     )

@@ -973,12 +973,17 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
                 )
             )
     files.sort(key=lambda item: item.path)
+    base_only = []
+    if incremental:
+        files, base_only = scope_mod.drop_base_only(
+            root, files, base_sha, range_from, head_sha)
     return scope_mod.Scope(
         base_sha=base_sha,
         head_sha=head_sha,
         range_from=range_from,
         files=files,
         incremental=incremental,
+        base_only=base_only,
     )
 
 
@@ -2500,6 +2505,20 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             root, base, head_ref, _local_full, state, key=_key)
         if scope_choice is None and not full and not scope.incremental:
             _check_wide_range(root, scope, _key)
+
+    _base_only = list(getattr(scope, "base_only", None) or [])
+    if _base_only:
+        # #187: the base was merged into the branch since the last
+        # review; the files only that merge changed are not the branch's.
+        _base_note = ("%d file%s changed only by merging the base into the "
+                      "branch left out" % (len(_base_only),
+                                           "" if len(_base_only) == 1
+                                           else "s"))
+        print("radarhound: %s: %s" % (_base_note, ", ".join(
+            _base_only[:5]) + (", ..." if len(_base_only) > 5 else "")),
+              file=sys.stderr)
+        _scope_note = "; ".join(
+            part for part in (_scope_note, _base_note) if part)
 
     if not again and not dry_run:
         _dup_reviews_dir = root / ".radarhound" / "reviews"
