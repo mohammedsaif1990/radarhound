@@ -70,7 +70,29 @@ class BaseMergedRangeTest(unittest.TestCase):
                          ["f.py"])
         md = Path(info["md"]).read_text(encoding="utf-8")
         self.assertIn("1 file changed only by merging the base into the "
-                      "branch left out)", md)
+                      "branch left out: merged.py)", md)
+
+    def test_the_mr_scope_leaves_them_out_too(self):
+        from radarhound import review as review_mod
+
+        base = _git(self.repo, "rev-parse", "main").strip()
+        head = _git(self.repo, "rev-parse", "feat").strip()
+        scope = review_mod._resolve_mr_scope(
+            self.repo, base, head, "feat", False, {"feat": self.last})
+        self.assertTrue(scope.incremental)
+        self.assertEqual([item.path for item in scope.files], ["f.py"])
+        self.assertEqual(scope.base_only, ["merged.py"])
+
+    def test_the_posted_comment_names_them(self):
+        from radarhound import github as github_mod
+
+        payload = {"id": "r1", "findings": [], "scope_choice": "latest",
+                   "incremental": True,
+                   "scope_note": "1 file changed only by merging the base "
+                                 "into the branch left out: merged.py"}
+        body = github_mod.comment_body(payload, "o/r", "a" * 40)
+        self.assertIn("1 file changed only by merging the base into the "
+                      "branch left out: merged.py.", body)
 
 
 if __name__ == "__main__":
