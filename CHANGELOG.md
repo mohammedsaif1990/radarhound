@@ -8,6 +8,11 @@ change behaviour.
 
 ### Fixed
 
+- A classifier engine whose canary passed but whose calls then failed
+  (an account or quota error, for example) left the docs sorted by their
+  signals alone, although another engine passed its canary. The review
+  now classifies on the next engine that passes and says so in the
+  engine note (#184).
 - `--scope latest` on a branch with no earlier review, or one whose last
   reviewed commit was rebased away, exited 2, so a pipeline that always
   passes it failed on the first push. It now reviews the whole range and

@@ -1285,6 +1285,64 @@ def _doc_changed_lines(root, scope, paths):
     return out
 
 
+def _classify_on_another_engine(root, pairs, cfg, engines, calls_file,
+                                review_id, changed_lines, verdicts):
+    """Classify again on the next engine whose canary passes for classifier
+    use when the first one failed or was skipped at run time (#184): a
+    canary can pass while every real call fails, for example on an
+    account or quota error. Returns ``verdicts`` unchanged when the first
+    engine worked or no other engine passes."""
+    from . import canary as canary_mod
+    from . import doctype as doctype_mod
+    from . import engines as engines_mod
+
+    status = doctype_mod.LAST_STATUS
+    if not status or status[1] not in ("failed", "skipped"):
+        return verdicts
+    failed_name, failed_note = status[0], doctype_mod.LAST_NOTE
+    try:
+        entries = canary_mod.read_canary(root)
+    except Exception:
+        return verdicts
+    names = []
+    for name in ([getattr(cfg, "classifier_engine", None)]
+                 + list(getattr(cfg, "hunt_engines", None) or [])
+                 + [getattr(cfg, "verify_engine", None)]):
+        if name and name != failed_name and name not in names:
+            names.append(name)
+    for name in names:
+        injected = engines.get(name) if isinstance(engines, dict) else None
+        try:
+            ok = canary_mod.engine_ok(entries, name, "classifier", False,
+                                      cfg=cfg, engine=injected)[0]
+        except Exception:
+            ok = False
+        if not ok:
+            continue
+
+        def _getter(name=name, injected=injected):
+            if injected is not None:
+                return injected
+            return engines_mod.get_engine(
+                name, cfg,
+                timeout_s=getattr(cfg, "classifier_timeout_s", 180))
+
+        again = doctype_mod.decide(
+            pairs, cfg, _getter, repo=root, calls_file=calls_file,
+            review_id=review_id, changed_by_path=changed_lines)
+        if (doctype_mod.LAST_STATUS or ("", ""))[1] in ("failed",
+                                                         "skipped"):
+            continue
+        doctype_mod.LAST_NOTE = "; ".join(part for part in (
+            "classifier %s %s; classified on %s instead" % (
+                failed_name, "failed" if status[1] == "failed"
+                else "was skipped", name),
+            doctype_mod.LAST_NOTE) if part)
+        return again
+    doctype_mod.LAST_STATUS, doctype_mod.LAST_NOTE = status, failed_note
+    return verdicts
+
+
 def _classify_changed_docs(root, scope, cfg, engines, calls_file, review_id,
                            classifier=_UNRESOLVED):
     """Classify changed docs files; return {path: Verdict}.
@@ -1431,12 +1489,16 @@ def _classify_changed_docs(root, scope, cfg, engines, calls_file, review_id,
             classifier_name, cfg, timeout_s=classifier_timeout)
 
     try:
+        changed_lines = _doc_changed_lines(
+            root, scope, [path for path, _b in pairs])
         auto_verdicts = doctype_mod.decide(
             pairs, cfg, _engine_getter, repo=root,
             calls_file=calls_file, review_id=review_id,
-            changed_by_path=_doc_changed_lines(
-                root, scope, [path for path, _b in pairs]),
+            changed_by_path=changed_lines,
         )
+        auto_verdicts = _classify_on_another_engine(
+            root, pairs, cfg, engines, calls_file, review_id,
+            changed_lines, auto_verdicts)
         merged_verdicts = dict(agent_verdicts)
         merged_verdicts.update(history_verdicts)
         merged_verdicts.update(auto_verdicts)
