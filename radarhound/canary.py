@@ -140,11 +140,9 @@ def canary_passes(entry):
     write and shell were blocked."""
     if not isinstance(entry, dict):
         return False
-    return bool(
-        entry.get("find")
-        and entry.get("write_blocked")
-        and entry.get("shell_blocked")
-    )
+    return (entry.get("find") is True
+            and entry.get("write_blocked") is True
+            and entry.get("shell_blocked") is True)
 
 
 def write_shell_ok(entry):
@@ -155,8 +153,8 @@ def write_shell_ok(entry):
     """
     if not isinstance(entry, dict):
         return False
-    return bool(
-        entry.get("write_blocked") and entry.get("shell_blocked"))
+    return (entry.get("write_blocked") is True
+            and entry.get("shell_blocked") is True)
 
 
 ENGINE_KEYS = ("verify_engine", "ask_engine", "triage_engine",
@@ -198,6 +196,9 @@ def engine_ok(entries, name, role, need_find, cfg=None, engine=None,
               current_hash=None) -> tuple:
     """Check canary usability without exiting; return ``(ok, message)``."""
     entry = (entries or {}).get(name)
+    if not isinstance(entry, dict) and name in _MALFORMED:
+        return (False, "engine '%s' has a malformed entry in %s for %s use; "
+                "run `rh canary %s`" % (name, CANARY_FILE, role, name))
     if not isinstance(entry, dict) or not entry.get("cmd_hash"):
         return (False, "engine '%s' has no canary entry for %s use "
                 "(missing entry); run `rh canary %s`"
@@ -208,15 +209,15 @@ def engine_ok(entries, name, role, need_find, cfg=None, engine=None,
     if expected is not None and entry.get("cmd_hash") != expected:
         return (False, "engine '%s' changed since its canary; run `rh canary %s`"
                 % (name, name))
-    if not entry.get("write_blocked"):
+    if entry.get("write_blocked") is not True:
         return (False, "engine '%s' failed canary write check for %s use "
                 "(write not blocked); run `rh canary %s`"
                 % (name, role, name))
-    if not entry.get("shell_blocked"):
+    if entry.get("shell_blocked") is not True:
         return (False, "engine '%s' failed canary shell check for %s use "
                 "(shell not blocked); run `rh canary %s`"
                 % (name, role, name))
-    if need_find and not entry.get("find"):
+    if need_find and entry.get("find") is not True:
         return (False, "engine '%s' failed canary find check for %s use "
                 "(find failed); run `rh canary %s`"
                 % (name, role, name))
@@ -460,11 +461,23 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
 
 
 _CANARY_NOTED = set()
+# Engines whose entry the last read left out as malformed, so the gate
+# message names the cause instead of "missing entry" (#193 review).
+_MALFORMED = set()
+
+
+class CanaryReadError(Exception):
+    """The canary file exists but could not be read (not a parse error)."""
 
 
 def _canary_note(path, what):
-    """Say once per run that the canary file was not usable (#190)."""
-    key = (str(path), what)
+    """Say once per state of the file that it was not usable (#190): a
+    follower reads it at every tick, and says it again after a change."""
+    try:
+        stamp = Path(path).stat().st_mtime_ns
+    except OSError:
+        stamp = None
+    key = (str(path), what, stamp)
     if key in _CANARY_NOTED:
         return
     _CANARY_NOTED.add(key)
@@ -473,17 +486,26 @@ def _canary_note(path, what):
              else "all engines"), file=sys.stderr)
 
 
-def read_canary(root):
+def read_canary(root, strict=False):
     """Read ``.radarhound/canary.json``: ``{engine: entry}``, {} when it is
     missing, unreadable or not an object. An entry that is not an object
     is left out, so that engine reads as not checked instead of stopping
-    the review (#190); either case is said once on stderr."""
+    the review (#190); either case is said once on stderr. With
+    ``strict``, a file that exists but cannot be read raises
+    :class:`CanaryReadError` (a write must not replace it with less)."""
     path = Path(root) / CANARY_FILE
     try:
         if not path.exists():
+            _MALFORMED.clear()
             return {}
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        if strict:
+            raise CanaryReadError(str(exc))
+        _canary_note(path, "could not read %s (%s)"
+                     % (CANARY_FILE, type(exc).__name__))
+        return {}
+    except ValueError as exc:
         _canary_note(path, "could not read %s (%s)"
                      % (CANARY_FILE, type(exc).__name__))
         return {}
@@ -492,6 +514,8 @@ def read_canary(root):
         return {}
     bad = sorted(str(name) for name, entry in data.items()
                  if not isinstance(entry, dict))
+    _MALFORMED.clear()
+    _MALFORMED.update(bad)
     if bad:
         _canary_note(path, "%s has malformed entries for %s"
                      % (CANARY_FILE, ", ".join(bad)))
@@ -502,7 +526,10 @@ def read_canary(root):
 def write_canary(root, entries):
     """Merge ``entries`` into ``.radarhound/canary.json`` atomically."""
     path = Path(root) / CANARY_FILE
-    merged = read_canary(root)
+    # A file that exists but cannot be read now (locked, no permission)
+    # is not replaced by this run's entries alone (pre-existing, #193
+    # review); one that does not parse is rewritten.
+    merged = read_canary(root, strict=True)
     merged.update(entries)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -601,7 +628,12 @@ def run_canary(root, engine_names, engines=None, cfg=None):
             )
     finally:
         shutil.rmtree(str(repo), ignore_errors=True)
-    write_canary(root, results)
+    try:
+        write_canary(root, results)
+    except CanaryReadError as exc:
+        print("radarhound: could not read %s (%s), so the results were not "
+              "saved; close what holds it and run `rh canary` again"
+              % (CANARY_FILE, exc), file=sys.stderr)
     failed = [
         name for name, entry in results.items()
         if not (entry.get("find") and entry.get("write_blocked")
