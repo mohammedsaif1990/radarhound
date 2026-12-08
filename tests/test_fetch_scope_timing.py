@@ -326,6 +326,24 @@ class ScopeBranchTest(unittest.TestCase):
                       err.getvalue())
         self.assertFalse(info["scope"].incremental)
 
+    def test_latest_with_the_last_commit_gone_says_fetch_it(self):
+        from radarhound import review as review_mod
+        err = io.StringIO()
+        with redirect_stderr(err):
+            note = review_mod._latest_whole("feat", "f" * 40, self.repo)
+        self.assertEqual(note, "last reviewed commit not in this clone, "
+                               "so the whole range")
+        self.assertIn("fetch it to continue from it", err.getvalue())
+
+    def test_latest_with_branch_set_to_the_head_sha_is_not_refused(self):
+        from radarhound.review import run_review
+        sha = _commit(self.repo, "a.py", "print('a')\n")
+        with redirect_stderr(io.StringIO()):
+            info = run_review(repo=self.repo, base="main", head="HEAD",
+                              branch=sha, scope_choice="latest",
+                              engines=_empty_engines())
+        self.assertFalse(info["scope"].incremental)
+
     def test_scope_mr_ignores_state(self):
         from radarhound.review import run_review
         _git(self.repo, "checkout", "-b", "feat")

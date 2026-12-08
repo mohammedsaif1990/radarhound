@@ -459,8 +459,8 @@ class CommentBodyTest(unittest.TestCase):
                    "scope_choice": "latest", "incremental": False,
                    "scope_note": "no earlier review, so the whole range"}
         body = github_mod.comment_body(payload)
-        self.assertIn("`--scope latest` was asked for, but there was no "
-                      "earlier review; the whole range was checked.", body)
+        self.assertIn("`--scope latest` was asked for, but the whole range "
+                      "was checked (no earlier review).", body)
         payload["scope_note"] = ""
         self.assertNotIn("--scope latest", github_mod.comment_body(payload))
 
