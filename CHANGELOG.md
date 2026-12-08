@@ -19,6 +19,10 @@ change behaviour.
   branch reviewed the files that merge brought in, as if the branch had
   changed them. Files changed only by merging the base are now left out;
   the review says how many and which (#187).
+- A finding on code the change moved unchanged from another file was
+  reported as introduced. When every line it cites is a line the change
+  removed elsewhere, and the verifier names no cause in a line the change
+  wrote, it is now filed as pre-existing, with the reason (#175, #176).
 
 ## [0.1.15] - 2026-12-08
 

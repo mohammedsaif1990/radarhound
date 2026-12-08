@@ -338,6 +338,14 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
                 out |= removed
         return out
 
+    def _all_removed():
+        """Lines the change removed from any file."""
+        _removed_elsewhere(None)
+        out = set()
+        for removed in removed_by_file.values():
+            out |= removed
+        return out
+
     def _cited(finding, path):
         """The cited line numbers, or None when they cannot be read."""
         try:
@@ -358,6 +366,9 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
         if finding.get("origin") in ("introduced", "worsened"):
             why = _uncaused(finding, files,
                             bool(getattr(scope, "incremental", False)))
+            if not why:
+                why = _moved_unchanged(finding, _cited, added_by_file,
+                                       texts, _all_removed())
             if why:
                 finding["origin_was"] = finding["origin"]
                 finding["origin"] = "pre-existing"
@@ -415,6 +426,47 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
         finding["origin_corrected"] = why
         corrected += 1
     return corrected
+
+
+def _moved_unchanged(finding, cited_of, added_by_file, texts, removed):
+    """Why an ``introduced`` finding is on code the change only moved, or
+    None (#175).
+
+    Every non-blank cited line is added by the change, and every telling
+    one (12 characters or more) is a line the change removed somewhere:
+    the code was moved unchanged, as ``git diff --color-moved`` would
+    show it. A verifier ``cause`` on a line the change wrote, not moved,
+    keeps the finding introduced."""
+    if not removed:
+        return None
+    path = str(finding.get("file") or "")
+    cited = cited_of(finding, path)
+    if cited is None:
+        return None
+    added = added_by_file.get(path, {})
+    lines = []
+    for number in cited:
+        text = added.get(number)
+        if text is None:
+            return None
+        if text.strip():
+            lines.append(text.strip())
+    telling = [text for text in lines if len(text) >= 12]
+    if not telling or any(text not in removed for text in telling):
+        return None
+    cause = str(finding.get("cause") or "")
+    if cause and cause != "none":
+        cause_path, _sep, number = _norm_path(cause).rpartition(":")
+        first = number.partition("-")[0]
+        if cause_path and first.isdigit():
+            if cause_path not in added_by_file:
+                added_by_file[cause_path] = _added_line_map(
+                    texts.get(cause_path, ""))
+            written = added_by_file[cause_path].get(int(first))
+            if written is not None and written.strip() not in removed:
+                return None
+    return ("every line it cites was moved unchanged from code the change "
+            "removed")
 
 
 def _absent_from_base(finding, path, cited, added, base_lines,
