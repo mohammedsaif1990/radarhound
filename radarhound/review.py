@@ -2878,6 +2878,16 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             questions_list = []
             probe_chunks = []
         calls.extend(hunt_calls)
+        try:
+            # Cites that are positions in the hunter's diff, mapped back
+            # to file lines before dedupe and verify read them (#114).
+            findings_mod.relocate_diff_positions(
+                hunt_findings,
+                {number: list(getattr(chunk, "files", []) or [])
+                 for number, chunk in enumerate(chunks, 1)},
+                diff_text_by_file, snap)
+        except Exception:
+            pass
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
         try:
             _reviews_scan = root / ".radarhound" / "reviews"
@@ -3709,6 +3719,16 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
         calls.extend(hunt_calls)
         from . import findings as findings_mod
 
+        try:
+            # Cites that are positions in the hunter's diff, mapped back
+            # to file lines before dedupe and verify read them (#114).
+            findings_mod.relocate_diff_positions(
+                hunt_findings,
+                {number: list(getattr(chunk, "files", []) or [])
+                 for number, chunk in enumerate(chunks, 1)},
+                diff_text_by_file, snap)
+        except Exception:
+            pass
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
         kept, refuted, verify_calls = verify_mod.run_verify(
             deduped_findings, decision.depth, verify_engine, verify_name,

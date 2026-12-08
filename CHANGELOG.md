@@ -6,6 +6,16 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A finding could cite lines far past the end of its file (`:328` in a
+  67-line file): the hunter had counted lines in its chunk's diff, not in
+  the file. Such a cite is now mapped back through that diff to the file
+  line it shows, before findings are merged and verified, so a real
+  finding no longer turns UNSURE because of its own line. The report says
+  which cites were mapped; a cite that does not map cleanly keeps the
+  #105 handling (#114).
+
 ## [0.1.15] - 2026-12-08
 
 ### Fixed

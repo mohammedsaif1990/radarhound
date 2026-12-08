@@ -850,6 +850,180 @@ def snapshot_lines(snapshot_dir, file_path):
     return [line.strip() for line in text.splitlines()]
 
 
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def diff_position_map(diff_text):
+    """``{position: (path, line)}`` for a diff text: the 1-based line
+    position of each added or context line in the text, and the file and
+    new-file line it shows (#114)."""
+    out = {}
+    path = None
+    line = None
+    for position, raw in enumerate(str(diff_text or "").split("\n"), 1):
+        raw = raw.rstrip("\r")
+        if raw.startswith("diff --git "):
+            path, line = None, None
+            continue
+        if raw.startswith("+++ "):
+            target = raw[4:].strip()
+            path = None if target == "/dev/null" else _cite_path(target)
+            line = None
+            continue
+        match = _HUNK_RE.match(raw)
+        if match:
+            line = int(match.group(1))
+            continue
+        if path is None or line is None:
+            continue
+        if raw.startswith("+") or raw.startswith(" "):
+            out[position] = (path, line)
+            line += 1
+        elif raw.startswith("-") or raw.startswith("\\"):
+            continue
+        else:
+            line = None
+    return out
+
+
+def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
+                            snapshot_dir):
+    """Map cited lines that are positions in the diff the hunter was given
+    back to lines of the file (#114).
+
+    A hunter that counts lines in its chunk's diff cites ``path:328`` in a
+    67-line file when it means line 50. A cite past the end of its file is
+    looked up in that chunk's diff text (and in the file's own diff); it
+    is rewritten only when every such cite of the finding lands on a line
+    of that same file there. The rewrites are listed in
+    ``cites_relocated``. Returns the number of findings changed."""
+    counts = {}
+
+    def line_count(path):
+        if path not in counts:
+            lines = snapshot_lines(snapshot_dir, path) if path else []
+            counts[path] = len(lines) if lines else None
+        return counts[path]
+
+    maps = {}
+
+    def position_maps(finding):
+        """The maps to try: the chunk's diff, then the file's own diff."""
+        out = []
+        files = (files_by_chunk or {}).get(finding.get("chunk"))
+        if files:
+            key = ("chunk", finding.get("chunk"))
+            if key not in maps:
+                parts = [str((diff_text_by_file or {}).get(path) or "")
+                         for path in files]
+                maps[key] = diff_position_map(
+                    "\n".join(part for part in parts if part))
+            out.append(maps[key])
+        own = _cite_path(finding.get("file"))
+        if own and (diff_text_by_file or {}).get(own):
+            key = ("file", own)
+            if key not in maps:
+                maps[key] = diff_position_map(diff_text_by_file[own])
+            out.append(maps[key])
+        return out
+
+    def map_number(position_map, path, number):
+        for candidate in (number, number - 1, number + 1):
+            hit = position_map.get(candidate)
+            if hit and hit[0] == path:
+                return hit[1]
+        return None
+
+    changed = 0
+    for finding in findings or []:
+        if not isinstance(finding, dict):
+            continue
+        own = _cite_path(finding.get("file"))
+        cites = set()
+        for key in ("line_start", "line_end"):
+            try:
+                number = int(finding.get(key) or 0)
+            except (TypeError, ValueError):
+                number = 0
+            if own and number:
+                cites.add((own, number))
+        texts = []
+        evidence = finding.get("evidence")
+        if isinstance(evidence, list):
+            texts.extend(str(item) for item in evidence)
+        elif evidence:
+            texts.append(str(evidence))
+        for key in ("body", "why_call", "trigger"):
+            if finding.get(key):
+                texts.append(str(finding.get(key)))
+        for text in texts:
+            for match in _CITE_RE.finditer(text):
+                path = _cite_path(match.group(1))
+                if "/" not in path and path == own.rsplit("/", 1)[-1]:
+                    path = own
+                for group in (2, 3):
+                    if match.group(group):
+                        cites.add((path, int(match.group(group))))
+        past = sorted((path, number) for path, number in cites
+                      if line_count(path) is not None
+                      and number > line_count(path))
+        if not past:
+            continue
+        mapping = None
+        for position_map in position_maps(finding):
+            tried = {}
+            for path, number in past:
+                new = map_number(position_map, path, number)
+                if new is None or new > line_count(path):
+                    tried = None
+                    break
+                tried[(path, number)] = new
+            if tried:
+                mapping = tried
+                break
+        if not mapping:
+            continue
+        for key in ("line_start", "line_end"):
+            try:
+                number = int(finding.get(key) or 0)
+            except (TypeError, ValueError):
+                number = 0
+            if (own, number) in mapping:
+                finding[key] = mapping[(own, number)]
+
+        def fix(text):
+            def repl(match):
+                path = _cite_path(match.group(1))
+                if "/" not in path and path == own.rsplit("/", 1)[-1]:
+                    path = own
+                first = mapping.get((path, int(match.group(2))))
+                second = (mapping.get((path, int(match.group(3))))
+                          if match.group(3) else None)
+                if first is None and second is None:
+                    return match.group(0)
+                out = "%s:%d" % (match.group(1),
+                                 first if first is not None
+                                 else int(match.group(2)))
+                if match.group(3):
+                    out += "-%d" % (second if second is not None
+                                    else int(match.group(3)))
+                return out
+            return _CITE_RE.sub(repl, text)
+
+        if isinstance(evidence, list):
+            finding["evidence"] = [fix(str(item)) for item in evidence]
+        elif evidence:
+            finding["evidence"] = fix(str(evidence))
+        for key in ("body", "why_call", "trigger"):
+            if finding.get(key):
+                finding[key] = fix(str(finding[key]))
+        finding["cites_relocated"] = [
+            "%s:%d -> %d" % (path, number, new)
+            for (path, number), new in sorted(mapping.items())]
+        changed += 1
+    return changed
+
+
 NEAR_LINES = 20
 EARLIER_LIMIT = 5
 

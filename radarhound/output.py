@@ -1202,6 +1202,10 @@ def render_markdown(payload, chunks, scope):
         _bad_cites = bad_cites_line(finding)
         if _bad_cites:
             lines.append(_bad_cites)
+        _moved = finding.get("cites_relocated")
+        if isinstance(_moved, list) and _moved:
+            lines.append("Cited lines mapped from the diff to the file: %s."
+                         % ", ".join(str(item) for item in _moved))
         try:
             _tracked_row = finding.get("tracked_row")
         except Exception:
