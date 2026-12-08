@@ -60,5 +60,38 @@ class ClassifyOnAnotherEngineTest(unittest.TestCase):
         self.assertEqual(len(self.good.calls), 1)
 
 
+class ClassifyChangedDocsWiringTest(unittest.TestCase):
+    def test_the_review_uses_the_verdicts_of_the_second_engine(self):
+        # #188 review: _classify_changed_docs calls the fallback and keeps
+        # what it returns.
+        from types import SimpleNamespace
+
+        second = {"plan.md": doctype_mod.Verdict(
+            kind="decision", score=3, signals=[], by="model", why="w")}
+        seen = {}
+
+        def _again(root, pairs, cfg, engines, calls_file, review_id,
+                   changed, verdicts):
+            seen["first"] = verdicts
+            return second
+
+        scope = SimpleNamespace(
+            files=[SimpleNamespace(path="plan.md")], head_sha="0" * 40,
+            range_from=None, base_sha=None)
+        with mock.patch("radarhound.doctype.decide",
+                        return_value={"plan.md": "first"}), \
+                mock.patch.object(review_mod, "_classify_on_another_engine",
+                                  _again), \
+                mock.patch("radarhound.gitutil.run",
+                           return_value="# Plan\n"):
+            out = review_mod._classify_changed_docs(
+                Path("."), scope, SimpleNamespace(
+                    review_agent_docs=False, review_docs="auto",
+                    docs_globs=["*.md"], history_globs=[]),
+                {}, None, "rid", classifier=lambda: "x")
+        self.assertEqual(seen["first"], {"plan.md": "first"})
+        self.assertIs(out["plan.md"], second["plan.md"])
+
+
 if __name__ == "__main__":
     unittest.main()
