@@ -141,5 +141,25 @@ class GroupHeadTest(unittest.TestCase):
         self.assertTrue(heads[0].get("source_unread"))
 
 
+
+
+class NormUnreadTest(unittest.TestCase):
+    def test_the_shapes_of_the_field(self):
+        norm = verify_mod._norm_unread
+        self.assertIsNone(norm(None))
+        self.assertIsNone(norm(3))
+        self.assertIsNone(norm({"path": "x"}))
+        self.assertEqual(norm("a/b.go"), ["a/b.go"])
+        self.assertEqual(norm([]), [])
+        for placeholder in ("none", "null", "N/A", "n.a.", "unknown", "-",
+                            "N/A - read it all", "Nothing"):
+            self.assertEqual(norm([placeholder]), [], placeholder)
+        self.assertEqual(norm(["x" * 400, "ok.go", None, {"a": 1}]),
+                         ["ok.go"])
+        self.assertEqual(len(norm(["f%d.go" % i for i in range(30)])), 20)
+        self.assertEqual(norm(["nameless.go", "nullable.py"]),
+                         ["nameless.go", "nullable.py"])
+
+
 if __name__ == "__main__":
     unittest.main()

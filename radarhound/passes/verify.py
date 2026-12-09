@@ -281,13 +281,24 @@ def _norm_unread(value):
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, list):
-        return []
+        # Not an answer we can read (a number, an object): treat it as
+        # missing, so the words of "why" still count.
+        return None
     out = []
     for item in value:
-        text = str(item or "").strip().replace("\\", "/")
-        if text and text.lower() not in ("none", "n/a", "-") and len(text) < 400:
-            out.append(text)
+        if item is None or isinstance(item, (dict, list, bool)):
+            continue
+        text = str(item).strip().replace("\\", "/")
+        if not text or len(text) >= 400 or _PLACEHOLDER_RE.match(text):
+            continue
+        out.append(text)
     return out[:20]
+
+
+# "none", "null", "N/A", "n.a.", "unknown", "-", "N/A - read it all".
+_PLACEHOLDER_RE = re.compile(
+    r"^\s*(none|null|nil|nothing|unknown|n\.?\s*/?\s*a\.?|-+)(\W|$)",
+    re.IGNORECASE)
 
 
 def _verdict_lines(text):
