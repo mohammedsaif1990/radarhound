@@ -410,7 +410,7 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             if any(number in _rewritten_lines(texts.get(path, ""))
                    for number in cited) and not _quotes_new_code(
                         finding, [added.get(n, "") for n in cited],
-                        _diff_line_texts(texts.get(path, ""), "-")):
+                        texts.values()):
                 continue
             # Every cited line is new, but the verifier pointed at the same
             # defect in the pre-change code: the change rewrote the code and
@@ -1141,18 +1141,49 @@ def _quoted_code(finding):
     return out
 
 
-def _quotes_new_code(finding, cited_texts, removed):
+def _holds(text, hay):
+    """Whether ``hay`` holds ``text`` as a whole token: a quote `size` is
+    not found in `resize` (#218 review)."""
+    head = r"(?<!\w)" if re.match(r"\w", text) else ""
+    tail = r"(?!\w)" if re.search(r"\w$", text) else ""
+    return re.search(head + re.escape(text) + tail, hay) is not None
+
+
+def _compact(text):
+    """``text`` with all white space taken out, so a reformat such as
+    ``f(a,b)`` to ``f(a, b)`` reads as the same code (#219 review)."""
+    return re.sub(r"\s+", "", str(text or ""))
+
+
+def _removed_runs_text(diff_texts):
+    """Each run of removed lines in ``diff_texts``, compacted and joined,
+    so a quote over two old lines is found (#219 review)."""
+    out = []
+    for diff_text in diff_texts:
+        run = []
+        for line in str(diff_text or "").splitlines() + [""]:
+            if line.startswith("-") and not line.startswith("---"):
+                run.append(_compact(line[1:]))
+            elif run:
+                out.append("".join(run))
+                run = []
+    return out
+
+
+def _quotes_new_code(finding, cited_texts, diff_texts):
     """Whether the code a finding quotes is on its cited lines and on no
-    line the change removed from that file (#215): the part the finding
-    is about was written by the change, even in a rewritten line."""
+    line the change removed (#215), from any file, white space aside
+    (#219 review): the part the finding is about was written by the
+    change, even in a rewritten line."""
     quoted = _quoted_code(finding)
     if not quoted:
         return False
     shown = " ".join(str(text or "") for text in cited_texts)
-    hits = [text for text in quoted if text in shown]
+    hits = [_compact(text) for text in quoted if _holds(text, shown)]
     if not hits:
         return False
-    return not any(text in line for text in hits for line in removed)
+    removed = _removed_runs_text(diff_texts)
+    return not any(text in run for text in hits for run in removed)
 
 
 def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
@@ -1172,18 +1203,15 @@ def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
         return False
     shown = " ".join(lines[max(start - 1, 0):end])
     if not mapping:
-        return any(text in shown for text in quoted)
+        return any(_holds(text, shown) for text in quoted)
     # After a move, a quote counts only when the file has it on the mapped
     # lines and nowhere else: a name used in several places says nothing
-    # about which line is meant (#218 review).
-    for text in quoted:
-        if text not in shown:
-            continue
-        elsewhere = [index for index, line in enumerate(lines, 1)
-                     if text in line and not start <= index <= end]
-        if not elsewhere:
-            return True
-    return False
+    # about which line is meant. The rest of the file is joined the same
+    # way, so a quote over two lines is found there too (#218 review).
+    before = " ".join(lines[:max(start - 1, 0)])
+    after = " ".join(lines[end:])
+    return any(_holds(text, shown) and not _holds(text, before)
+               and not _holds(text, after) for text in quoted)
 
 
 def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,

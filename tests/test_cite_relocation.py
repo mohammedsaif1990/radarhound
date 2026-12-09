@@ -231,6 +231,28 @@ class InFileOffsetTest(unittest.TestCase):
         self.assertEqual(changed, 1)
         self.assertEqual(finding["line_start"], 30)
 
+    def test_a_quote_inside_a_longer_name_elsewhere_still_moves(self):
+        lines = list(self.lines)
+        lines[59] = "xb30 = 300"
+        (self.snap / "b.py").write_text(NL.join(lines) + NL,
+                                        encoding="utf-8")
+        changed, finding = self._run("`b30 = 30` drops the value")
+        self.assertEqual(changed, 1)
+        self.assertEqual(finding["line_start"], 30)
+
+    def test_a_quote_over_two_lines_found_elsewhere_keeps_it(self):
+        lines = list(self.lines)
+        lines[59], lines[60] = "x = 30", "b31 = 0"
+        (self.snap / "b.py").write_text(NL.join(lines) + NL,
+                                        encoding="utf-8")
+        finding = {"chunk": 1, "file": "b.py", "line_start": self.pos,
+                   "line_end": self.pos + 1,
+                   "evidence": ["b.py:%d" % self.pos],
+                   "body": "`30 b31` drops the value"}
+        changed = findings_mod.relocate_diff_positions(
+            [finding], {1: ["b.py"]}, self.diffs, self.snap)
+        self.assertEqual(changed, 0)
+
     def test_a_cite_of_another_file_is_left_alone(self):
         (self.snap / "util.py").write_text(
             NL.join("u%d = %d" % (i, i) for i in range(1, 40)) + NL,
