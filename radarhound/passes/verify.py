@@ -27,8 +27,9 @@ VERDICT_INSTRUCTION = (
     "elsewhere: cite where), UNSURE. One JSON line per finding: "
     '{"index":N,"verdict":"CONFIRMED|REFUTED|UNSURE","why":"...",'
     '"evidence":["path:line"]}.'
-    " If you could not read a file you needed (a dependency, a path "
-    'outside the repository), start "why" with "I could not read <path>".'
+    ' Add "unread":["path",...] naming every file you needed but could '
+    "not read (a dependency, a path outside the repository, access "
+    'denied); write "unread":[] when you read all you needed.'
     " For every CONFIRMED or UNSURE finding, also report, in the same "
     "JSON line:"
     ' "origin":"introduced|worsened|pre-existing"'
@@ -271,6 +272,24 @@ def _norm_relation(value):
     return out
 
 
+def _norm_unread(value):
+    """The files the verifier says it needed but could not read (#207):
+    a list of non-empty strings; None when the answer has no such field,
+    so the words of "why" are read instead."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value:
+        text = str(item or "").strip().replace("\\", "/")
+        if text and text.lower() not in ("none", "n/a", "-") and len(text) < 400:
+            out.append(text)
+    return out[:20]
+
+
 def _verdict_lines(text):
     """Return ``by_index`` of verdict dicts decoded from ``text``."""
     by_index = {}
@@ -312,6 +331,7 @@ def _verdict_lines(text):
             "cost": _norm_choice(obj.get("cost"), COSTS),
             "why_call": _norm_why_call(obj.get("why_call")),
             "relation": _norm_relation(obj.get("relation")),
+            "unread": _norm_unread(obj.get("unread")),
         }
     return by_index
 
@@ -446,7 +466,14 @@ def _split_verdict(finding, verdict):
     clean["likelihood"] = verdict.get("likelihood")
     clean["cost"] = verdict.get("cost")
     clean["why_call"] = verdict.get("why_call")
-    if source_unread(verdict.get("why"), verdict.get("why_call")):
+    # The verifier's own list is the signal; its words are a fallback for
+    # an answer without the field (#214 review: prose matching cannot be
+    # both complete and free of false alarms).
+    if verdict.get("unread"):
+        clean["source_unread"] = True
+        clean["unread"] = list(verdict["unread"])
+    elif verdict.get("unread") is None and source_unread(
+            verdict.get("why"), verdict.get("why_call")):
         clean["source_unread"] = True
     relation = verdict.get("relation") or {}
     if relation:

@@ -37,8 +37,33 @@ class SourceUnreadTest(unittest.TestCase):
             self.assertFalse(verify_mod.source_unread(text), text)
 
     def test_the_prompt_asks_for_the_wording(self):
-        self.assertIn('start "why" with "I could not read <path>"',
-                      verify_mod.VERDICT_INSTRUCTION)
+        self.assertIn('"unread":["path",...]', verify_mod.VERDICT_INSTRUCTION)
+
+    def test_the_unread_field_is_the_signal(self):
+        finding = {"title": "t", "file": "a.go", "line_start": 3}
+        answer = ('{"index":0,"verdict":"CONFIRMED","why":"Could not read '
+                  'the cache; from memory it retries.",'
+                  '"unread":["/root/go/pkg/mod/x/db.go"]}')
+        verdict = verify_mod.parse_verdicts(answer, 1)[0]
+        kind, clean = verify_mod._split_verdict(finding, verdict)
+        self.assertTrue(clean.get("source_unread"))
+        self.assertEqual(clean.get("unread"), ["/root/go/pkg/mod/x/db.go"])
+
+    def test_an_empty_unread_field_overrides_the_words(self):
+        finding = {"title": "t", "file": "a.go", "line_start": 3}
+        answer = ('{"index":0,"verdict":"CONFIRMED","why":"I could not '
+                  'read it the first time, then did.","unread":[]}')
+        verdict = verify_mod.parse_verdicts(answer, 1)[0]
+        _kind, clean = verify_mod._split_verdict(finding, verdict)
+        self.assertNotIn("source_unread", clean)
+
+    def test_without_the_field_the_words_are_read(self):
+        finding = {"title": "t", "file": "a.go", "line_start": 3}
+        answer = ('{"index":0,"verdict":"CONFIRMED",'
+                  '"why":"I could not read the module cache."}')
+        verdict = verify_mod.parse_verdicts(answer, 1)[0]
+        _kind, clean = verify_mod._split_verdict(finding, verdict)
+        self.assertTrue(clean.get("source_unread"))
 
     def test_the_verdict_carries_the_flag(self):
         finding = {"title": "t", "file": "a.go", "line_start": 3}
