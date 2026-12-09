@@ -6,6 +6,15 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A cite that was a position in the hunter's diff, not a file line, was
+  only caught when it fell past the end of the file. A smaller offset
+  landed on an unrelated line inside the file. Such a cite is now mapped
+  through the diff too when the code the finding quotes is not on the
+  cited line but is on the mapped one; the report lists the cites it
+  mapped (#211).
+
 ## [0.1.18] - 2026-12-09
 
 ### Fixed

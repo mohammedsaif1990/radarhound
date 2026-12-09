@@ -1122,6 +1122,40 @@ def diff_position_map(diff_text):
     return _diff_positions(diff_text)[0]
 
 
+_QUOTED_RE = re.compile(r"`([^`\n]{4,200})`")
+
+
+def _quoted_code(finding):
+    """The code a finding quotes in backticks (four characters or more,
+    not a ``path:line`` cite), stripped (#211)."""
+    out = []
+    for key in ("title", "body", "trigger", "why_call"):
+        for match in _QUOTED_RE.finditer(str(finding.get(key) or "")):
+            text = match.group(1).strip()
+            if len(text) >= 4 and not _CITE_RE.fullmatch(text):
+                out.append(text)
+    return out
+
+
+def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
+    """Whether the finding's own cited lines, after ``mapping``, hold any
+    of the ``quoted`` code."""
+    try:
+        start = int(finding.get("line_start") or 0)
+        end = int(finding.get("line_end") or start)
+    except (TypeError, ValueError):
+        return False
+    if not start or not own:
+        return False
+    start = mapping.get((own, start), start)
+    end = max(start, mapping.get((own, end), end))
+    lines = snapshot_lines(snapshot_dir, own)
+    if not lines or end - start > 200:
+        return False
+    shown = " ".join(lines[max(start - 1, 0):end])
+    return any(text in shown for text in quoted)
+
+
 def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                             snapshot_dir):
     """Map cited lines that are positions in the diff the hunter was given
@@ -1212,8 +1246,9 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         past = sorted((path, number) for path, number in cites
                       if line_count(path) is not None
                       and number > line_count(path))
-        if not past:
+        if not past and not _quoted_code(finding):
             continue
+
         def attempt(maps_pair, wanted):
             tried = {}
             for path, number in wanted:
@@ -1255,14 +1290,32 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         # past-end ones when that keeps every range forwards (#198).
         everything = sorted(cites)
         mapping = None
-        for maps_pair in position_maps(finding):
-            for wanted in (everything, past):
-                tried = attempt(maps_pair, wanted)
-                if tried and ordered(tried):
+        if past:
+            for maps_pair in position_maps(finding):
+                for wanted in (everything, past):
+                    tried = attempt(maps_pair, wanted)
+                    if tried and ordered(tried):
+                        mapping = tried
+                        break
+                if mapping:
+                    break
+        else:
+            # #211: every cite is inside its file, yet it may still be a
+            # diff position. Take the mapping only when the code the
+            # finding quotes is not on the cited lines and is on the
+            # mapped ones.
+            quoted = _quoted_code(finding)
+            for maps_pair in position_maps(finding):
+                tried = attempt(maps_pair, everything)
+                if not tried or not ordered(tried):
+                    continue
+                if any(new != old for (_p, old), new in tried.items()) and (
+                        not _shows_quoted(snapshot_dir, finding, own, {},
+                                          quoted)
+                        and _shows_quoted(snapshot_dir, finding, own, tried,
+                                          quoted)):
                     mapping = tried
                     break
-            if mapping:
-                break
         if not mapping:
             continue
         for key in ("line_start", "line_end"):

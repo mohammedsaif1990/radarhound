@@ -178,5 +178,49 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertIn("mapped from the diff to the file: c.py:40 -> 3", block)
 
 
+class InFileOffsetTest(unittest.TestCase):
+    """#211: a diff position that still lands inside the file is mapped
+    only when the quoted code says so."""
+
+    def setUp(self):
+        self.snap = Path(tempfile.mkdtemp(prefix="rh-test-211-"))
+        self.addCleanup(shutil.rmtree, str(self.snap), True)
+        self.lines = ["b%d = %d" % (i, i) for i in range(1, 68)]
+        (self.snap / "b.py").write_text(NL.join(self.lines) + NL,
+                                        encoding="utf-8")
+        self.diffs = {"b.py": _new_file_diff("b.py", self.lines)}
+        self.pos = self.diffs["b.py"].split(NL).index("+b30 = 30") + 1
+        self.assertLess(self.pos, 67)
+
+    def _run(self, body):
+        finding = {"chunk": 1, "file": "b.py", "line_start": self.pos,
+                   "line_end": self.pos, "evidence": ["b.py:%d" % self.pos],
+                   "body": body}
+        changed = findings_mod.relocate_diff_positions(
+            [finding], {1: ["b.py"]}, self.diffs, self.snap)
+        return changed, finding
+
+    def test_quoted_code_on_the_mapped_line_moves_the_cite(self):
+        changed, finding = self._run("`b30 = 30` drops the value")
+        self.assertEqual(changed, 1)
+        self.assertEqual(finding["line_start"], 30)
+        self.assertEqual(finding["evidence"], ["b.py:30"])
+        self.assertIn("b.py:%d -> 30" % self.pos, finding["cites_relocated"])
+
+    def test_quoted_code_on_the_cited_line_keeps_it(self):
+        current = "b%d = %d" % (self.pos, self.pos)
+        changed, finding = self._run("`%s` drops the value" % current)
+        self.assertEqual(changed, 0)
+        self.assertEqual(finding["line_start"], self.pos)
+
+    def test_without_quoted_code_nothing_moves(self):
+        changed, finding = self._run("the value is dropped")
+        self.assertEqual(changed, 0)
+
+    def test_quoted_code_on_neither_line_keeps_it(self):
+        changed, finding = self._run("`nowhere_to_be_found()` is wrong")
+        self.assertEqual(changed, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
