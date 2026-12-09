@@ -14,6 +14,11 @@ change behaviour.
   through the diff too when the code the finding quotes is not on the
   cited line but is on the mapped one; the report lists the cites it
   mapped (#211).
+- A finding on code the branch wrote into a changed line (a new call or
+  argument where the old line had none) was filed as pre-existing, since
+  a rewritten line may keep old code. When the code the finding quotes
+  is on the cited new line and on no line the change removed, it is now
+  filed as introduced (#215).
 
 ## [0.1.18] - 2026-12-09
 

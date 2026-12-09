@@ -408,7 +408,9 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             # A rewritten line is not proof of new code: the cited part may
             # be the half the change kept.
             if any(number in _rewritten_lines(texts.get(path, ""))
-                   for number in cited):
+                   for number in cited) and not _quotes_new_code(
+                        finding, [added.get(n, "") for n in cited],
+                        _diff_line_texts(texts.get(path, ""), "-")):
                 continue
             # Every cited line is new, but the verifier pointed at the same
             # defect in the pre-change code: the change rewrote the code and
@@ -1135,6 +1137,20 @@ def _quoted_code(finding):
             if len(text) >= 4 and not _CITE_RE.fullmatch(text):
                 out.append(text)
     return out
+
+
+def _quotes_new_code(finding, cited_texts, removed):
+    """Whether the code a finding quotes is on its cited lines and on no
+    line the change removed from that file (#215): the part the finding
+    is about was written by the change, even in a rewritten line."""
+    quoted = _quoted_code(finding)
+    if not quoted:
+        return False
+    shown = " ".join(str(text or "") for text in cited_texts)
+    hits = [text for text in quoted if text in shown]
+    if not hits:
+        return False
+    return not any(text in line for text in hits for line in removed)
 
 
 def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
