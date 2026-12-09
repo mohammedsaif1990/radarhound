@@ -6,6 +6,14 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A group of pre-existing findings showed only its head in the report's
+  Pre-existing section: the other members (five Majors in one field
+  report) were in the review JSON but nowhere in the .md. Each member is
+  now listed under its head as an "Also:" line with its severity and
+  place (#206).
+
 ## [0.1.16] - 2026-12-08
 
 ### Fixed

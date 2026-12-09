@@ -136,6 +136,19 @@ def relocated_cites_line(finding):
             % ", ".join(str(item) for item in moved))
 
 
+def _group_members(payload, head):
+    """The other findings of ``head``'s group, in report order (#206)."""
+    if not isinstance(head, dict) or not head.get("group_head"):
+        return []
+    number = head.get("group")
+    if number is None:
+        return []
+    return [item for item in (payload.get("findings") or [])
+            if isinstance(item, dict) and item is not head
+            and item.get("group") == number
+            and not item.get("group_head")]
+
+
 def bad_cites_line(finding):
     """The warning for cited lines past the end of their file (#59), or
     None."""
@@ -1387,6 +1400,12 @@ def render_markdown(payload, chunks, scope):
                 _shown_severity(finding), finding.get("title", ""),
                 _where(finding),
             ))
+            # #206: the other members of its group were nowhere in the
+            # report; list them under their head.
+            for member in _group_members(payload, finding):
+                lines.append("  - Also: %s: %s (%s)" % (
+                    _shown_severity(member), member.get("title", ""),
+                    _where(member)))
         if _repeat_pre:
             try:
                 _crit = sum(1 for item in _repeat_pre
