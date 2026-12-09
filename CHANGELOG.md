@@ -6,6 +6,8 @@ change behaviour.
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-09
+
 ### Fixed
 
 - The report header had no `Findings:` line when a review had no
@@ -628,6 +630,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.18]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.14...v0.1.15
