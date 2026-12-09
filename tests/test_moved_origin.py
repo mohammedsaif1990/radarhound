@@ -141,5 +141,40 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertEqual(self._run(diffs, finding), "introduced")
 
 
+class SecondReviewTest(unittest.TestCase):
+    """#200 second review: cause ranges, common cause lines, paths and
+    lines that look like headers."""
+
+    def test_a_reversed_or_huge_cause_range_keeps_it_introduced(self):
+        extra = ["CACHE_SIZE_LIMIT = compute_limit()"]
+        for cause in ("small.py:4-2", "small.py:1-9999999999"):
+            finding = _finding(1, 3, cause=cause)
+            findings_mod.correct_origins([finding], _scope(), _diffs(extra))
+            self.assertEqual(finding["origin"], "introduced", cause)
+
+    def test_a_common_cause_line_written_again_is_written(self):
+        line = "    return result"
+        diffs = _diffs([line, line])
+        diffs["other.py"] = _diff("other.py", removed=[line])
+        scope = SimpleNamespace(files=list(_scope().files) + [
+            SimpleNamespace(path="other.py", status="M")])
+        finding = _finding(1, 3, cause="small.py:4")
+        findings_mod.correct_origins([finding], scope, diffs)
+        self.assertEqual(finding["origin"], "introduced")
+
+    def test_a_nested_cause_path_is_not_a_root_file(self):
+        self.assertIsNone(findings_mod._texts_key(
+            "x/pkg/small.py", {"small.py": ""}))
+        self.assertEqual(findings_mod._texts_key(
+            "/work/snap/small.py", {"small.py": ""}), "small.py")
+
+    def test_lines_that_look_like_headers_are_counted(self):
+        text = _diff("q.sql", removed=["-- fallback", "select 1;"],
+                     added=["++ x"])
+        runs, removed, added = findings_mod._removed_runs({"q.sql": text})
+        self.assertEqual(runs, [["-- fallback", "select 1;"]])
+        self.assertEqual(added["++ x"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

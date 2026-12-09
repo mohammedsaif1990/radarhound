@@ -457,7 +457,9 @@ def _removed_runs(texts):
                 continue
             if not in_hunk:
                 continue
-            if line.startswith("-") and not line.startswith("--- "):
+            # Inside a hunk "--- x" is a removed "-- x" and "+++ x" an
+            # added "++ x": headers come before the first "@@".
+            if line.startswith("-"):
                 body = line[1:].rstrip()
                 if body.strip():
                     run.append(body)
@@ -466,7 +468,7 @@ def _removed_runs(texts):
             if run:
                 runs.append(run)
                 run = []
-            if line.startswith("+") and not line.startswith("+++ "):
+            if line.startswith("+"):
                 body = line[1:].rstrip()
                 if body.strip():
                     added[body] += 1
@@ -492,11 +494,12 @@ def _texts_key(path, texts):
     """The key of ``texts`` that a cited path names: exact, without an
     ``a/``, ``b/`` or ``./`` prefix, or as the tail of an absolute path."""
     path = _cite_path(_norm_path(path))
-    if path in texts:
-        return path
+    absolute = path.startswith("/")
     for key in texts:
         name = _cite_path(_norm_path(key))
-        if name == path or path.endswith("/" + name):
+        # Only an absolute path is matched by its tail (a snapshot path):
+        # a relative "pkg/a.py" is not the root "a.py" (#200 review).
+        if name == path or (absolute and path.endswith("/" + name)):
             return key
     return None
 
@@ -542,6 +545,11 @@ def _moved_unchanged(finding, cited_of, added_by_file, texts, moves):
         first, _dash, last = numbers.partition("-")
         if not first.isdigit() or (last and not last.isdigit()):
             return None
+        first, last = int(first), int(last or first)
+        # A reversed or huge range names no lines we can check: keep the
+        # verifier's word (#200 review).
+        if last < first or last - first > 1000:
+            return None
         key = _texts_key(cause_path, texts)
         if key is None:
             # A cause in a file the change does not show cannot be a
@@ -549,10 +557,14 @@ def _moved_unchanged(finding, cited_of, added_by_file, texts, moves):
             return None
         if key not in added_by_file:
             added_by_file[key] = _added_line_map(texts.get(key, ""))
-        for number in range(int(first), int(last or first) + 1):
+        for number in range(first, last + 1):
             written = added_by_file[key].get(number)
-            if written is not None and written.strip() and (
-                    removed[written.rstrip()] == 0):
+            if written is None or not written.strip():
+                continue
+            text = written.rstrip()
+            # A line the change wrote: never removed, or added more often
+            # than removed (a common line written again).
+            if removed[text] == 0 or added_count[text] > removed[text]:
                 return None
     return ("every line it cites was moved unchanged from code the change "
             "removed")
