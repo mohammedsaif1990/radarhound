@@ -162,6 +162,27 @@ class SecondReviewTest(unittest.TestCase):
         findings_mod.correct_origins([finding], scope, diffs)
         self.assertEqual(finding["origin"], "introduced")
 
+    def test_the_exact_key_wins_over_a_prefixed_one(self):
+        texts = {"b/util.py": "", "util.py": ""}
+        self.assertEqual(findings_mod._texts_key("util.py", texts),
+                         "util.py")
+        self.assertEqual(findings_mod._texts_key("b/util.py", texts),
+                         "b/util.py")
+        self.assertEqual(findings_mod._texts_key("./util.py", texts),
+                         "util.py")
+
+    def test_an_absolute_path_takes_the_longest_tail(self):
+        texts = {"a.py": "", "pkg/a.py": ""}
+        self.assertEqual(findings_mod._texts_key("/snap/pkg/a.py", texts),
+                         "pkg/a.py")
+
+    def test_the_range_bound_is_1000_lines(self):
+        for cause, origin in (("small.py:1-1001", "pre-existing"),
+                              ("small.py:1-1002", "introduced")):
+            finding = _finding(1, 3, cause=cause)
+            findings_mod.correct_origins([finding], _scope(), _diffs())
+            self.assertEqual(finding["origin"], origin, cause)
+
     def test_a_nested_cause_path_is_not_a_root_file(self):
         self.assertIsNone(findings_mod._texts_key(
             "x/pkg/small.py", {"small.py": ""}))

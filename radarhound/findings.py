@@ -493,15 +493,26 @@ def _in_one_run(lines, runs):
 def _texts_key(path, texts):
     """The key of ``texts`` that a cited path names: exact, without an
     ``a/``, ``b/`` or ``./`` prefix, or as the tail of an absolute path."""
-    path = _cite_path(_norm_path(path))
-    absolute = path.startswith("/")
+    raw = _norm_path(path)
     for key in texts:
-        name = _cite_path(_norm_path(key))
-        # Only an absolute path is matched by its tail (a snapshot path):
-        # a relative "pkg/a.py" is not the root "a.py" (#200 review).
-        if name == path or (absolute and path.endswith("/" + name)):
+        if _norm_path(key) == raw:
             return key
-    return None
+    path = _cite_path(raw)
+    for key in texts:
+        if _norm_path(key) == path:
+            return key
+    if not path.startswith("/"):
+        # A relative "pkg/a.py" is not the root "a.py" (#200 review).
+        return None
+    # An absolute path (a snapshot path) is matched by its longest tail:
+    # "/snap/pkg/a.py" is "pkg/a.py" before it is "a.py".
+    best = None
+    for key in texts:
+        name = _norm_path(key)
+        if path.endswith("/" + name) and (
+                best is None or len(name) > len(_norm_path(best))):
+            best = key
+    return best
 
 
 def _moved_unchanged(finding, cited_of, added_by_file, texts, moves):
