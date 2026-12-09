@@ -1139,6 +1139,14 @@ def _quoted_code(finding):
     return out
 
 
+def _holds(text, hay):
+    """Whether ``hay`` holds ``text`` as a whole token: a quote `size` is
+    not found in `resize` (#218 review)."""
+    head = r"(?<!\w)" if re.match(r"\w", text) else ""
+    tail = r"(?!\w)" if re.search(r"\w$", text) else ""
+    return re.search(head + re.escape(text) + tail, hay) is not None
+
+
 def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
     """Whether the finding's own cited lines, after ``mapping``, hold any
     of the ``quoted`` code."""
@@ -1156,18 +1164,15 @@ def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
         return False
     shown = " ".join(lines[max(start - 1, 0):end])
     if not mapping:
-        return any(text in shown for text in quoted)
+        return any(_holds(text, shown) for text in quoted)
     # After a move, a quote counts only when the file has it on the mapped
     # lines and nowhere else: a name used in several places says nothing
-    # about which line is meant (#218 review).
-    for text in quoted:
-        if text not in shown:
-            continue
-        elsewhere = [index for index, line in enumerate(lines, 1)
-                     if text in line and not start <= index <= end]
-        if not elsewhere:
-            return True
-    return False
+    # about which line is meant. The rest of the file is joined the same
+    # way, so a quote over two lines is found there too (#218 review).
+    before = " ".join(lines[:max(start - 1, 0)])
+    after = " ".join(lines[end:])
+    return any(_holds(text, shown) and not _holds(text, before)
+               and not _holds(text, after) for text in quoted)
 
 
 def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
