@@ -217,6 +217,32 @@ class InFileOffsetTest(unittest.TestCase):
         changed, finding = self._run("the value is dropped")
         self.assertEqual(changed, 0)
 
+    def test_a_quote_found_elsewhere_in_the_file_keeps_it(self):
+        lines = list(self.lines)
+        lines[59] = "b30 = 30"
+        (self.snap / "b.py").write_text(NL.join(lines) + NL,
+                                        encoding="utf-8")
+        changed, finding = self._run("`b30 = 30` drops the value")
+        self.assertEqual(changed, 0)
+
+    def test_a_short_quote_does_not_shift_the_pairing(self):
+        changed, finding = self._run(
+            "The name `i` is set before `b30 = 30`, so it drops the value")
+        self.assertEqual(changed, 1)
+        self.assertEqual(finding["line_start"], 30)
+
+    def test_a_cite_of_another_file_is_left_alone(self):
+        (self.snap / "util.py").write_text(
+            NL.join("u%d = %d" % (i, i) for i in range(1, 40)) + NL,
+            encoding="utf-8")
+        finding = {"chunk": 1, "file": "b.py", "line_start": self.pos,
+                   "line_end": self.pos,
+                   "evidence": ["b.py:%d" % self.pos, "util.py:12"],
+                   "body": "`b30 = 30` drops the value"}
+        findings_mod.relocate_diff_positions(
+            [finding], {1: ["b.py"]}, self.diffs, self.snap)
+        self.assertEqual(finding["evidence"], ["b.py:30", "util.py:12"])
+
     def test_quoted_code_on_neither_line_keeps_it(self):
         changed, finding = self._run("`nowhere_to_be_found()` is wrong")
         self.assertEqual(changed, 0)

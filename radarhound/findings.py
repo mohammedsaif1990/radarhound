@@ -1122,7 +1122,9 @@ def diff_position_map(diff_text):
     return _diff_positions(diff_text)[0]
 
 
-_QUOTED_RE = re.compile(r"`([^`\n]{4,200})`")
+# Every backtick span first, then the long ones: a short span like `i`
+# must not pair its closing tick with the next opening one (#218 review).
+_QUOTED_RE = re.compile(r"`([^`\n]+)`")
 
 
 def _quoted_code(finding):
@@ -1132,7 +1134,7 @@ def _quoted_code(finding):
     for key in ("title", "body", "trigger", "why_call"):
         for match in _QUOTED_RE.finditer(str(finding.get(key) or "")):
             text = match.group(1).strip()
-            if len(text) >= 4 and not _CITE_RE.fullmatch(text):
+            if 4 <= len(text) <= 200 and not _CITE_RE.fullmatch(text):
                 out.append(text)
     return out
 
@@ -1153,7 +1155,19 @@ def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
     if not lines or end - start > 200:
         return False
     shown = " ".join(lines[max(start - 1, 0):end])
-    return any(text in shown for text in quoted)
+    if not mapping:
+        return any(text in shown for text in quoted)
+    # After a move, a quote counts only when the file has it on the mapped
+    # lines and nowhere else: a name used in several places says nothing
+    # about which line is meant (#218 review).
+    for text in quoted:
+        if text not in shown:
+            continue
+        elsewhere = [index for index, line in enumerate(lines, 1)
+                     if text in line and not start <= index <= end]
+        if not elsewhere:
+            return True
+    return False
 
 
 def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
@@ -1305,8 +1319,18 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             # finding quotes is not on the cited lines and is on the
             # mapped ones.
             quoted = _quoted_code(finding)
+            # Only the finding's own-file cites move: the quote speaks
+            # for its own location, not for a cite of another file.
+            mine = [cite for cite in everything if cite[0] == own]
             for maps_pair in position_maps(finding):
-                tried = attempt(maps_pair, everything)
+                # No one-off here: an in-file move needs an exact hit.
+                tried = {}
+                for path, number in mine:
+                    hit = maps_pair[0].get(number)
+                    if not hit or hit[0] != path:
+                        tried = None
+                        break
+                    tried[(path, number)] = hit[1]
                 if not tried or not ordered(tried):
                     continue
                 if any(new != old for (_p, old), new in tried.items()) and (
