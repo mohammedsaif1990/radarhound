@@ -8,6 +8,15 @@ change behaviour.
 
 ### Fixed
 
+- A finding on code the change moved unchanged from another file was
+  reported as introduced. When every line it cites is a line the change
+  removed elsewhere, and the verifier names no cause in a line the change
+  wrote, it is now filed as pre-existing, with the reason (#175, #176).
+
+## [0.1.16] - 2026-12-08
+
+### Fixed
+
 - A finding could cite lines far past the end of its file (`:328` in a
   67-line file): the hunter had counted lines in its chunk's diff, not in
   the file. Such a cite is now mapped back through that diff to the file
@@ -19,10 +28,6 @@ change behaviour.
   branch reviewed the files that merge brought in, as if the branch had
   changed them. Files changed only by merging the base are now left out;
   the review says how many and which (#187).
-- A finding on code the change moved unchanged from another file was
-  reported as introduced. When every line it cites is a line the change
-  removed elsewhere, and the verifier names no cause in a line the change
-  wrote, it is now filed as pre-existing, with the reason (#175, #176).
 
 ## [0.1.15] - 2026-12-08
 
@@ -589,6 +594,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.16]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.12...v0.1.13
