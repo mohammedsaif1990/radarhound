@@ -295,6 +295,9 @@ def _pre_existing_entry_lines(finding):
             lines.append("Why unsure: %s" % finding["unsure_why"])
     elif finding.get("verdict"):
         lines.append("Verdict: %s" % finding.get("verdict"))
+    _unread = output_mod.source_unread_line(finding)
+    if _unread:
+        lines.append(_unread)
     for entry in (finding.get("also") or []):
         if not isinstance(entry, dict):
             continue
@@ -2970,7 +2973,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             # #207: say so once for the run, not only on each finding.
             _engine_notes.append(
                 "the verifier could not read source it wanted for %d "
-                "finding%s; those verdicts rest partly on memory"
+                "checked finding%s; those verdicts rest partly on memory"
                 % (_unread, "" if _unread == 1 else "s"))
         findings_mod.correct_origins(
             kept, scope, diff_text_by_file,
@@ -3807,7 +3810,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             # #207: say so once for the run, not only on each finding.
             _eval_notes.append(
                 "the verifier could not read source it wanted for %d "
-                "finding%s; those verdicts rest partly on memory"
+                "checked finding%s; those verdicts rest partly on memory"
                 % (_unread, "" if _unread == 1 else "s"))
         findings_mod.correct_origins(
             kept, scope, diff_text_by_file,

@@ -5,43 +5,115 @@ import unittest
 
 from radarhound import github as github_mod
 from radarhound import output as output_mod
+from radarhound import review as review_mod
 from radarhound.passes import verify as verify_mod
 
 
+def _finding(**extra):
+    finding = {"title": "t", "file": "a.go", "line_start": 3,
+               "line_end": 3, "severity": "Major", "body": "b",
+               "verdict": "CONFIRMED", "origin": "introduced",
+               "source_unread": True}
+    finding.update(extra)
+    return finding
+
+
 class SourceUnreadTest(unittest.TestCase):
-    def test_the_wording_is_recognised(self):
-        for text in ("Access denied reading the Go module cache",
-                     "I could not read the driver source",
-                     "permission was denied for /root/go/pkg/mod",
-                     "Unable to open site-packages/requests/api.py",
-                     "not allowed to read paths outside the snapshot"):
+    def test_the_verifier_s_own_words_are_recognised(self):
+        for text in ("I could not read the Go module cache",
+                     "I couldn't open site-packages/requests/api.py",
+                     "I was unable to read the driver source; from memory",
+                     "I was not allowed to read paths outside the snapshot",
+                     "Access denied when reading /root/go/pkg/mod"):
             self.assertTrue(verify_mod.source_unread(text), text)
-        for text in ("The reader reads the file twice",
-                     "A denied request returns 403",
-                     "", None):
+
+    def test_a_defect_described_in_the_code_is_not_a_read_failure(self):
+        for text in ("The retry loop cannot access the connection after "
+                     "close(), so line 41 raises",
+                     "The handler cannot open the file when path is blank",
+                     "returns Access denied for non-owners",
+                     "Users could not read their own messages",
+                     "The reader reads the file twice", "", None):
             self.assertFalse(verify_mod.source_unread(text), text)
+
+    def test_the_prompt_asks_for_the_wording(self):
+        self.assertIn('start "why" with "I could not read <path>"',
+                      verify_mod.VERDICT_INSTRUCTION)
 
     def test_the_verdict_carries_the_flag(self):
         finding = {"title": "t", "file": "a.go", "line_start": 3}
-        verdict = {"verdict": "CONFIRMED", "why": "Access denied reading "
-                   "the module cache; from memory the driver retries."}
-        kind, clean = verify_mod._split_verdict(finding, verdict)
+        kind, clean = verify_mod._split_verdict(finding, {
+            "verdict": "CONFIRMED", "why": "I could not read the module "
+            "cache; from memory the driver retries."})
         self.assertEqual(kind, "kept")
         self.assertTrue(clean.get("source_unread"))
-        kind, clean = verify_mod._split_verdict(
-            finding, {"verdict": "CONFIRMED", "why": "Line 3 drops it."})
+        kind, clean = verify_mod._split_verdict(finding, {
+            "verdict": "CONFIRMED",
+            "why": "The handler cannot open the file when path is blank."})
         self.assertNotIn("source_unread", clean)
 
-    def test_the_line_is_in_the_comment(self):
-        finding = {"title": "t", "file": "a.go", "line_start": 3,
-                   "line_end": 3, "severity": "Major", "body": "b",
-                   "verdict": "CONFIRMED", "origin": "introduced",
-                   "source_unread": True}
+    def test_the_line_is_on_every_surface(self):
+        finding = _finding()
         self.assertIn("could not read some source",
                       output_mod.source_unread_line(finding))
+        self.assertIsNone(output_mod.source_unread_line(
+            _finding(source_unread=False)))
         body = github_mod.comment_body(
             {"id": "r1", "findings": [finding]}, "o/r", "a" * 40)
         self.assertIn("could not read some source", body)
+        self.assertIn("could not read some source",
+                      review_mod._finding_md_block(finding))
+
+    def test_the_markdown_report_shows_it(self):
+        from tests.test_pre_existing_headings import _render
+
+        text = _render([dict(_finding(), kind="code", severity_raw="Major",
+                             fp="fp-x", call="fix now")])
+        self.assertIn("could not read some source", text)
+
+    def test_the_pre_existing_log_shows_it(self):
+        import tempfile
+        from pathlib import Path
+
+        root = Path(tempfile.mkdtemp(prefix="rh-test-207-"))
+        self.addCleanup(__import__("shutil").rmtree, str(root), True)
+        (root / ".radarhound").mkdir()
+        finding = _finding(origin="pre-existing", trigger="Run it.",
+                           fp="fp-1")
+        review_mod.append_pre_existing_md(root, "r1", "a..b", [finding],
+                                          root)
+        text = (root / ".radarhound" / "pre-existing.md").read_text(
+            encoding="utf-8")
+        self.assertIn("could not read some source", text)
+
+
+class GroupHeadTest(unittest.TestCase):
+    def test_a_member_s_flag_reaches_the_head(self):
+        from radarhound.passes import group as group_mod
+
+        class Engine:
+            def run(self, *args, **kwargs):
+                from types import SimpleNamespace
+                return SimpleNamespace(text='{"groups": [[1, 2]]}', rc=0,
+                                       seconds=0.0, usage=None)
+
+        class Budget:
+            def check(self):
+                return None
+
+            def note_call(self):
+                pass
+
+            def note_outcome(self, *args, **kwargs):
+                pass
+
+        head = _finding(title="head", source_unread=False)
+        member = _finding(title="member", line_start=9, line_end=9)
+        group_mod.group_findings([head, member], Engine(), "fake", None,
+                                 None, Budget(), None, "r1")
+        heads = [item for item in (head, member) if item.get("group_head")]
+        self.assertEqual(len(heads), 1)
+        self.assertTrue(heads[0].get("source_unread"))
 
 
 if __name__ == "__main__":

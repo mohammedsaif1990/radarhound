@@ -27,6 +27,8 @@ VERDICT_INSTRUCTION = (
     "elsewhere: cite where), UNSURE. One JSON line per finding: "
     '{"index":N,"verdict":"CONFIRMED|REFUTED|UNSURE","why":"...",'
     '"evidence":["path:line"]}.'
+    " If you could not read a file you needed (a dependency, a path "
+    'outside the repository), start "why" with "I could not read <path>".'
     " For every CONFIRMED or UNSURE finding, also report, in the same "
     "JSON line:"
     ' "origin":"introduced|worsened|pre-existing"'
@@ -395,9 +397,16 @@ def _strip_finding(finding):
 # #207: the verifier says it could not read source it wanted (a
 # dependency cache, a path outside the reviewed tree).
 _UNREAD_RE = re.compile(
-    r"(access|permission)\s+(is\s+|was\s+)?denied"
-    r"|(could\s*not|couldn't|cannot|can't|unable\s+to|not\s+(allowed|"
-    r"permitted)\s+to)\s+(read|open|access|inspect|view)\b",
+    # The verifier's own words about itself: "I could not read ...". A
+    # defect described in the code ("the handler cannot open the file")
+    # has no "I" before the verb (#214 review).
+    r"\bI\s+(could\s*not|couldn't|cannot|can't|was\s+unable\s+to|"
+    r"am\s+unable\s+to|was\s+not\s+(allowed|permitted)\s+to|"
+    r"am\s+not\s+(allowed|permitted)\s+to|had\s+no\s+access\s+to)\s+"
+    r"(read|open|access|inspect|view)\b"
+    # ... or a denial while it was reading something.
+    r"|(access|permission)\s+(was\s+)?denied\s+(when|while)\s+"
+    r"(reading|opening|accessing)\b",
     re.IGNORECASE)
 
 

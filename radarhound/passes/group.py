@@ -379,6 +379,10 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
                 best = sev
         head["group_severity"] = best
         head["also"] = also
+        # #207: one verdict covers the group; if the verifier could not
+        # read source for any member, the head says so.
+        if any(items[i - 1].get("source_unread") for i in ids):
+            head["source_unread"] = True
     info = {"findings": total, "groups": len(groups), "ran": True,
             "reason": ""}
     return findings, info, [record]
