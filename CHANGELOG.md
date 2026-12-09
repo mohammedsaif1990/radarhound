@@ -6,6 +6,13 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- The report header had no `Findings:` line when a review had no
+  findings, or only plain ones, so a reader or script looking for the
+  count found nothing. It now always says `Findings: N`, with the
+  breakdown when there is one (#209).
+
 ## [0.1.17] - 2026-12-09
 
 ### Fixed
