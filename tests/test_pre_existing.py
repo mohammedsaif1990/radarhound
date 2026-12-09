@@ -303,6 +303,9 @@ class OffModeB13Test(unittest.TestCase):
         self.assertIn("Trigger: Run it.", before)
         self.assertIn("Verdict: CONFIRMED", before)
         self.assertIn("fp: ", before)
+        # A new commit, so the second run is a review (#203: no new
+        # commits exits 4).
+        _commit(self.repo, "c.py", "c = 1\n")
         again = run_review(repo=self.repo, base="main", head="feat",
                            pre_existing="off", engines=engines)
         md2 = Path(again["md"]).read_text(encoding="utf-8")
@@ -476,12 +479,13 @@ class WideRangeB13Test(unittest.TestCase):
                 head_one[:7], first["id"], head_one[:7]),
             err.getvalue())
         self.assertEqual(engines["fake"].calls, [])
-        scoped = run_review(repo=self.repo, base="main", head="feat",
-                            scope_choice="mr", engines=_empty_engines())
-        self.assertFalse(scoped["scope"].incremental)
         based = run_review(repo=self.repo, base=head_one, head="feat",
                            engines=_empty_engines())
         self.assertIsNotNone(based["scope"])
+        (self.repo / ".radarhound" / "state.json").unlink()
+        scoped = run_review(repo=self.repo, base="main", head="feat",
+                            scope_choice="mr", engines=_empty_engines())
+        self.assertFalse(scoped["scope"].incremental)
         fresh = _make_repo()
         self.addCleanup(shutil.rmtree, str(fresh), True)
         _chdir_init(fresh)

@@ -509,6 +509,11 @@ def _check_wide_range(root, scope, key=None):
         raise SystemExit(2)
 
 
+#: The exit code when there is nothing new to review (#203): not a
+#: review, so not 0, and not a refusal or a git error either.
+EXIT_NOTHING_NEW = 4
+
+
 def _fail(message, code=3):
     print("radarhound: %s" % message, file=sys.stderr)
     raise SystemExit(code)
@@ -2519,6 +2524,20 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         print("radarhound: %s" % _base_note, file=sys.stderr)
         _scope_note = "; ".join(
             part for part in (_scope_note, _base_note) if part)
+
+    # A pull request comment run (--post) keeps the quiet skip below: a
+    # CI rerun on the same head posts nothing and stays green.
+    if (getattr(scope, "incremental", False) and scope.range_from
+            and scope.range_from == scope.head_sha and not post):
+        # #203: nothing was committed since the last review of this
+        # branch. Saying "skipped: 0 code lines" and exiting 0 read as a
+        # clean pass; this is no review at all.
+        _fail("no new commits since the last review of %s (head %s): "
+              "nothing to review; commit first, or pass --full to review "
+              "the whole range again"
+              % (_state_key_for(root, mr_branch, branch, head_ref,
+                                scope.head_sha), scope.head_sha[:7]),
+              code=EXIT_NOTHING_NEW)
 
     if not again and not dry_run:
         _dup_reviews_dir = root / ".radarhound" / "reviews"

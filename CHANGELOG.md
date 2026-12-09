@@ -6,6 +6,15 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A review run again with no new commits since the last review of the
+  branch printed "skipped: 0 code lines" and "Proposed: 0 fix now" and
+  exited 0, which read as a clean pass. It now says "no new commits since
+  the last review" and exits 4, a new exit code for "nothing new to
+  review". A pull request run with `--post` keeps its quiet skip, so a CI
+  rerun on the same head stays green (#203).
+
 ## [0.1.16] - 2026-12-08
 
 ### Fixed

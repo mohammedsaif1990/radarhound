@@ -31,8 +31,9 @@ Useful flags:
 - `--dry-run`: show what would be reviewed, write nothing
 
 Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error,
-3 an engine has no passing canary or another review is already running, 5
-radarhound was upgraded or reinstalled while it ran (run it again once; if it
+3 an engine has no passing canary or another review is already running, 4
+nothing new to review (no commits since the last review: say so, it is not a
+clean pass), 5 radarhound was upgraded or reinstalled while it ran (run it again once; if it
 exits 5 again, the install is broken: report that it needs reinstalling and
 stop). On any other non-zero exit, report what it printed and stop.
 
