@@ -42,75 +42,6 @@ def split_by_origin(groups, items):
     return out
 
 
-_STOP_WORDS = frozenset(
-    "the and for with that this from into when then than its it's are was "
-    "were not but can will has have had its their there which while what "
-    "only also any all one two each so as an a of on in to is be by or "
-    "if at no".split())
-SAME_SITE_OVERLAP = 0.5
-
-
-def _site_words(item):
-    import re
-
-    text = " ".join(str(item.get(key) or "") for key in ("title", "trigger"))
-    return {word for word in re.findall(r"[a-z0-9_]+", text.lower())
-            if len(word) >= 3 and word not in _STOP_WORDS}
-
-
-def join_same_site(groups, items):
-    """Join groups holding findings on the same file and lines, of the
-    same origin, whose titles and triggers share half the words of the shorter one
-    (#137): the same defect worded twice should take one verdict. Two
-    different defects on one line keep apart: their words differ."""
-    def site(i):
-        item = items[i - 1]
-        try:
-            start = int(item.get("line_start") or 0)
-            end = int(item.get("line_end") or start)
-        except (TypeError, ValueError, AttributeError):
-            return None
-        if not start or not item.get("file"):
-            return None
-        return (str(item.get("file")), start, end,
-                item.get("origin") == "pre-existing")
-
-    out = [list(grp) for grp in groups]
-    changed = True
-    while changed:
-        changed = False
-        for a in range(len(out)):
-            for b in range(a + 1, len(out)):
-                if _same_site(out[a], out[b], items, site):
-                    out[a].extend(out[b])
-                    del out[b]
-                    changed = True
-                    break
-            if changed:
-                break
-    return out
-
-
-def _same_site(first, second, items, site):
-    for i in first:
-        here = site(i)
-        if here is None:
-            continue
-        words = _site_words(items[i - 1])
-        for j in second:
-            if site(j) != here:
-                continue
-            other = _site_words(items[j - 1])
-            # Shared words over the shorter text: one finding may say more
-            # than the other about the same defect.
-            shared = len(words & other)
-            smaller = min(len(words), len(other))
-            if (shared >= 3 and smaller
-                    and shared / smaller >= SAME_SITE_OVERLAP):
-                return True
-    return False
-
-
 def build_group_task(findings):
     """Build the group task text for the shown findings."""
     lines = [load_group_prefix().rstrip(), "", "## Findings", ""]
@@ -143,9 +74,17 @@ def build_group_task(findings):
             origin = finding.get("origin") or "origin unknown"
         except Exception:
             origin = "origin unknown"
+        try:
+            trigger = " ".join(str(finding.get("trigger") or "").split())
+        except Exception:
+            trigger = ""
         lines.append("[%d] %s | %s:%s | %s | %s" % (
             idx, severity, file_path, line_start, origin, title))
         lines.append("    %s" % flat[:600])
+        if trigger:
+            # The input and outcome, so two wordings of one defect at the
+            # same line can be seen as one (#137).
+            lines.append("    Trigger: %s" % trigger[:300])
     lines.append("")
     return "\n".join(lines)
 
@@ -357,10 +296,6 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
 
     groups = split_by_origin(
         [[i for i in grp if 1 <= i <= total] for grp in groups], items)
-    try:
-        groups = join_same_site(groups, items)
-    except Exception:
-        pass
     try:
         rank = findings_mod._SEVERITY_RANK
     except Exception:
