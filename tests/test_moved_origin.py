@@ -172,9 +172,14 @@ class SecondReviewTest(unittest.TestCase):
                          "util.py")
 
     def test_an_absolute_path_takes_the_longest_tail(self):
-        texts = {"a.py": "", "pkg/a.py": ""}
-        self.assertEqual(findings_mod._texts_key("/snap/pkg/a.py", texts),
-                         "pkg/a.py")
+        for texts in ({"a.py": "", "pkg/a.py": ""},
+                      {"pkg/a.py": "", "a.py": ""}):
+            self.assertEqual(
+                findings_mod._texts_key("/snap/pkg/a.py", texts), "pkg/a.py")
+            self.assertEqual(
+                findings_mod._texts_key("/snap/other/a.py", texts), "a.py")
+        self.assertIsNone(findings_mod._texts_key(
+            "/snap/b.py", {"a.py": "", "pkg/a.py": ""}))
 
     def test_the_range_bound_is_1000_lines(self):
         for cause, origin in (("small.py:1-1001", "pre-existing"),
