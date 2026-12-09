@@ -27,7 +27,11 @@ class HeaderCountTest(unittest.TestCase):
         _payload_obj, proposed, breakdown = self._lines([_f("A"), _f("B")])
         self.assertEqual(proposed,
                          "Proposed: 2 fix now, 0 lean, 0 separate task")
-        self.assertIsNone(breakdown)
+        self.assertEqual(breakdown, "Findings: 2")
+
+    def test_no_findings_still_has_the_line(self):
+        _payload_obj, _proposed, breakdown = self._lines([])
+        self.assertEqual(breakdown, "Findings: 0")
 
     def test_the_breakdown_adds_up_to_the_json(self):
         # The field report's shape: grouped members, a pre-existing code

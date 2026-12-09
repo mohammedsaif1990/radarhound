@@ -8,6 +8,10 @@ change behaviour.
 
 ### Fixed
 
+- The report header had no `Findings:` line when a review had no
+  findings, or only plain ones, so a reader or script looking for the
+  count found nothing. It now always says `Findings: N`, with the
+  breakdown when there is one (#209).
 - When the verifier could not read source it wanted (a dependency
   cache, a path outside the reviewed tree), its verdict came from memory
   and the report did not say so. Such a finding now carries a line

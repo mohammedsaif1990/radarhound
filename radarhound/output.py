@@ -76,7 +76,8 @@ def findings_breakdown(payload):
     """One line whose parts add up to every finding in the JSON (#123):
     `Proposed:` counts code findings with a heading of their own; the
     rest are pre-existing, tests and docs, or grouped under another
-    finding. None when there is nothing to explain."""
+    finding. With nothing to explain it is only the count (#209), so the
+    header always says how many findings the review has."""
     items = [item for item in (payload.get("findings") or [])
              if isinstance(item, dict)]
     grouped = sum(1 for item in items
@@ -87,7 +88,7 @@ def findings_breakdown(payload):
     old = sum(1 for item in code if _head_is_preexisting(item))
     other = len(heads) - len(code)
     if not grouped and not old and not other:
-        return None
+        return "Findings: %d" % len(items)
     parts = ["%d code" % len(code)
              + (" (%d of them pre-existing)" % old if old else "")]
     if other:
