@@ -1149,24 +1149,39 @@ def _holds(text, hay):
     return re.search(head + re.escape(text) + tail, hay) is not None
 
 
-def _compact(text):
-    """``text`` with all white space taken out, so a reformat such as
-    ``f(a,b)`` to ``f(a, b)`` reads as the same code (#219 review)."""
-    return re.sub(r"\s+", "", str(text or ""))
+def _tokens(text):
+    """The words and punctuation marks of ``text``, white space left
+    out, so a reformat such as ``f(a,b)`` to ``f(a, b)`` reads as the
+    same code and a quote is matched as whole tokens (#219 review)."""
+    return re.findall(r"\w+|[^\w\s]", str(text or ""))
+
+
+def _has_tokens(hay, needle):
+    """Whether the token list ``needle`` is a run inside ``hay``."""
+    size = len(needle)
+    return bool(size) and any(hay[i:i + size] == needle
+                              for i in range(len(hay) - size + 1))
 
 
 def _removed_runs_text(diff_texts):
-    """Each run of removed lines in ``diff_texts``, compacted and joined,
-    so a quote over two old lines is found (#219 review)."""
+    """The tokens of each run of removed lines in ``diff_texts``, a run
+    joined so a quote over two old lines is found; header lines are told
+    from removed lines by the hunk they are in (#219 review)."""
     out = []
     for diff_text in diff_texts:
         run = []
-        for line in str(diff_text or "").splitlines() + [""]:
-            if line.startswith("-") and not line.startswith("---"):
-                run.append(_compact(line[1:]))
+        in_hunk = False
+        for line in str(diff_text or "").split(chr(10)) + [""]:
+            line = line.rstrip(chr(13))
+            if line.startswith("@@"):
+                in_hunk = True
+            if in_hunk and line.startswith("-"):
+                run.extend(_tokens(line[1:]))
             elif run:
-                out.append("".join(run))
+                out.append(run)
                 run = []
+            if line.startswith("diff --git"):
+                in_hunk = False
     return out
 
 
@@ -1175,15 +1190,13 @@ def _quotes_new_code(finding, cited_texts, diff_texts):
     line the change removed (#215), from any file, white space aside
     (#219 review): the part the finding is about was written by the
     change, even in a rewritten line."""
-    quoted = _quoted_code(finding)
-    if not quoted:
-        return False
-    shown = " ".join(str(text or "") for text in cited_texts)
-    hits = [_compact(text) for text in quoted if _holds(text, shown)]
+    shown = _tokens(" ".join(str(text or "") for text in cited_texts))
+    hits = [_tokens(text) for text in _quoted_code(finding)]
+    hits = [hit for hit in hits if _has_tokens(shown, hit)]
     if not hits:
         return False
     removed = _removed_runs_text(diff_texts)
-    return not any(text in run for text in hits for run in removed)
+    return not any(_has_tokens(run, hit) for hit in hits for run in removed)
 
 
 def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
