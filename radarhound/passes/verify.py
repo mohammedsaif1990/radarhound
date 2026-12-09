@@ -392,6 +392,20 @@ def _strip_finding(finding):
     return clean
 
 
+# #207: the verifier says it could not read source it wanted (a
+# dependency cache, a path outside the reviewed tree).
+_UNREAD_RE = re.compile(
+    r"(access|permission)\s+(is\s+|was\s+)?denied"
+    r"|(could\s*not|couldn't|cannot|can't|unable\s+to|not\s+(allowed|"
+    r"permitted)\s+to)\s+(read|open|access|inspect|view)\b",
+    re.IGNORECASE)
+
+
+def source_unread(*texts):
+    """Whether a verdict's own words say it could not read source."""
+    return any(_UNREAD_RE.search(str(text or "")) for text in texts)
+
+
 def _split_verdict(finding, verdict):
     """Apply one verdict; shared by ``apply()`` and the inline loop.
 
@@ -423,6 +437,8 @@ def _split_verdict(finding, verdict):
     clean["likelihood"] = verdict.get("likelihood")
     clean["cost"] = verdict.get("cost")
     clean["why_call"] = verdict.get("why_call")
+    if source_unread(verdict.get("why"), verdict.get("why_call")):
+        clean["source_unread"] = True
     relation = verdict.get("relation") or {}
     if relation:
         clean["earlier_relation"] = {

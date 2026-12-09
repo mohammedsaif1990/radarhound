@@ -6,6 +6,14 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- When the verifier could not read source it wanted (a dependency
+  cache, a path outside the reviewed tree), its verdict came from memory
+  and the report did not say so. Such a finding now carries a line
+  saying so, in the report and in posted comments, and the run notes how
+  many findings it affects (#207).
+
 ## [0.1.17] - 2026-12-09
 
 ### Fixed

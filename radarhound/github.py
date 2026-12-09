@@ -362,6 +362,9 @@ def comment_body(payload, repo=None, head_sha=None):
         moved = output_mod.relocated_cites_line(finding)
         if moved:
             block += ["", "_%s_" % moved]
+        unread = output_mod.source_unread_line(finding)
+        if unread:
+            block += ["", "_%s_" % unread]
         block.append("<!-- radarhound fp=%s -->" % finding.get("fp", ""))
         blocks.append("\n".join(block))
     # The empty line matters: text directly above "---" becomes a heading.

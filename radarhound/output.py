@@ -149,6 +149,16 @@ def _group_members(payload, head):
             and not item.get("group_head")]
 
 
+def source_unread_line(finding):
+    """The note for a verdict whose verifier could not read source it
+    wanted (#207), or None."""
+    if not (isinstance(finding, dict) and finding.get("source_unread")):
+        return None
+    return ("The verifier could not read some source it wanted (a "
+            "dependency, or a path outside the reviewed tree); this verdict "
+            "rests partly on what it remembers of that code.")
+
+
 def bad_cites_line(finding):
     """The warning for cited lines past the end of their file (#59), or
     None."""
@@ -1231,6 +1241,9 @@ def render_markdown(payload, chunks, scope):
         _moved = relocated_cites_line(finding)
         if _moved:
             lines.append(_moved)
+        _unread = source_unread_line(finding)
+        if _unread:
+            lines.append(_unread)
         try:
             _tracked_row = finding.get("tracked_row")
         except Exception:

@@ -2964,6 +2964,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             base_sha=scope.base_sha,
         )
         calls.extend(verify_calls)
+        _unread = sum(1 for item in kept
+                      if isinstance(item, dict) and item.get("source_unread"))
+        if _unread:
+            # #207: say so once for the run, not only on each finding.
+            _engine_notes.append(
+                "the verifier could not read source it wanted for %d "
+                "finding%s; those verdicts rest partly on memory"
+                % (_unread, "" if _unread == 1 else "s"))
         findings_mod.correct_origins(
             kept, scope, diff_text_by_file,
             base_lines=findings_mod.base_line_counter(
@@ -3500,6 +3508,10 @@ def _finding_md_block(finding):
     if moved:
         lines.append("")
         lines.append(moved)
+    unread = output_mod.source_unread_line(finding)
+    if unread:
+        lines.append("")
+        lines.append(unread)
     return "\n".join(lines)
 
 
@@ -3789,6 +3801,14 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             base_sha=base_sha,
         )
         calls.extend(verify_calls)
+        _unread = sum(1 for item in kept
+                      if isinstance(item, dict) and item.get("source_unread"))
+        if _unread:
+            # #207: say so once for the run, not only on each finding.
+            _eval_notes.append(
+                "the verifier could not read source it wanted for %d "
+                "finding%s; those verdicts rest partly on memory"
+                % (_unread, "" if _unread == 1 else "s"))
         findings_mod.correct_origins(
             kept, scope, diff_text_by_file,
             base_lines=findings_mod.base_line_counter(
