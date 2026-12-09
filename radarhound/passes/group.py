@@ -74,9 +74,17 @@ def build_group_task(findings):
             origin = finding.get("origin") or "origin unknown"
         except Exception:
             origin = "origin unknown"
+        try:
+            trigger = " ".join(str(finding.get("trigger") or "").split())
+        except Exception:
+            trigger = ""
         lines.append("[%d] %s | %s:%s | %s | %s" % (
             idx, severity, file_path, line_start, origin, title))
         lines.append("    %s" % flat[:600])
+        if trigger:
+            # The input and outcome, so two wordings of one defect at the
+            # same line can be seen as one (#137).
+            lines.append("    Trigger: %s" % trigger[:300])
     lines.append("")
     return "\n".join(lines)
 
