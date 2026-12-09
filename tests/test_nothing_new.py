@@ -65,9 +65,16 @@ class NothingNewTest(unittest.TestCase):
         _commit(self.repo, "m.py", "m = 1" + chr(10))
         _git(self.repo, "checkout", "-q", "feat")
         _git(self.repo, "merge", "-q", "--no-edit", "main")
-        with self.assertRaises(SystemExit) as raised:
-            self._review()
+        from radarhound.review import run_review
+
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err), \
+                self.assertRaises(SystemExit) as raised:
+            run_review(repo=self.repo, base="main", head="feat",
+                       engines=_empty_engines())
         self.assertEqual(raised.exception.code, 4)
+        self.assertIn("other than merging the base: nothing to review",
+                      err.getvalue())
 
 
 if __name__ == "__main__":
