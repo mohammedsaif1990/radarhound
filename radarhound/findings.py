@@ -408,7 +408,9 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             # A rewritten line is not proof of new code: the cited part may
             # be the half the change kept.
             if any(number in _rewritten_lines(texts.get(path, ""))
-                   for number in cited):
+                   for number in cited) and not _quotes_new_code(
+                        finding, [added.get(n, "") for n in cited],
+                        texts.values()):
                 continue
             # Every cited line is new, but the verifier pointed at the same
             # defect in the pre-change code: the change rewrote the code and
@@ -1122,6 +1124,109 @@ def diff_position_map(diff_text):
     return _diff_positions(diff_text)[0]
 
 
+# Every backtick span first, then the long ones: a short span like `i`
+# must not pair its closing tick with the next opening one (#218 review).
+_QUOTED_RE = re.compile(r"`([^`\n]+)`")
+
+
+def _quoted_code(finding):
+    """The code a finding quotes in backticks (four characters or more,
+    not a ``path:line`` cite), stripped (#211)."""
+    out = []
+    for key in ("title", "body", "trigger", "why_call"):
+        for match in _QUOTED_RE.finditer(str(finding.get(key) or "")):
+            text = match.group(1).strip()
+            if 4 <= len(text) <= 200 and not _CITE_RE.fullmatch(text):
+                out.append(text)
+    return out
+
+
+def _holds(text, hay):
+    """Whether ``hay`` holds ``text`` as a whole token: a quote `size` is
+    not found in `resize` (#218 review)."""
+    head = r"(?<!\w)" if re.match(r"\w", text) else ""
+    tail = r"(?!\w)" if re.search(r"\w$", text) else ""
+    return re.search(head + re.escape(text) + tail, hay) is not None
+
+
+def _tokens(text):
+    """The words and punctuation marks of ``text``, white space left
+    out, so a reformat such as ``f(a,b)`` to ``f(a, b)`` reads as the
+    same code and a quote is matched as whole tokens (#219 review)."""
+    return re.findall(r"\w+|[^\w\s]", str(text or ""))
+
+
+def _has_tokens(hay, needle):
+    """Whether the token list ``needle`` is a run inside ``hay``."""
+    size = len(needle)
+    return bool(size) and any(hay[i:i + size] == needle
+                              for i in range(len(hay) - size + 1))
+
+
+def _removed_runs_text(diff_texts):
+    """The tokens of each run of removed lines in ``diff_texts``, a run
+    joined so a quote over two old lines is found; header lines are told
+    from removed lines by the hunk they are in (#219 review)."""
+    out = []
+    for diff_text in diff_texts:
+        run = []
+        in_hunk = False
+        for line in str(diff_text or "").split(chr(10)) + [""]:
+            line = line.rstrip(chr(13))
+            if line.startswith("@@"):
+                in_hunk = True
+            if in_hunk and line.startswith("-"):
+                run.extend(_tokens(line[1:]))
+            elif run:
+                out.append(run)
+                run = []
+            if line.startswith("diff --git"):
+                in_hunk = False
+    return out
+
+
+def _quotes_new_code(finding, cited_texts, diff_texts):
+    """Whether the code a finding quotes is on its cited lines and on no
+    line the change removed (#215), from any file, white space aside
+    (#219 review): the part the finding is about was written by the
+    change, even in a rewritten line."""
+    shown = _tokens(" ".join(str(text or "") for text in cited_texts))
+    hits = [_tokens(text) for text in _quoted_code(finding)]
+    hits = [hit for hit in hits if _has_tokens(shown, hit)]
+    if not hits:
+        return False
+    removed = _removed_runs_text(diff_texts)
+    return not any(_has_tokens(run, hit) for hit in hits for run in removed)
+
+
+def _shows_quoted(snapshot_dir, finding, own, mapping, quoted):
+    """Whether the finding's own cited lines, after ``mapping``, hold any
+    of the ``quoted`` code."""
+    try:
+        start = int(finding.get("line_start") or 0)
+        end = int(finding.get("line_end") or start)
+    except (TypeError, ValueError):
+        return False
+    if not start or not own:
+        return False
+    start = mapping.get((own, start), start)
+    end = max(start, mapping.get((own, end), end))
+    lines = snapshot_lines(snapshot_dir, own)
+    if not lines or end - start > 200:
+        return False
+    shown = " ".join(lines[max(start - 1, 0):end])
+    if not mapping:
+        return any(_holds(text, shown) for text in quoted)
+    # After a move, a quote counts only when the file has it on the mapped
+    # lines and nowhere else: a name used in several places says nothing
+    # about which line is meant. The rest of the file is joined the same
+    # way, so a quote over two lines is found there too (#218 review).
+    before = " ".join(lines[:max(start - 1, 0)])
+    after = " ".join(lines[end:])
+    return any(_holds(text, shown) and not _holds(text, before)
+               and not _holds(text, after) for text in quoted)
+
+
 def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                             snapshot_dir):
     """Map cited lines that are positions in the diff the hunter was given
@@ -1212,8 +1317,9 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         past = sorted((path, number) for path, number in cites
                       if line_count(path) is not None
                       and number > line_count(path))
-        if not past:
+        if not past and not _quoted_code(finding):
             continue
+
         def attempt(maps_pair, wanted):
             tried = {}
             for path, number in wanted:
@@ -1255,14 +1361,42 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         # past-end ones when that keeps every range forwards (#198).
         everything = sorted(cites)
         mapping = None
-        for maps_pair in position_maps(finding):
-            for wanted in (everything, past):
-                tried = attempt(maps_pair, wanted)
-                if tried and ordered(tried):
+        if past:
+            for maps_pair in position_maps(finding):
+                for wanted in (everything, past):
+                    tried = attempt(maps_pair, wanted)
+                    if tried and ordered(tried):
+                        mapping = tried
+                        break
+                if mapping:
+                    break
+        else:
+            # #211: every cite is inside its file, yet it may still be a
+            # diff position. Take the mapping only when the code the
+            # finding quotes is not on the cited lines and is on the
+            # mapped ones.
+            quoted = _quoted_code(finding)
+            # Only the finding's own-file cites move: the quote speaks
+            # for its own location, not for a cite of another file.
+            mine = [cite for cite in everything if cite[0] == own]
+            for maps_pair in position_maps(finding):
+                # No one-off here: an in-file move needs an exact hit.
+                tried = {}
+                for path, number in mine:
+                    hit = maps_pair[0].get(number)
+                    if not hit or hit[0] != path:
+                        tried = None
+                        break
+                    tried[(path, number)] = hit[1]
+                if not tried or not ordered(tried):
+                    continue
+                if any(new != old for (_p, old), new in tried.items()) and (
+                        not _shows_quoted(snapshot_dir, finding, own, {},
+                                          quoted)
+                        and _shows_quoted(snapshot_dir, finding, own, tried,
+                                          quoted)):
                     mapping = tried
                     break
-            if mapping:
-                break
         if not mapping:
             continue
         for key in ("line_start", "line_end"):

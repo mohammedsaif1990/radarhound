@@ -1,6 +1,6 @@
 {
   "name": "radarhound",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Radarhound: a local code reviewer that investigates the repository and learns from feedback",
   "bin": {
     "radarhound": "bin/radarhound.js",
