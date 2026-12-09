@@ -2527,16 +2527,22 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
 
     # A pull request comment run (--post) keeps the quiet skip below: a
     # CI rerun on the same head posts nothing and stays green.
-    if (getattr(scope, "incremental", False) and scope.range_from
-            and scope.range_from == scope.head_sha and not post):
+    # --dry-run previews and --again asks for a run either way; both keep
+    # their path. Commits that only merged the base are nothing new too.
+    _nothing_new = getattr(scope, "incremental", False) and (
+        (scope.range_from and scope.range_from == scope.head_sha)
+        or (not scope.files and getattr(scope, "base_only", None)))
+    if _nothing_new and not post and not dry_run and not again:
         # #203: nothing was committed since the last review of this
         # branch. Saying "skipped: 0 code lines" and exiting 0 read as a
         # clean pass; this is no review at all.
-        _fail("no new commits since the last review of %s (head %s): "
+        _fail("no new commits since the last review of %s (head %s)%s: "
               "nothing to review; commit first, or pass --full to review "
               "the whole range again"
               % (_state_key_for(root, mr_branch, branch, head_ref,
-                                scope.head_sha), scope.head_sha[:7]),
+                                scope.head_sha), scope.head_sha[:7],
+                 " other than merging the base"
+                 if scope.range_from != scope.head_sha else ""),
               code=EXIT_NOTHING_NEW)
 
     if not again and not dry_run:

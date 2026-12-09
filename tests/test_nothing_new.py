@@ -54,5 +54,21 @@ class NothingNewTest(unittest.TestCase):
         self.assertTrue(info["scope"].incremental)
 
 
+    def test_dry_run_and_again_keep_their_path(self):
+        self._review()
+        for kwargs in ({"dry_run": True}, {"again": True}):
+            self._review(**kwargs)
+
+    def test_commits_that_only_merged_the_base_are_nothing_new(self):
+        self._review()
+        _git(self.repo, "checkout", "-q", "main")
+        _commit(self.repo, "m.py", "m = 1" + chr(10))
+        _git(self.repo, "checkout", "-q", "feat")
+        _git(self.repo, "merge", "-q", "--no-edit", "main")
+        with self.assertRaises(SystemExit) as raised:
+            self._review()
+        self.assertEqual(raised.exception.code, 4)
+
+
 if __name__ == "__main__":
     unittest.main()
