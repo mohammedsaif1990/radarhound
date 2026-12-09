@@ -133,12 +133,14 @@ class ReviewCliTest(unittest.TestCase):
         self.assertTrue(calls)
         self.assertEqual(json.loads(calls[0])["pass"], "hunt")
 
-        # Second run with no new commits: empty incremental range, exit 0.
-        out2 = io.StringIO()
-        with redirect_stdout(out2):
-            code2 = main(["review"])
-        self.assertEqual(code2, 0)
-        self.assertIn("skipped", out2.getvalue())
+        # Second run with no new commits: nothing to review, exit 4
+        # (#203), not a clean pass.
+        err2 = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err2), \
+                self.assertRaises(SystemExit) as raised:
+            main(["review"])
+        self.assertEqual(raised.exception.code, 4)
+        self.assertIn("no new commits since the last review", err2.getvalue())
 
     def test_review_with_default_engines_and_no_canary_exits_3(self):
         other = Path(tempfile.mkdtemp(prefix="rh-test-review-nocan-")).resolve()

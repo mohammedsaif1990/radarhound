@@ -338,6 +338,14 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
                 out |= removed
         return out
 
+    moves = []
+
+    def _moves():
+        """Removed runs and line counts of the change, read once."""
+        if not moves:
+            moves.append(_removed_runs(texts))
+        return moves[0]
+
     def _cited(finding, path):
         """The cited line numbers, or None when they cannot be read."""
         try:
@@ -358,6 +366,9 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
         if finding.get("origin") in ("introduced", "worsened"):
             why = _uncaused(finding, files,
                             bool(getattr(scope, "incremental", False)))
+            if not why:
+                why = _moved_unchanged(finding, _cited, added_by_file,
+                                       texts, _moves())
             if why:
                 finding["origin_was"] = finding["origin"]
                 finding["origin"] = "pre-existing"
@@ -415,6 +426,159 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
         finding["origin_corrected"] = why
         corrected += 1
     return corrected
+
+
+_MISSING_NAME_WORDS = (
+    "import", "not defined", "undefined", "nameerror", "unresolved",
+    "missing symbol", "missing name", "no such name", "cannot resolve",
+    "can't resolve", "not imported")
+
+
+def _removed_runs(texts):
+    """``(runs, removed, added)`` of a change: each run of consecutive
+    removed lines in a hunk (exact text, indentation kept, blanks left
+    out), and how often each exact non-blank line is removed and added
+    across the change (#175)."""
+    from collections import Counter
+
+    runs = []
+    removed = Counter()
+    added = Counter()
+    for text in (texts or {}).values():
+        in_hunk = False
+        run = []
+        for line in str(text or "").split(chr(10)):
+            line = line.rstrip(chr(13))
+            if line.startswith("@@"):
+                in_hunk = True
+                if run:
+                    runs.append(run)
+                run = []
+                continue
+            if not in_hunk:
+                continue
+            # Inside a hunk "--- x" is a removed "-- x" and "+++ x" an
+            # added "++ x": headers come before the first "@@".
+            if line.startswith("-"):
+                body = line[1:].rstrip()
+                if body.strip():
+                    run.append(body)
+                    removed[body] += 1
+                continue
+            if run:
+                runs.append(run)
+                run = []
+            if line.startswith("+"):
+                body = line[1:].rstrip()
+                if body.strip():
+                    added[body] += 1
+            elif line.startswith("diff --git "):
+                in_hunk = False
+        if run:
+            runs.append(run)
+    return runs, removed, added
+
+
+def _in_one_run(lines, runs):
+    """Whether ``lines`` appear, in order and next to each other, in one
+    removed run."""
+    size = len(lines)
+    for run in runs:
+        for start in range(0, len(run) - size + 1):
+            if run[start:start + size] == lines:
+                return True
+    return False
+
+
+def _texts_key(path, texts):
+    """The key of ``texts`` that a cited path names: exact, without an
+    ``a/``, ``b/`` or ``./`` prefix, or as the tail of an absolute path."""
+    raw = _norm_path(path)
+    for key in texts:
+        if _norm_path(key) == raw:
+            return key
+    path = _cite_path(raw)
+    for key in texts:
+        if _norm_path(key) == path:
+            return key
+    if not path.startswith("/"):
+        # A relative "pkg/a.py" is not the root "a.py" (#200 review).
+        return None
+    # An absolute path (a snapshot path) is matched by its longest tail:
+    # "/snap/pkg/a.py" is "pkg/a.py" before it is "a.py".
+    best = None
+    for key in texts:
+        name = _norm_path(key)
+        if path.endswith("/" + name) and (
+                best is None or len(name) > len(_norm_path(best))):
+            best = key
+    return best
+
+
+def _moved_unchanged(finding, cited_of, added_by_file, texts, moves):
+    """Why an ``introduced`` finding is on code the change only moved, or
+    None (#175, #200 review).
+
+    Every non-blank cited line, indentation included, is added by the
+    change; together they are one run of lines the change removed, in
+    order; and no such line is added more often than it is removed (a
+    common line written again in new places is new code). A finding that
+    says a name or import is missing keeps its label: the move left the
+    code without what it needs. So does one whose verifier ``cause`` has a
+    line the change wrote, not moved."""
+    runs, removed, added_count = moves
+    if not runs:
+        return None
+    blob = " ".join(str(finding.get(key) or "")
+                    for key in ("title", "body", "trigger")).lower()
+    if any(word in blob for word in _MISSING_NAME_WORDS):
+        return None
+    path = str(finding.get("file") or "")
+    cited = cited_of(finding, path)
+    if cited is None:
+        return None
+    added = added_by_file.get(path, {})
+    lines = []
+    for number in cited:
+        text = added.get(number)
+        if text is None:
+            return None
+        text = text.rstrip()
+        if text.strip():
+            lines.append(text)
+    if not lines or not _in_one_run(lines, runs):
+        return None
+    if any(added_count[text] > removed[text] for text in lines):
+        return None
+    cause = str(finding.get("cause") or "")
+    if cause and cause != "none":
+        cause_path, _sep, numbers = _norm_path(cause).rpartition(":")
+        first, _dash, last = numbers.partition("-")
+        if not first.isdigit() or (last and not last.isdigit()):
+            return None
+        first, last = int(first), int(last or first)
+        # A reversed or huge range names no lines we can check: keep the
+        # verifier's word (#200 review).
+        if last < first or last - first > 1000:
+            return None
+        key = _texts_key(cause_path, texts)
+        if key is None:
+            # A cause in a file the change does not show cannot be a
+            # moved line; leave the verifier's word.
+            return None
+        if key not in added_by_file:
+            added_by_file[key] = _added_line_map(texts.get(key, ""))
+        for number in range(first, last + 1):
+            written = added_by_file[key].get(number)
+            if written is None or not written.strip():
+                continue
+            text = written.rstrip()
+            # A line the change wrote: never removed, or added more often
+            # than removed (a common line written again).
+            if removed[text] == 0 or added_count[text] > removed[text]:
+                return None
+    return ("every line it cites was moved unchanged from code the change "
+            "removed")
 
 
 def _absent_from_base(finding, path, cited, added, base_lines,

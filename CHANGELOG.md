@@ -13,6 +13,25 @@ change behaviour.
   report) were in the review JSON but nowhere in the .md. Each member is
   now listed under its head as an "Also:" line with its severity and
   place (#206).
+- A review run again with no new commits since the last review of the
+  branch printed "skipped: 0 code lines" and "Proposed: 0 fix now" and
+  exited 0, which read as a clean pass. It now says "no new commits since
+  the last review" and exits 4, a new exit code for "nothing new to
+  review". New commits that only merged the base count as nothing new
+  too. A pull request run with `--post` keeps its quiet skip, so a CI
+  rerun on the same head stays green; `--dry-run` and `--again` keep
+  their old path (#203).
+- A finding on code the change moved unchanged from another file was
+  reported as introduced. When the lines it cites are one run of lines
+  the change removed, unchanged (indentation included), and the verifier
+  names no cause in a line the change wrote, it is now filed as
+  pre-existing, with the reason. A finding that says a name or import is
+  missing after the move stays introduced (#175, #176).
+- Two findings of the same defect at the same line, worded differently,
+  could stay in separate groups and need two verdicts. The grouping step
+  now sees each finding's trigger and is told that two findings at the
+  same lines whose triggers describe the same input and outcome are one
+  defect (#137).
 
 ## [0.1.16] - 2026-12-08
 
