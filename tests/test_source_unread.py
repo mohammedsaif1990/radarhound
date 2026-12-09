@@ -160,6 +160,19 @@ class NormUnreadTest(unittest.TestCase):
         self.assertEqual(norm(["nameless.go", "nullable.py"]),
                          ["nameless.go", "nullable.py"])
 
+    def test_paths_that_start_like_a_placeholder_are_kept(self):
+        norm = verify_mod._norm_unread
+        for path in ("null-safety.ts", "none/x.go", "nil.go", "NA.go",
+                     "unknown_dir/a.py", "-flags.txt"):
+            self.assertEqual(norm([path]), [path], path)
+
+    def test_only_objects_or_nulls_fall_back_to_the_words(self):
+        norm = verify_mod._norm_unread
+        self.assertIsNone(norm([{"path": "x"}]))
+        self.assertIsNone(norm([None, True, ["x"]]))
+        self.assertEqual(norm(["none", {"path": "x"}]), [])
+        self.assertEqual(norm(["", "   "]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

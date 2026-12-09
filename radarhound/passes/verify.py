@@ -285,19 +285,28 @@ def _norm_unread(value):
         # missing, so the words of "why" still count.
         return None
     out = []
+    strings = 0
     for item in value:
         if item is None or isinstance(item, (dict, list, bool)):
             continue
+        strings += 1
         text = str(item).strip().replace("\\", "/")
         if not text or len(text) >= 400 or _PLACEHOLDER_RE.match(text):
             continue
         out.append(text)
+    if value and not strings:
+        # Only objects or nulls: an answer in a shape we cannot read, so
+        # the words of "why" still count (#214 review).
+        return None
     return out[:20]
 
 
 # "none", "null", "N/A", "n.a.", "unknown", "-", "N/A - read it all".
 _PLACEHOLDER_RE = re.compile(
-    r"^\s*(none|null|nil|nothing|unknown|n\.?\s*/?\s*a\.?|-+)(\W|$)",
+    # The whole text, or the word then a spaced dash or colon and a note:
+    # "null-safety.ts" and "none/x.go" are paths (#214 review).
+    r"^\s*(none|null|nil|nothing|unknown|n\.?\s*/\s*a\.?|n\.a\.|-+)"
+    r"\s*(\s[-:]\s.*|:\s.*)?$",
     re.IGNORECASE)
 
 
