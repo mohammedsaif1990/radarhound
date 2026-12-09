@@ -9,9 +9,11 @@ change behaviour.
 ### Fixed
 
 - A finding on code the change moved unchanged from another file was
-  reported as introduced. When every line it cites is a line the change
-  removed elsewhere, and the verifier names no cause in a line the change
-  wrote, it is now filed as pre-existing, with the reason (#175, #176).
+  reported as introduced. When the lines it cites are one run of lines
+  the change removed, unchanged (indentation included), and the verifier
+  names no cause in a line the change wrote, it is now filed as
+  pre-existing, with the reason. A finding that says a name or import is
+  missing after the move stays introduced (#175, #176).
 
 ## [0.1.16] - 2026-12-08
 

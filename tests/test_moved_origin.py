@@ -75,5 +75,71 @@ class MovedOriginTest(unittest.TestCase):
         self.assertEqual(finding["origin"], "introduced")
 
 
+def _diff(path, removed=(), added=(), new=False):
+    head = ["diff --git a/%s b/%s" % (path, path)]
+    if new:
+        head += ["new file mode 100644", "--- /dev/null"]
+    else:
+        head += ["--- a/%s" % path]
+    head += ["+++ b/%s" % path, "@@ -1,%d +1,%d @@" % (len(removed),
+                                                       len(added))]
+    return NL.join(head + ["-" + line for line in removed]
+                   + ["+" + line for line in added])
+
+
+class ReviewFixesTest(unittest.TestCase):
+    """#200 review: what does not count as moved unchanged."""
+
+    def _run(self, diffs, finding):
+        scope = SimpleNamespace(files=[
+            SimpleNamespace(path=path, status="M") for path in diffs])
+        findings_mod.correct_origins([finding], scope, diffs)
+        return finding["origin"]
+
+    def test_re_indented_code_is_not_moved_unchanged(self):
+        diffs = {"a.py": _diff("a.py",
+                               removed=["    total = compute(value)"],
+                               added=["    if cfg:",
+                                      "        total = compute(value)"])}
+        finding = {"file": "a.py", "line_start": 2, "line_end": 2,
+                   "origin": "introduced", "cause": "none"}
+        self.assertEqual(self._run(diffs, finding), "introduced")
+
+    def test_a_missing_import_after_a_move_stays_introduced(self):
+        finding = _finding(1, 3, cause="none")
+        finding["title"] = "json is not imported in small.py"
+        findings_mod.correct_origins([finding], _scope(), _diffs())
+        self.assertEqual(finding["origin"], "introduced")
+
+    def test_a_new_short_line_among_moved_ones_is_new(self):
+        extra = ["    return None"]
+        finding = _finding(1, 4)
+        findings_mod.correct_origins([finding], _scope(), _diffs(extra))
+        self.assertEqual(finding["origin"], "introduced")
+
+    def test_a_prefixed_or_absolute_cause_on_a_written_line(self):
+        extra = ["CACHE_SIZE_LIMIT = compute_limit()"]
+        for cause in ("./small.py:4", "b/small.py:4", "/work/snap/small.py:4"):
+            finding = _finding(1, 3, cause=cause)
+            findings_mod.correct_origins([finding], _scope(), _diffs(extra))
+            self.assertEqual(finding["origin"], "introduced", cause)
+
+    def test_a_cause_range_is_checked_on_every_line(self):
+        extra = ["CACHE_SIZE_LIMIT = compute_limit()"]
+        finding = _finding(1, 3, cause="small.py:2-4")
+        findings_mod.correct_origins([finding], _scope(), _diffs(extra))
+        self.assertEqual(finding["origin"], "introduced")
+
+    def test_a_common_line_written_more_than_removed_is_new(self):
+        line = 'raise ValueError("invalid input")'
+        diffs = {"old.py": _diff("old.py", removed=["    " + line]),
+                 "new.py": _diff("new.py", added=["def a():", "    " + line,
+                                                  "def b():", "    " + line],
+                                 new=True)}
+        finding = {"file": "new.py", "line_start": 4, "line_end": 4,
+                   "origin": "introduced"}
+        self.assertEqual(self._run(diffs, finding), "introduced")
+
+
 if __name__ == "__main__":
     unittest.main()
