@@ -114,6 +114,8 @@ def build_parser():
                         help="report mode for this run (default: config)")
     review.add_argument("--again", action="store_true",
                         help="review the range even if it was already reviewed")
+    review.add_argument("--force", action="store_true",
+                        help="review a scope of more files than max_scope_files")
     running = sub.add_parser(
         "running",
         help="list radarhound reviews and distillations running on this "
@@ -456,6 +458,7 @@ def _main(argv):
                 pre_existing=getattr(args, "pre_existing", None),
                 report_mode=getattr(args, "report_mode", None),
                 again=args.again,
+                force=getattr(args, "force", False),
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)

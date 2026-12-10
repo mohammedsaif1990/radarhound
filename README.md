@@ -179,7 +179,7 @@ questions, so run `rh setup` in a terminal.
 | `rh --version` | Print the version and the folder it runs from |
 | `rh page` | Write a page showing every option and the recent runs |
 
-Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error, 3 an engine has no passing canary or another review is already running, 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again).
+Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused (a scope of more than `max_scope_files` files, unless `--force`) or git error, 3 an engine has no passing canary or another review is already running, 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again).
 
 When the range was already reviewed with the same scope, `rh review` runs
 nothing, says when that review ran, and exits 0; the last line it prints is
@@ -196,6 +196,7 @@ comment on every key. The ones you will touch first:
 | `hunt_engines`, `verify_engine` | Which engine runs each pass |
 | `high_risk` | Globs that always get a deep review |
 | `max_calls_per_review`, `max_minutes` | Budgets for one review |
+| `max_scope_files` | A review of more files than this is refused unless `--force` (default 500, 0 = off) |
 | `backlog_files` | Markdown backlogs; a finding that matches a row is listed as tracked |
 | `github_repo` | GitHub `owner/name` for `--pr`; empty: read from the `origin` remote |
 | `post_quiet_reviews` | With `--post --scope latest`, comment "no new findings" when the new commits are clean (default on) |

@@ -481,7 +481,8 @@ class ReviewInfoB15Test(unittest.TestCase):
         text = readme.read_text(encoding="utf-8")
         self.assertIn(
             "Exit codes: 0 reviewed, 1 incomplete or failed calls, "
-            "2 refused or git error",
+            "2 refused (a scope of more than `max_scope_files` files, unless `--force`) "
+            "or git error",
             text,
         )
 
