@@ -15,6 +15,17 @@ change behaviour.
   exits 2 and says the size and the ways out: narrow the scope, raise the
   setting, or pass `--force` (#220).
 
+### Fixed
+
+- `review --branch <name>` read as "review that branch", but `--branch`
+  only sets the state key: the run reviewed the checkout. For a branch the
+  clone had not fetched, that was an empty range and a clean-looking
+  report. When `--branch` names a branch other than the checked-out one
+  and no `--head` is given, the run now exits 2 before any engine call and
+  says how to review the named branch (`--head <remote>/<name>`, fetched
+  first) or keep the checkout under that key (`--head HEAD`). A detached
+  checkout, as in CI, keeps the key as given (#227).
+
 ## [0.1.19] - 2026-12-09
 
 ### Fixed

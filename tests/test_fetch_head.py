@@ -152,3 +152,41 @@ class FetchHeadTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BranchKeyTest(unittest.TestCase):
+    """#227: --branch names the state key, not the head."""
+
+    setUp = FetchHeadTest.setUp
+
+    def _refuse(self, branch, head):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            review_mod._refuse_branch_not_checked_out(
+                self.clone, branch, head)
+        self.assertEqual(ctx.exception.code, 2)
+        return err.getvalue()
+
+    def test_a_branch_other_than_the_checkout_is_refused(self):
+        msg = self._refuse("feature", None)
+        self.assertIn("--branch feature only names the state key", msg)
+        self.assertIn("the checkout is main", msg)
+        self.assertIn("--head origin/feature", msg)
+
+    def test_the_checked_out_branch_an_explicit_head_or_none_pass(self):
+        for branch, head in (("main", None), ("feature", "HEAD"),
+                             ("feature", "origin/feature"), (None, None)):
+            review_mod._refuse_branch_not_checked_out(
+                self.clone, branch, head)
+
+    def test_a_detached_checkout_keeps_the_key(self):
+        _git(self.clone, "checkout", "-q", "--detach")
+        review_mod._refuse_branch_not_checked_out(self.clone, "feature", None)
+
+    def test_run_review_refuses_before_any_engine_call(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            review_mod.run_review(repo=self.clone, branch="feature",
+                                  dry_run=True)
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("only names the state key", err.getvalue())

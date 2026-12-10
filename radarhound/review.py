@@ -1739,6 +1739,41 @@ def _ensure_head_fresh(root, head):
     return True
 
 
+def _refuse_branch_not_checked_out(root, branch, head):
+    """Exit 2 when ``--branch`` names a branch other than the checked-out
+    one and no ``--head`` is given (#227).
+
+    ``--branch`` only sets the state key; the head is still the
+    checkout. Read as "review this branch", it reviewed the wrong commits
+    (an empty range when the named branch was not fetched) and wrote a
+    clean-looking report. A detached checkout (CI) keeps the key as given.
+    """
+    from . import gitutil
+
+    if branch is None or head is not None:
+        return
+    try:
+        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
+                              cwd=str(root)).strip()
+    except gitutil.GitError:
+        return
+    if not current or current == branch:
+        return
+    try:
+        remotes = gitutil.run(["remote"], cwd=str(root)).split()
+    except gitutil.GitError:
+        remotes = []
+    target = ("%s/%s" % (remotes[0], branch)) if remotes else branch
+    print(
+        "radarhound: --branch %s only names the state key; the checkout is "
+        "%s, so that is what would be reviewed. To review %s pass --head %s "
+        "(fetched first), or pass --head HEAD to review the checkout under "
+        "that key" % (branch, current, branch, target),
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
 def _refuse_empty_head(root, base, head):
     """Exit 2 when a fetched remote ``--head`` has no commits beyond the
     base (#161): an empty, clean report for a pushed branch reads as
@@ -2459,6 +2494,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         _base_for_fetch = (
             base if base is not None
             else config_mod.load(root).target_branch)
+        _refuse_branch_not_checked_out(root, branch, head)
         if not no_fetch:
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).
