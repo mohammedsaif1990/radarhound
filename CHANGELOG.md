@@ -25,6 +25,12 @@ change behaviour.
   says how to review the named branch (`--head <remote>/<name>`, fetched
   first) or keep the checkout under that key (`--head HEAD`). A detached
   checkout, as in CI, keeps the key as given (#227).
+- The refusal for a base behind the checkout's upstream named the same
+  ref on both sides ("origin/main is 1 commits behind origin/main"). It
+  now says the base is the clone's copy of the checkout's branch, that the
+  branch is behind its own upstream, and gives the command to run there
+  (`git -C <checkout> pull --ff-only`, or a fetch into the branch when
+  another branch is checked out) (#225).
 
 ## [0.1.19] - 2026-12-09
 

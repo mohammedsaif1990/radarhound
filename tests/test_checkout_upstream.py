@@ -53,14 +53,28 @@ class CheckoutUpstreamTest(unittest.TestCase):
         local_head = _git(self.local, "rev-parse", "main").strip()
         code, err, _info = self._review()
         self.assertEqual(code, 2)
-        self.assertIn("origin/main is 1 commits behind origin/main in the "
-                      "checkout origin points to", err)
-        self.assertIn("update main in that checkout", err)
+        self.assertIn("the base origin/main is this clone's copy of main "
+                      "in the checkout origin points to", err)
+        self.assertIn("and that main is 1 commit behind its own upstream "
+                      "origin/main", err)
+        # main is checked out there, so a fast-forward pull updates it.
+        self.assertIn("update main in that checkout (git -C ", err)
+        self.assertIn(" pull --ff-only)", err)
         # The user's checkout is left as it was.
         self.assertEqual(_git(self.local, "rev-parse", "main").strip(),
                          local_head)
         self.assertEqual(_git(self.local, "rev-parse", "origin/main").strip(),
                          local_head)
+
+    def test_the_command_updates_the_checkout_when_it_is_followed(self):
+        # With another branch checked out there, the hint is a fetch into
+        # main; running it clears the refusal.
+        _git(self.local, "checkout", "--quiet", "-b", "other")
+        code, err, _info = self._review()
+        self.assertEqual(code, 2)
+        self.assertIn(" fetch origin main:main)", err)
+        _git(self.local, "fetch", "--quiet", "origin", "main:main")
+        self.assertEqual(self._review()[0], 0)
 
     def test_an_updated_checkout_reviews_only_the_branch(self):
         _git(self.local, "pull", "--quiet", "--ff-only")
@@ -74,8 +88,9 @@ class CheckoutUpstreamTest(unittest.TestCase):
              str(self.tmp / "gone"))
         code, err, _info = self._review()
         self.assertEqual(code, 0)
-        self.assertIn("could not fetch origin/main, the upstream of the "
-                      "checkout origin points to", err)
+        self.assertIn("could not fetch origin/main, the upstream of main "
+                      "in the checkout origin points to (", err)
+        self.assertIn("whether the base origin/main is behind it", err)
         _git(self.local, "branch", "--quiet", "--unset-upstream", "main")
         code, err, _info = self._review()
         self.assertEqual(code, 0)
@@ -108,7 +123,7 @@ class CheckoutUpstreamTest(unittest.TestCase):
         _git(self.local, "config", "branch.main.remote", str(spaced))
         code, err, _info = self._review()
         self.assertEqual(code, 2)
-        self.assertIn("behind main (", err)
+        self.assertIn("own upstream main (", err)
 
     def test_the_fetch_cannot_prompt(self):
         from radarhound import review as review_mod
