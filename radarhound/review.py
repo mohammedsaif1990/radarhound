@@ -2289,7 +2289,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                      description_file=None, context=None, hunt_mode=None,
                      no_fetch=False, branch=None, scope_choice=None,
                      pre_existing=None, report_mode=None, again=False,
-                     pr=None, sleep_watch=None):
+                     pr=None, sleep_watch=None, force=False):
     """Run the review flow. Returns an info dict.
 
     ``engines`` optionally injects ``{name: engine}`` instances (tests);
@@ -2618,6 +2618,21 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 "posted_url": _dup_posted,
                 "post_error": _dup_post_error,
             }
+
+    # #220: a scope of thousands of files (an auto scope that reached back
+    # to an old merge base) is refused before the first engine call, not
+    # priced after the run. It comes after the saved-review lookup above,
+    # which costs nothing and must still answer for a large range.
+    _scope_limit = int(getattr(cfg, "max_scope_files", 0) or 0)
+    if (_scope_limit > 0 and len(scope.files) > _scope_limit
+            and not force and not dry_run):
+        _narrow = ("narrow it (--base <ref>), "
+                   if mr is None and pr is None else "")
+        _fail("the scope holds %d files, more than max_scope_files (%d), "
+              "so it would cost far more than a normal review; %sraise "
+              "max_scope_files in the config, or pass --force to review "
+              "it anyway"
+              % (len(scope.files), _scope_limit, _narrow), code=2)
 
     try:
         _pre_existing_on = config_mod.effective_pre_existing_on(
@@ -3317,7 +3332,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                client=None, title=None, description_file=None,
                context=None, hunt_mode=None, no_fetch=False,
                branch=None, scope_choice=None, pre_existing=None,
-               report_mode=None, again=False, pr=None):
+               report_mode=None, again=False, pr=None, force=False):
     """Run the review flow, one at a time per repo (B33).
 
     Takes ``.radarhound/review.lock`` unless ``dry_run`` is set;
@@ -3334,7 +3349,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
-            again=again, pr=pr)
+            again=again, pr=pr, force=force)
     from . import config as config_mod
     from . import project as project_mod
 
@@ -3468,7 +3483,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
                 branch=branch, scope_choice=scope_choice,
                 pre_existing=pre_existing, report_mode=report_mode,
-                again=again, pr=pr, sleep_watch=_sleep_watch)
+                again=again, pr=pr, sleep_watch=_sleep_watch, force=force)
     finally:
         running_mod.unregister(running_path)
         try:

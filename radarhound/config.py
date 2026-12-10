@@ -39,6 +39,7 @@ class Config:
     chunk_diff_lines: int = 1200
     parallel: int = 3
     max_calls_per_review: int = 40
+    max_scope_files: int = 500
     max_minutes: int = 30
     calls_per_file: int = 4
     max_calls_ceiling: int = 1500
@@ -149,6 +150,7 @@ def default_config():
         chunk_diff_lines=1200,
         parallel=3,
         max_calls_per_review=40,
+        max_scope_files=500,
         max_minutes=30,
         calls_per_file=4,
         max_calls_ceiling=1500,
@@ -320,6 +322,7 @@ review_test_only = true         # review a range that changes only test files (l
 chunk_diff_lines = 1200         # max diff lines per chunk
 parallel = 3                    # parallel engine calls per review
 max_calls_per_review = 40       # engine call budget per review
+max_scope_files = 500           # refuse a review of more files than this unless --force (0 = off)
 max_minutes = 30                # wall-clock budget per review in minutes
 calls_per_file = 4              # extra engine calls per changed file (0 = off)
 max_calls_ceiling = 1500        # hard cap for the scaled call budget
@@ -431,6 +434,7 @@ _KNOWN_TYPES = {
     "chunk_diff_lines": "int",
     "parallel": "int",
     "max_calls_per_review": "int",
+    "max_scope_files": "int",
     "max_minutes": "int",
     "calls_per_file": "int",
     "max_calls_ceiling": "int",

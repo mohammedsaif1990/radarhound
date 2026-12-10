@@ -6,6 +6,15 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- A review of far more files than expected is refused before the first
+  engine call, not priced after the run. An automatic scope that reached
+  back to an old merge base once took in about 3,000 files and ran deep for
+  an hour. Above `max_scope_files` (default 500, `0` turns it off) the run
+  exits 2 and says the size and the ways out: narrow the scope, raise the
+  setting, or pass `--force` (#220).
+
 ## [0.1.19] - 2026-12-09
 
 ### Fixed
