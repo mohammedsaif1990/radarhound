@@ -2548,18 +2548,6 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                  if scope.range_from != scope.head_sha else ""),
               code=EXIT_NOTHING_NEW)
 
-    # #220: a scope of thousands of files (an auto scope that reached back
-    # to an old merge base) is refused before the first engine call, not
-    # priced after the run.
-    _scope_limit = int(getattr(cfg, "max_scope_files", 0) or 0)
-    if (_scope_limit > 0 and len(scope.files) > _scope_limit
-            and not force and not dry_run):
-        _fail("the scope holds %d files, more than max_scope_files (%d), "
-              "so it would cost far more than a normal review; narrow it "
-              "(--scope latest, or --base <ref>), raise max_scope_files in "
-              "the config, or pass --force to review it anyway"
-              % (len(scope.files), _scope_limit), code=2)
-
     if not again and not dry_run:
         _dup_reviews_dir = root / ".radarhound" / "reviews"
         _dup_state_key = _state_key_for(
@@ -2630,6 +2618,21 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 "posted_url": _dup_posted,
                 "post_error": _dup_post_error,
             }
+
+    # #220: a scope of thousands of files (an auto scope that reached back
+    # to an old merge base) is refused before the first engine call, not
+    # priced after the run. It comes after the saved-review lookup above,
+    # which costs nothing and must still answer for a large range.
+    _scope_limit = int(getattr(cfg, "max_scope_files", 0) or 0)
+    if (_scope_limit > 0 and len(scope.files) > _scope_limit
+            and not force and not dry_run):
+        _narrow = ("narrow it (--base <ref>), "
+                   if mr is None and pr is None else "")
+        _fail("the scope holds %d files, more than max_scope_files (%d), "
+              "so it would cost far more than a normal review; %sraise "
+              "max_scope_files in the config, or pass --force to review "
+              "it anyway"
+              % (len(scope.files), _scope_limit, _narrow), code=2)
 
     try:
         _pre_existing_on = config_mod.effective_pre_existing_on(
