@@ -58,23 +58,59 @@ class CheckoutUpstreamTest(unittest.TestCase):
         self.assertIn("and that main is 1 commit behind its own upstream "
                       "origin/main", err)
         # main is checked out there, so a fast-forward pull updates it.
-        self.assertIn("update main in that checkout (git -C ", err)
-        self.assertIn(" pull --ff-only)", err)
+        self.assertIn("to update main, run `git pull --ff-only` in that "
+                      "checkout, or pass --no-fetch", err)
         # The user's checkout is left as it was.
         self.assertEqual(_git(self.local, "rev-parse", "main").strip(),
                          local_head)
         self.assertEqual(_git(self.local, "rev-parse", "origin/main").strip(),
                          local_head)
 
-    def test_the_command_updates_the_checkout_when_it_is_followed(self):
-        # With another branch checked out there, the hint is a fetch into
-        # main; running it clears the refusal.
-        _git(self.local, "checkout", "--quiet", "-b", "other")
+    def _follow_hint(self, err, cwd):
+        # Run the printed command, word for word, where it says to.
+        import re
+        import shlex
+
+        cmd = re.search(r"run `([^`]+)`", err).group(1)
+        _git(cwd, *shlex.split(cmd)[1:])
+
+    def test_each_printed_command_clears_the_refusal(self):
         code, err, _info = self._review()
         self.assertEqual(code, 2)
-        self.assertIn(" fetch origin main:main)", err)
-        _git(self.local, "fetch", "--quiet", "origin", "main:main")
+        self._follow_hint(err, self.local)
         self.assertEqual(self._review()[0], 0)
+
+    def test_another_branch_checked_out_gets_a_fetch_into_main(self):
+        for detach in (False, True):
+            with self.subTest(detached=detach):
+                if detach:
+                    _git(self.local, "checkout", "--quiet", "--detach")
+                else:
+                    _git(self.local, "checkout", "--quiet", "-b", "other")
+                code, err, _info = self._review()
+                self.assertEqual(code, 2)
+                self.assertIn("run `git fetch origin main:main` in that "
+                              "checkout", err)
+        self._follow_hint(err, self.local)
+        self.assertEqual(self._review()[0], 0)
+
+    def test_main_in_another_worktree_gets_a_pull_there(self):
+        _git(self.local, "checkout", "--quiet", "-b", "other")
+        tree = self.tmp / "main-tree"
+        _git(self.local, "worktree", "add", "--quiet", str(tree), "main")
+        code, err, _info = self._review()
+        self.assertEqual(code, 2)
+        self.assertIn("run `git pull --ff-only` in the worktree of that "
+                      "checkout that has main checked out", err)
+        self._follow_hint(err, tree)
+        self.assertEqual(self._review()[0], 0)
+
+    def test_a_remote_with_a_space_is_quoted(self):
+        from radarhound import review as review_mod
+
+        _git(self.local, "checkout", "--quiet", "-b", "other")
+        hint = review_mod._update_hint(self.local, "main", "my up", "main")
+        self.assertIn('`git fetch "my up" main:main`', hint)
 
     def test_an_updated_checkout_reviews_only_the_branch(self):
         _git(self.local, "pull", "--quiet", "--ff-only")

@@ -2043,40 +2043,52 @@ def _refuse_if_behind_checkout_upstream(root, base, remote, branch,
     if behind > 0:
         from .engines import mask_home
 
-        where = mask_home(str(checkout))
         print(
             "radarhound: the base %s is this clone's copy of %s in the "
             "checkout %s points to (%s), and that %s is %d %s behind its "
             "own upstream %s, so the range would take in changes already "
-            "merged there; update %s in that checkout (%s), or pass "
-            "--no-fetch to review against %s as it is"
-            % (base, branch, remote, where, branch, behind,
-               "commit" if behind == 1 else "commits", upstream, branch,
-               _update_command(checkout, where, branch, up_remote,
-                               up_merge[len("refs/heads/"):]),
+            "merged there; to update %s, %s, or pass --no-fetch to review "
+            "against %s as it is"
+            % (base, branch, remote, mask_home(str(checkout)), branch,
+               behind, "commit" if behind == 1 else "commits", upstream,
+               branch,
+               _update_hint(checkout, branch, up_remote,
+                            up_merge[len("refs/heads/"):]),
                base),
             file=sys.stderr,
         )
         raise SystemExit(2)
 
 
-def _update_command(checkout, where, branch, up_remote, up_branch):
-    """The command that brings ``branch`` in ``checkout`` up to its
-    upstream (#225): a fast-forward pull when it is checked out there,
-    else a fetch into the branch (git refuses one that is not a
-    fast-forward, so nothing is lost)."""
+def _update_hint(checkout, branch, up_remote, up_branch):
+    """How to bring ``branch`` in ``checkout`` up to its upstream (#225).
+
+    A fast-forward pull where the branch is checked out, in the checkout
+    or another worktree of it (git will not fetch into a checked-out
+    branch); else a fetch into the branch, which git refuses when it is
+    not a fast-forward, so nothing is lost. The command carries no path:
+    the path shown is masked, and a masked ``~`` does not run.
+    """
     from . import gitutil
 
-    path = '"%s"' % where if " " in where else where
     try:
         current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
                               cwd=str(checkout)).strip()
     except gitutil.GitError:
         current = ""
     if current == branch:
-        return "git -C %s pull --ff-only" % path
+        return "run `git pull --ff-only` in that checkout"
+    try:
+        listing = gitutil.run(["worktree", "list", "--porcelain"],
+                              cwd=str(checkout))
+    except gitutil.GitError:
+        listing = ""
+    if "branch refs/heads/%s" % branch in listing.splitlines():
+        return ("run `git pull --ff-only` in the worktree of that "
+                "checkout that has %s checked out" % branch)
     remote = '"%s"' % up_remote if " " in up_remote else up_remote
-    return "git -C %s fetch %s %s:%s" % (path, remote, up_branch, branch)
+    return "run `git fetch %s %s:%s` in that checkout" % (
+        remote, up_branch, branch)
 
 
 def _latest_whole(key, candidate, root=None):

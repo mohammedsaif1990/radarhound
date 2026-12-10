@@ -28,9 +28,9 @@ change behaviour.
 - The refusal for a base behind the checkout's upstream named the same
   ref on both sides ("origin/main is 1 commits behind origin/main"). It
   now says the base is the clone's copy of the checkout's branch, that the
-  branch is behind its own upstream, and gives the command to run there
-  (`git -C <checkout> pull --ff-only`, or a fetch into the branch when
-  another branch is checked out) (#225).
+  branch is behind its own upstream, and gives the command to run there:
+  `git pull --ff-only` where the branch is checked out (in that checkout
+  or another worktree of it), else a fetch into the branch (#225).
 
 ## [0.1.19] - 2026-12-09
 
