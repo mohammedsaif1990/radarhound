@@ -88,7 +88,7 @@ class Budget:
     """
 
     def __init__(self, max_calls, max_minutes, started=None,
-                 fail_streak_limit=0):
+                 fail_streak_limit=0, slept=None):
         try:
             self.max_calls = int(max_calls)
         except (TypeError, ValueError):
@@ -102,10 +102,28 @@ class Budget:
         except (TypeError, ValueError):
             self.fail_streak_limit = 0
         self.started = time.monotonic() if started is None else started
+        # #222: seconds the computer slept so far (a callable); that time
+        # is not charged to max_minutes, a sleeping machine is not a slow
+        # review.
+        self._slept = slept
+        self._slept_seen = 0.0
         self.calls_made = 0
         self.hit = None
         self.fail_streak = 0
         self.last_failure = None
+
+    def _slept_seconds(self):
+        if self._slept is None:
+            return 0.0
+        try:
+            return max(0.0, float(self._slept()))
+        except Exception:
+            return 0.0
+
+    def elapsed_minutes(self):
+        """Minutes of running time spent, not counting time asleep."""
+        return max(0.0, time.monotonic() - self.started
+                   - self._slept_seconds()) / 60.0
 
     def note_hit(self, reason):
         """Remember the first budget-stop reason."""
@@ -165,6 +183,14 @@ class Budget:
                     failed = True
             except (TypeError, ValueError):
                 failed = True
+            slept_now = self._slept_seconds()
+            slept_during = slept_now > self._slept_seen
+            self._slept_seen = slept_now
+            if failed and slept_during:
+                # #222: the computer slept while this call ran, so it ran
+                # past its timeout; that is the sleep's failure, not the
+                # engine's, and it must not count toward the fail streak.
+                return
             if failed:
                 self.fail_streak = self.fail_streak + 1
                 if error:
@@ -204,7 +230,7 @@ class Budget:
         call_limit = self._call_limit(reserve)
         if self.calls_made >= call_limit:
             return "max_calls_per_review reached (%d)" % self.max_calls
-        elapsed_minutes = (time.monotonic() - self.started) / 60.0
+        elapsed_minutes = self.elapsed_minutes()
         try:
             minute_limit = float(self.max_minutes) * (100 - reserve) / 100.0
         except (TypeError, ValueError):

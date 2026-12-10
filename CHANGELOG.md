@@ -48,6 +48,12 @@ change behaviour.
 - The "Pre-existing" section listed findings Minor first: a Major or
   Critical defect came after the minor ones. It now ranks them Critical,
   Major, Minor, as the main sections do (#230).
+- Time the computer slept is no longer charged to `max_minutes`, and a
+  call that failed while it slept no longer counts toward the engine
+  fail streak. A review that ran across a long sleep used to skip most of
+  its questions and stop the verifier on timeouts that were the sleep's,
+  not the engine's (#222). Retrying the timed-out calls on wake, and
+  asking only the skipped questions again, are not done yet.
 - `review --branch <name>` read as "review that branch", but `--branch`
   only sets the state key: the run reviewed the checkout. For a branch the
   clone had not fetched, that was an empty range and a clean-looking
