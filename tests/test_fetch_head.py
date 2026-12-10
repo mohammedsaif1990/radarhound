@@ -4,6 +4,7 @@ import io
 import shutil
 import unittest
 from contextlib import redirect_stderr
+from unittest import mock
 from pathlib import Path
 
 from radarhound import review as review_mod
@@ -148,6 +149,100 @@ class FetchHeadTest(unittest.TestCase):
         self.assertEqual(calls, [])
         with self.assertRaises(AssertionError):
             self._rev("origin/feature")
+
+
+
+class BranchKeyTest(unittest.TestCase):
+    """#227: --branch names the state key, not the head."""
+
+    setUp = FetchHeadTest.setUp
+
+    def _refuse(self, branch, head):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            review_mod._refuse_branch_not_checked_out(
+                self.clone, branch, head)
+        self.assertEqual(ctx.exception.code, 2)
+        return err.getvalue()
+
+    def test_a_branch_other_than_the_checkout_is_refused(self):
+        msg = self._refuse("feature", None)
+        self.assertIn("--branch feature only names the state key", msg)
+        self.assertIn("the checkout is main", msg)
+        self.assertIn("--head origin/feature", msg)
+
+    def test_the_checked_out_branch_an_explicit_head_or_none_pass(self):
+        for branch, head in (("main", None), ("feature", "HEAD"),
+                             ("feature", "origin/feature"), (None, None)):
+            review_mod._refuse_branch_not_checked_out(
+                self.clone, branch, head)
+
+    def test_a_detached_checkout_keeps_the_key(self):
+        _git(self.clone, "checkout", "-q", "--detach")
+        review_mod._refuse_branch_not_checked_out(self.clone, "feature", None)
+
+    def test_run_review_refuses_before_any_engine_call(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            review_mod.run_review(repo=self.clone, branch="feature",
+                                  dry_run=True)
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("only names the state key", err.getvalue())
+
+    def test_qualified_names_of_the_checkout_pass(self):
+        for branch in ("refs/heads/main", "origin/main"):
+            review_mod._refuse_branch_not_checked_out(self.clone, branch, None)
+
+    def test_a_remote_qualified_name_is_suggested_once(self):
+        msg = self._refuse("origin/feature", None)
+        self.assertIn("--head origin/feature (fetched", msg)
+        self.assertNotIn("origin/origin", msg)
+
+    def test_a_blank_branch_is_refused_as_blank(self):
+        self.assertIn("--branch is blank", self._refuse("  ", None))
+
+    def test_the_hint_names_the_remote_that_has_the_branch(self):
+        # "fork" sorts first, but only origin has a copy of the branch.
+        _git(self.clone, "remote", "add", "aaa-fork", str(self.upstream))
+        _git(self.clone, "fetch", "-q", "origin", "feature")
+        self.assertIn("--head origin/feature", self._refuse("feature", None))
+
+    def test_the_hint_prefers_the_configured_upstream_remote(self):
+        _git(self.clone, "remote", "add", "fork", str(self.upstream))
+        _git(self.clone, "config", "branch.feature.remote", "fork")
+        self.assertIn("--head fork/feature", self._refuse("feature", None))
+
+    def test_no_remote_gives_a_placeholder(self):
+        _git(self.clone, "remote", "remove", "origin")
+        self.assertIn("--head <remote>/feature", self._refuse("feature", None))
+
+    def test_a_failing_git_remote_gives_a_placeholder(self):
+        from radarhound import gitutil
+
+        real = gitutil.run
+
+        def run(args, *a, **k):
+            if args[:1] == ["remote"]:
+                raise gitutil.GitError("no")
+            return real(args, *a, **k)
+
+        with mock.patch.object(gitutil, "run", run):
+            msg = self._refuse("feature", None)
+        self.assertIn("--head <remote>/feature", msg)
+
+    def test_an_unreadable_checkout_passes(self):
+        from radarhound import gitutil
+
+        real = gitutil.run
+
+        def run(args, *a, **k):
+            if args[:1] == ["symbolic-ref"]:
+                raise gitutil.GitError("no")
+            return real(args, *a, **k)
+
+        with mock.patch.object(gitutil, "run", run):
+            review_mod._refuse_branch_not_checked_out(
+                self.clone, "feature", None)
 
 
 if __name__ == "__main__":

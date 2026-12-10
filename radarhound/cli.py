@@ -75,7 +75,7 @@ def build_parser():
     )
     review.add_argument(
         "--branch", default=None,
-        help="state key for this run (read and write), overriding the head branch name; ignored with --mr (the MR source branch is already the key)",
+        help="state key for this run (read and write), overriding the head branch name; it does not choose what is reviewed (use --head); must match the checked-out branch unless --head is given; ignored with --mr (the MR source branch is already the key)",
     )
     review.add_argument(
         "--scope", default=None, choices=("mr", "latest"),
