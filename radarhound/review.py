@@ -1739,6 +1739,33 @@ def _ensure_head_fresh(root, head):
     return True
 
 
+def _branch_remote(root, name, remotes):
+    """The remote a ``--head`` hint for branch ``name`` should name: the
+    branch's configured upstream remote, else a remote that already has a
+    copy of it, else ``origin``, else the only remote; None when unsure."""
+    from . import gitutil
+
+    try:
+        upstream = gitutil.run(["config", "--get",
+                                "branch.%s.remote" % name],
+                               cwd=str(root)).strip()
+    except gitutil.GitError:
+        upstream = ""
+    if upstream in remotes:
+        return upstream
+    for remote in remotes:
+        try:
+            gitutil.run(["rev-parse", "--verify", "-q",
+                         "refs/remotes/%s/%s" % (remote, name)],
+                        cwd=str(root))
+            return remote
+        except gitutil.GitError:
+            pass
+    if "origin" in remotes:
+        return "origin"
+    return remotes[0] if len(remotes) == 1 else None
+
+
 def _refuse_branch_not_checked_out(root, branch, head):
     """Exit 2 when ``--branch`` names a branch other than the checked-out
     one and no ``--head`` is given (#227).
@@ -1747,28 +1774,45 @@ def _refuse_branch_not_checked_out(root, branch, head):
     checkout. Read as "review this branch", it reviewed the wrong commits
     (an empty range when the named branch was not fetched) and wrote a
     clean-looking report. A detached checkout (CI) keeps the key as given.
+    ``refs/heads/<name>`` and ``<remote>/<name>`` name the branch
+    ``<name>``; the key itself is left as given.
     """
     from . import gitutil
 
     if branch is None or head is not None:
         return
+    if not str(branch).strip():
+        print("radarhound: --branch is blank; give the state key's name "
+              "or leave --branch out", file=sys.stderr)
+        raise SystemExit(2)
     try:
         current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
                               cwd=str(root)).strip()
     except gitutil.GitError:
         return
-    if not current or current == branch:
+    if not current:
         return
     try:
         remotes = gitutil.run(["remote"], cwd=str(root)).split()
     except gitutil.GitError:
         remotes = []
-    target = ("%s/%s" % (remotes[0], branch)) if remotes else branch
+    name = str(branch)
+    if name.startswith("refs/heads/"):
+        name = name[len("refs/heads/"):]
+    elif "/" in name and name.split("/", 1)[0] in remotes:
+        name = name.split("/", 1)[1]
+    if name == current:
+        return
+    remote = _branch_remote(root, name, remotes)
+    if remote is not None:
+        how = "pass --head %s/%s (fetched first)" % (remote, name)
+    else:
+        how = "pass --head <remote>/%s (fetched first)" % name
     print(
         "radarhound: --branch %s only names the state key; the checkout is "
-        "%s, so that is what would be reviewed. To review %s pass --head %s "
-        "(fetched first), or pass --head HEAD to review the checkout under "
-        "that key" % (branch, current, branch, target),
+        "%s, so that is what would be reviewed. To review %s %s, or pass "
+        "--head HEAD to review the checkout under that key"
+        % (branch, current, name, how),
         file=sys.stderr,
     )
     raise SystemExit(2)
