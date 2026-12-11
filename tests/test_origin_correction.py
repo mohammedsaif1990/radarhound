@@ -403,19 +403,24 @@ class BaseCauseTest(unittest.TestCase):
         return lambda path: counts.get(path)
 
     def test_a_base_line_keeps_pre_existing_and_says_where(self):
-        finding = self._finding("a.py:9")
+        # a.py:2 ("two") is a line the change removed.
+        finding = self._finding("a.py:2")
         self.assertEqual(findings_mod.correct_origins(
             [finding], _scope(), {"a.py": DIFF},
             base_lines=self._lines({"a.py": 11})), 0)
         self.assertEqual(finding["origin"], "pre-existing")
-        self.assertEqual(finding["origin_base"], "a.py:9")
+        self.assertEqual(finding["origin_base"], "a.py:2")
         self.assertIn("pre-existing (lines rewritten; the defect was already "
-                      "at a.py:9)", output_mod._call_line(finding))
+                      "at a.py:2)", output_mod._call_line(finding))
 
     def test_a_base_in_another_old_file_counts(self):
+        old = ("diff --git a/lib/old.py b/lib/old.py\n--- a/lib/old.py\n"
+               "+++ b/lib/old.py\n@@ -5,1 +4,0 @@\n-moved_away()\n")
+        scope = _scope()
+        scope.files.append(SimpleNamespace(path="lib/old.py", status="M"))
         finding = self._finding("lib/old.py:4-6")
         findings_mod.correct_origins(
-            [finding], _scope(), {"a.py": DIFF},
+            [finding], scope, {"a.py": DIFF, "lib/old.py": old},
             base_lines=self._lines({"lib/old.py": 6}))
         self.assertEqual(finding["origin"], "pre-existing")
 
@@ -452,8 +457,44 @@ class BaseCauseTest(unittest.TestCase):
         self.assertNotIn("rewritten", output_mod._call_line(untouched))
         self.assertEqual(in_new["origin"], "introduced")
 
+    def test_an_untouched_base_line_does_not_keep_new_code_old(self):
+        # #238: new code beside an old line with the same mistake is a new
+        # instance; only a line the change removed or rewrote is its past.
+        untouched = self._finding("a.py:9")
+        elsewhere = self._finding("lib/other.py:4")
+        count = findings_mod.correct_origins(
+            [untouched, elsewhere], _scope(), {"a.py": DIFF},
+            base_lines=self._lines({"a.py": 11, "lib/other.py": 10}))
+        self.assertEqual(count, 2)
+        self.assertEqual(untouched["origin"], "introduced")
+        self.assertEqual(elsewhere["origin"], "introduced")
+        self.assertNotIn("origin_base", untouched)
+
+    def test_a_base_line_one_off_a_removed_line_still_counts(self):
+        near = self._finding("a.py:3")
+        far = self._finding("a.py:4")
+        findings_mod.correct_origins(
+            [near, far], _scope(), {"a.py": DIFF},
+            base_lines=self._lines({"a.py": 11}))
+        self.assertEqual(near["origin"], "pre-existing")
+        self.assertEqual(far["origin"], "introduced")
+
+    def test_a_renamed_file_reads_removed_lines_by_its_old_path(self):
+        # The finding's file is modified; its base is a line removed from
+        # another file the change renamed from old.py to b.py.
+        renamed = ("diff --git a/old.py b/b.py\n--- a/old.py\n"
+                   "+++ b/b.py\n@@ -2,1 +2,0 @@\n-gone()\n")
+        scope = _scope()
+        scope.files.append(
+            SimpleNamespace(path="b.py", status="R", old_path="old.py"))
+        finding = self._finding("old.py:2")
+        findings_mod.correct_origins(
+            [finding], scope, {"a.py": DIFF, "b.py": renamed},
+            base_lines=self._lines({"old.py": 11}))
+        self.assertEqual(finding["origin"], "pre-existing")
+
     def test_a_range_must_end_inside_the_base_file(self):
-        inside = self._finding("a.py:9-11")
+        inside = self._finding("a.py:1-3")
         past = self._finding("a.py:10-400")
         backwards = self._finding("a.py:9-3")
         findings_mod.correct_origins(
@@ -464,7 +505,7 @@ class BaseCauseTest(unittest.TestCase):
         self.assertEqual(backwards["origin"], "introduced")
 
     def test_without_a_line_counter_only_a_new_file_is_refused(self):
-        old = self._finding("a.py:9")
+        old = self._finding("a.py:2")
         new = self._finding("new.py:1")
         findings_mod.correct_origins([old, new], _scope(), {"a.py": DIFF})
         self.assertEqual(old["origin"], "pre-existing")
