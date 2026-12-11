@@ -93,7 +93,8 @@ class Budget:
     """
 
     def __init__(self, max_calls, max_minutes, started=None,
-                 fail_streak_limit=0, slept=None, clock=None):
+                 fail_streak_limit=0, slept=None, clock=None,
+                 last_wake=None):
         try:
             self.max_calls = int(max_calls)
         except (TypeError, ValueError):
@@ -116,6 +117,9 @@ class Budget:
         self._slept_at_init = self._slept_seconds()
         self._slept_seen = self._slept_at_init
         self._woke_at = None
+        # The watcher's clock reading at the last wake (#222 review): the
+        # wake time is the watcher's, not when this budget first saw it.
+        self._last_wake = last_wake
         # time.monotonic stops while the computer sleeps on Linux and
         # macOS, so the time slept is counted on ``clock``, one that keeps
         # running (the sleep watcher's), or it would be taken off twice.
@@ -149,6 +153,24 @@ class Budget:
         if slept_now > self._slept_seen:
             self._slept_seen = slept_now
             self._woke_at = time.monotonic()
+
+    def _just_woke(self):
+        """Whether the computer woke, after this budget was made, less
+        than WAKE_GRACE_S ago."""
+        if self._last_wake is not None:
+            try:
+                woke = self._last_wake()
+                now = self._read_clock()
+                if woke is None or now is None \
+                        or self._clock_at_init is None:
+                    return False
+                woke = float(woke)
+                return (woke > self._clock_at_init
+                        and now - woke <= WAKE_GRACE_S)
+            except Exception:
+                return False
+        return (self._woke_at is not None
+                and time.monotonic() - self._woke_at <= WAKE_GRACE_S)
 
     def elapsed_minutes(self):
         """Minutes of running time spent, not counting time asleep."""
@@ -224,8 +246,7 @@ class Budget:
             except (TypeError, ValueError):
                 failed = True
             self._note_wake()
-            if failed and self._woke_at is not None \
-                    and time.monotonic() - self._woke_at <= WAKE_GRACE_S:
+            if failed and self._just_woke():
                 # #222: a call that fails just after the computer woke
                 # most likely ran across the sleep; that is the sleep's
                 # failure, not the engine's, and it does not count toward

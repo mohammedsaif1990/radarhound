@@ -109,6 +109,53 @@ class BudgetSleepTest(unittest.TestCase):
         self.assertEqual(budget.fail_streak, 1)
         self.assertIn("max_minutes", self._check_at(budget, 1000 + 121 * 60))
 
+    def test_the_wake_time_is_the_watchers_not_when_it_was_noticed(self):
+        # #222 review: the budget first saw a 10-minute sleep 20 minutes
+        # after the wake; real failures then must count, not be excused.
+        slept, woke = [0.0], [None]
+        budget = self._budget(lambda: slept[0], fail_streak_limit=2,
+                              last_wake=lambda: woke[0])
+        slept[0], woke[0] = 600.0, 1000.0 + 600
+        self.clock_now[0] = woke[0] + 20 * 60
+        self._fail_at(budget, 1000.0 + 20 * 60)
+        self._fail_at(budget, 1000.0 + 20 * 60 + 1)
+        self.assertEqual(budget.fail_streak, 2)
+
+    def test_the_grace_ends_after_wake_grace_seconds(self):
+        slept, woke = [0.0], [None]
+        budget = self._budget(lambda: slept[0], fail_streak_limit=3,
+                              last_wake=lambda: woke[0])
+        slept[0], woke[0] = 600.0, 1600.0
+        self.clock_now[0] = 1600.0 + budget_mod.WAKE_GRACE_S
+        self._fail_at(budget, 1000.0)
+        self.assertEqual(budget.fail_streak, 0)
+        self.clock_now[0] = 1600.0 + budget_mod.WAKE_GRACE_S + 1
+        self._fail_at(budget, 1001.0)
+        self.assertEqual(budget.fail_streak, 1)
+
+    def test_a_wake_before_the_budget_is_not_a_wake(self):
+        budget = self._budget(lambda: 300.0, fail_streak_limit=3,
+                              last_wake=lambda: 900.0)
+        self._fail_at(budget, 1001.0)
+        self.assertEqual(budget.fail_streak, 1)
+
+    def test_a_wake_first_seen_by_check_excuses_a_failure(self):
+        slept = [0.0]
+        budget = self._budget(lambda: slept[0], fail_streak_limit=2)
+        slept[0] = 600.0
+        self.assertIsNone(self._check_at(budget, 1060.0))
+        self._fail_at(budget, 1061.0)
+        self.assertEqual(budget.fail_streak, 0)
+
+    def test_only_the_sleep_after_the_budget_comes_off(self):
+        # 20 minutes asleep before the budget, 95 after: only the 95 are
+        # taken off, so 121 awake minutes still spend the 120.
+        slept = [20 * 60.0]
+        budget = self._budget(lambda: slept[0])
+        slept[0] = (20 + 95) * 60.0
+        self.assertIn("max_minutes", self._check_at(
+            budget, 1000 + 121 * 60, clock=1000 + 216 * 60))
+
     def test_a_broken_sleep_reader_changes_nothing(self):
         def broken():
             raise RuntimeError("no clock")
