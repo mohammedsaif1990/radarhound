@@ -18,7 +18,8 @@ import subprocess
 # A path with at least one "/" and a file extension, optionally with
 # ":line" or ":start-end". Not preceded by a word character, "/", ".", ":"
 # or "-", so URLs ("https://host/a.py") and absolute paths ("/usr/x.py")
-# are skipped.
+# are skipped. A systemd optional-file prefix makes "-/etc/x.env" match as
+# "-/etc/x.env"; cited_paths drops it as the absolute path it is (#242).
 _PATH_RE = re.compile(
     r"(?<![\w/.:-])((?:[\w.-]+/)+[\w.-]*\.[A-Za-z0-9]{1,8})"
     r"(?::\d+(?:-\d+)?)?(?![\w/])")
@@ -60,6 +61,10 @@ def cited_paths(text):
         if not path or set(path) & _GLOB_CHARS or path in seen:
             continue
         first = path.split("/", 1)[0]
+        if first and not first.strip("-"):
+            # EnvironmentFile=-/etc/app/x.env: "-" is systemd's optional-file
+            # prefix before an absolute path, not a repository folder (#242).
+            continue
         if _DOMAIN_RE.match(first) or _NUMBERS_RE.match(path):
             # example.com/a.md, github.com/u/r.git, 1/2.5
             continue
