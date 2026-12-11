@@ -128,13 +128,21 @@ def _cite_in_text(path, number, text):
 
 def relocated_cites_line(finding):
     """The note for cites mapped from diff positions to file lines
-    (#114), or None."""
-    moved = (finding.get("cites_relocated")
-             if isinstance(finding, dict) else None)
-    if not isinstance(moved, list) or not moved:
+    (#114) and for a finding moved to its verifier's cause (#248), or
+    None."""
+    if not isinstance(finding, dict):
         return None
-    return ("Cited lines mapped from the diff to the file: %s."
-            % ", ".join(str(item) for item in moved))
+    moved = finding.get("cites_relocated")
+    notes = []
+    if isinstance(moved, list) and moved:
+        notes.append("Cited lines mapped from the diff to the file: %s."
+                     % ", ".join(str(item) for item in moved))
+    anchored = finding.get("anchored_at_cause")
+    if anchored:
+        # #248: the finding's own line was past the end of its file.
+        notes.append("Its own line was past the end of the file; it is "
+                     "shown at the verifier's cause (%s)." % anchored)
+    return " ".join(notes) or None
 
 
 def _group_members(payload, head):

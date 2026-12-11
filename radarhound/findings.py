@@ -1075,6 +1075,8 @@ def _drop_bad_evidence(finding, file_path, line_count, resolve_bare):
     except (TypeError, ValueError):
         start = 0
     if file_path and start and past_end(file_path, start):
+        if _anchor_at_cause(finding, file_path, line_count):
+            return
         # The finding points at a line that does not exist: it cannot be
         # settled from the code it names.
         finding["verdict"] = "UNSURE"
@@ -1082,6 +1084,43 @@ def _drop_bad_evidence(finding, file_path, line_count, resolve_bare):
         finding["unsure_why"] = (
             "its own location, %s:%d, is past the end of the file (%d "
             "lines)" % (file_path, start, line_count(file_path)))
+
+
+_CAUSE_LINES_RE = re.compile(r"^(.+):(\d+)(?:-(\d+))?$")
+
+
+def _anchor_at_cause(finding, file_path, line_count):
+    """Move a finding whose own line is past the end of its file to the
+    line the verifier gave as its cause, when that names lines of the same
+    file that exist (#248). The move is kept in ``anchored_at_cause`` and
+    the own location leaves ``bad_cites``. Returns whether it moved."""
+    match = _CAUSE_LINES_RE.match(_cite_path(finding.get("cause")).strip())
+    if not match or _cite_path(match.group(1)) != file_path:
+        return False
+    first = int(match.group(2))
+    last = int(match.group(3) or first)
+    total = line_count(file_path)
+    if total is None or not 1 <= first <= last <= total:
+        return False
+    old = []
+    for key in ("line_start", "line_end"):
+        try:
+            old.append(int(finding.get(key) or 0))
+        except (TypeError, ValueError):
+            pass
+    finding["anchored_at_cause"] = "%s:%d -> %s" % (
+        file_path, old[0] if old else 0,
+        first if first == last else "%d-%d" % (first, last))
+    finding["line_start"] = first
+    finding["line_end"] = last
+    own = {"%s:%d" % (file_path, number) for number in old if number}
+    kept = [item for item in finding.get("bad_cites") or []
+            if str(item).split(" (", 1)[0] not in own]
+    if kept:
+        finding["bad_cites"] = kept
+    else:
+        finding.pop("bad_cites", None)
+    return True
 
 
 def snapshot_lines(snapshot_dir, file_path):

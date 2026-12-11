@@ -77,6 +77,51 @@ class FlagTest(unittest.TestCase):
         self.assertIn("Check the citation: `src/app.py:808`",
                       output_mod.bad_cites_line(finding))
 
+    def test_a_location_past_the_end_moves_to_the_verifiers_cause(self):
+        # #248: the hunter gave line 855 of a 10-line file; the verifier's
+        # cause names line 6 of the same file.
+        finding = _finding(line_start=855, line_end=855, evidence=[],
+                           body="The out-of-scope line contradicts item 4.",
+                           verdict="CONFIRMED", cause="src/app.py:6")
+        findings_mod.flag_bad_citations([finding], self.tmp)
+        self.assertEqual(finding["verdict"], "CONFIRMED")
+        self.assertNotIn("unsure", finding)
+        self.assertEqual((finding["line_start"], finding["line_end"]), (6, 6))
+        self.assertEqual(finding["anchored_at_cause"], "src/app.py:855 -> 6")
+        self.assertNotIn("bad_cites", finding)
+        self.assertIsNone(output_mod.bad_cites_line(finding))
+        self.assertEqual(
+            output_mod.relocated_cites_line(finding),
+            "Its own line was past the end of the file; it is shown at the "
+            "verifier's cause (src/app.py:855 -> 6).")
+
+    def test_a_cause_range_moves_and_other_bad_cites_stay(self):
+        finding = _finding(line_start=808, line_end=845,
+                           evidence=["src/lib.py:769"],
+                           cause="./src/app.py:2-4")
+        findings_mod.flag_bad_citations([finding], self.tmp)
+        self.assertEqual((finding["line_start"], finding["line_end"]), (2, 4))
+        self.assertEqual(finding["anchored_at_cause"],
+                         "src/app.py:808 -> 2-4")
+        self.assertEqual(finding["bad_cites"],
+                         ["src/lib.py:769 (the file has 3 lines)"])
+
+    def test_a_cause_that_cannot_anchor_leaves_it_unsure(self):
+        cases = {
+            "other file": "src/lib.py:2",
+            "past the end too": "src/app.py:40",
+            "backwards": "src/app.py:5-2",
+            "none": "none",
+            "no line": "src/app.py",
+        }
+        for name, cause in cases.items():
+            finding = _finding(line_start=808, line_end=808, cause=cause,
+                               verdict="CONFIRMED")
+            findings_mod.flag_bad_citations([finding], self.tmp)
+            self.assertEqual(finding["verdict"], "UNSURE", name)
+            self.assertEqual(finding["line_start"], 808, name)
+            self.assertNotIn("anchored_at_cause", finding, name)
+
     def test_bare_name_evidence_means_the_findings_own_file(self):
         # lib.py is the only file of that name, so it is checked too (#150).
         finding = _finding(evidence=["app.py:30", "app.py:3", "lib.py:30"])
