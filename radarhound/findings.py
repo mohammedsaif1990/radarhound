@@ -224,21 +224,32 @@ def _removed_line_numbers(diff_text):
     return removed
 
 
-def _base_rewritten(base, removed_of):
-    """Whether ``base`` ("path:N" or "path:N-M") reaches a line this change
-    removed or rewrote, one line either side for a verifier that counts a
-    line off (#238). ``removed_of(path)`` gives the removed old-side
-    numbers of a base path. A base line the change left alone is a sibling
-    of the cited code, not its earlier version: new lines that copy its
-    defect are a new instance of it."""
+def _parse_base(base):
+    """``(path, first, last)`` of a base ("path:N" or "path:N-M"), or
+    None when its line part is not numbers."""
     path, _sep, numbers = base.rpartition(":")
     first, _dash, last = numbers.partition("-")
     try:
         first = int(first)
         last = int(last) if last else first
     except ValueError:
-        return False
+        return None
+    return path, first, last
+
+
+def _base_rewritten(base, removed_of):
+    """Whether ``base`` (valid: ``_base_line_exists`` passed) reaches a
+    line this change removed or rewrote, one line either side for a
+    verifier that counts a line off (#238). ``removed_of(path)`` gives the
+    removed old-side numbers of a base path, or None when the diff cannot
+    tell (a renamed file's path-limited diff shows every line as added):
+    then the verifier keeps its word. A base line the change left alone is
+    a sibling of the cited code, not its earlier version: new lines that
+    copy its defect are a new instance of it."""
+    path, first, last = _parse_base(base)
     removed = removed_of(path)
+    if removed is None:
+        return True
     return any(first - 1 <= number <= last + 1 for number in removed)
 
 
@@ -246,13 +257,10 @@ def _base_line_exists(base, new_files, base_lines):
     """Whether ``base`` ("path:N" or "path:N-M") names a line of a file
     that existed before the change. Without ``base_lines`` only a file
     the change added is refused."""
-    path, _sep, numbers = base.rpartition(":")
-    try:
-        first, _dash, last = numbers.partition("-")
-        first = int(first)
-        last = int(last) if last else first
-    except ValueError:
+    parsed = _parse_base(base)
+    if parsed is None:
         return False
+    path, first, last = parsed
     if (first < 1 or last < first
             or _is_touched(path, {_norm_path(n) for n in new_files})):
         return False
@@ -380,13 +388,20 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     removed_numbers = {}
 
     def _removed_of(base_path):
-        """Old-side line numbers the change removed from ``base_path``."""
+        """Old-side line numbers the change removed from ``base_path``,
+        or None for the old path of a renamed or copied file, whose
+        path-limited diff shows every line as added."""
         if not removed_numbers:
             for item in files:
-                text = texts.get(str(item.path), "")
-                old = _norm_path(getattr(item, "old_path", None)
-                                 or item.path)
-                removed_numbers[old] = _removed_line_numbers(text)
+                path = str(item.path)
+                old = getattr(item, "old_path", None)
+                status = str(getattr(item, "status", "") or "").upper()
+                if old or status[:1] in ("R", "C"):
+                    removed_numbers[_norm_path(old or path)] = None
+                else:
+                    removed_numbers.setdefault(
+                        _norm_path(path),
+                        _removed_line_numbers(texts.get(path, "")))
         return removed_numbers.get(_norm_path(base_path), set())
 
     moves = []

@@ -471,19 +471,23 @@ class BaseCauseTest(unittest.TestCase):
         self.assertNotIn("origin_base", untouched)
 
     def test_a_base_line_one_off_a_removed_line_still_counts(self):
-        near = self._finding("a.py:3")
-        far = self._finding("a.py:4")
+        # a.py:2 was removed: a base on line 1 or 3 is one off it.
+        before = self._finding("a.py:1")
+        after = self._finding("a.py:3")
+        far = self._finding("a.py:4-5")
         findings_mod.correct_origins(
-            [near, far], _scope(), {"a.py": DIFF},
+            [before, after, far], _scope(), {"a.py": DIFF},
             base_lines=self._lines({"a.py": 11}))
-        self.assertEqual(near["origin"], "pre-existing")
+        self.assertEqual(before["origin"], "pre-existing")
+        self.assertEqual(after["origin"], "pre-existing")
         self.assertEqual(far["origin"], "introduced")
 
-    def test_a_renamed_file_reads_removed_lines_by_its_old_path(self):
-        # The finding's file is modified; its base is a line removed from
-        # another file the change renamed from old.py to b.py.
-        renamed = ("diff --git a/old.py b/b.py\n--- a/old.py\n"
-                   "+++ b/b.py\n@@ -2,1 +2,0 @@\n-gone()\n")
+    def test_a_base_in_a_renamed_file_keeps_the_verifiers_word(self):
+        # The path-limited diff of a renamed file shows every line as
+        # added, as review.py builds it: its removed lines are unknown.
+        renamed = ("diff --git a/b.py b/b.py\nnew file mode 100644\n"
+                   "--- /dev/null\n+++ b/b.py\n@@ -0,0 +1,2 @@\n"
+                   "+kept()\n+gone()\n")
         scope = _scope()
         scope.files.append(
             SimpleNamespace(path="b.py", status="R", old_path="old.py"))
@@ -492,6 +496,7 @@ class BaseCauseTest(unittest.TestCase):
             [finding], scope, {"a.py": DIFF, "b.py": renamed},
             base_lines=self._lines({"old.py": 11}))
         self.assertEqual(finding["origin"], "pre-existing")
+        self.assertEqual(finding["origin_base"], "old.py:2")
 
     def test_a_range_must_end_inside_the_base_file(self):
         inside = self._finding("a.py:1-3")
