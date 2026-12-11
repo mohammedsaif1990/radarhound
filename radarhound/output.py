@@ -583,20 +583,39 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
 
 
 # A lesson id as the engines cite it ("the L29 class", "which L108
-# suppresses"), not a line anchor like "#L12" or "a.py:L12" (#226).
-_LESSON_ID_RE = re.compile(r"(?<![\w#:/.-])L\d+(?![\w-])")
+# suppresses", "L29/L108", "L29-L30"). The first branch eats a line
+# anchor ("#L12", "a.py:L12", "#L12-L20") so its numbers are not read as
+# lesson ids (#226).
+_LESSON_ID_RE = re.compile(
+    r"[#:]L\d+(?:-L?\d+)?|(?<![\w.])(L\d+)(?!\w)")
 LESSON_TEXT_CHARS = 160
+
+
+def lesson_ids_in(text):
+    """The lesson ids ``text`` cites, as a set."""
+    return {match.group(1) for match in _LESSON_ID_RE.finditer(str(text))
+            if match.group(1)}
+
+
+def _strings_in(value):
+    """Every string in ``value``, a payload part, walked depth first."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings_in(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings_in(item)
 
 
 def cited_lessons(payload, lessons):
     """``{id: text}`` for the lessons whose ids the payload's text cites,
     so the report can say what a bare "L29" is (#226). The text is cut
     to ``LESSON_TEXT_CHARS``."""
-    try:
-        blob = json.dumps(payload, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return {}
-    ids = set(_LESSON_ID_RE.findall(blob))
+    ids = set()
+    for text in _strings_in(payload):
+        ids |= lesson_ids_in(text)
     out = {}
     for lesson in lessons or []:
         if not isinstance(lesson, dict):
@@ -1751,7 +1770,7 @@ def render_markdown(payload, chunks, scope):
     lines.append("")
     _lesson_texts = payload.get("lesson_texts") or {}
     if isinstance(_lesson_texts, dict) and _lesson_texts:
-        _cited = set(_LESSON_ID_RE.findall("\n".join(lines)))
+        _cited = lesson_ids_in("\n".join(lines))
         _shown_ids = sorted((i for i in _lesson_texts if i in _cited),
                             key=_lesson_sort_key)
         if _shown_ids:
