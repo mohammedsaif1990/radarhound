@@ -152,7 +152,9 @@ class NormUnreadTest(unittest.TestCase):
         self.assertEqual(norm("a/b.go"), ["a/b.go"])
         self.assertEqual(norm([]), [])
         for placeholder in ("none", "null", "N/A", "n.a.", "unknown", "-",
-                            "N/A - read it all", "Nothing"):
+                            "N/A - read it all", "Nothing", "N.A", "NA",
+                            "na", "n / a", "N/A (read it all)",
+                            "none (all read)", "none: read all"):
             self.assertEqual(norm([placeholder]), [], placeholder)
         self.assertEqual(norm(["x" * 400, "ok.go", None, {"a": 1}]),
                          ["ok.go"])
@@ -163,7 +165,8 @@ class NormUnreadTest(unittest.TestCase):
     def test_paths_that_start_like_a_placeholder_are_kept(self):
         norm = verify_mod._norm_unread
         for path in ("null-safety.ts", "none/x.go", "nil.go", "NA.go",
-                     "unknown_dir/a.py", "-flags.txt"):
+                     "unknown_dir/a.py", "-flags.txt", "na/x.py",
+                     "none(x).go", "N.A.go", "nav.py"):
             self.assertEqual(norm([path]), [path], path)
 
     def test_only_objects_or_nulls_fall_back_to_the_words(self):
@@ -172,6 +175,26 @@ class NormUnreadTest(unittest.TestCase):
         self.assertIsNone(norm([None, True, ["x"]]))
         self.assertEqual(norm(["none", {"path": "x"}]), [])
         self.assertEqual(norm(["", "   "]), [])
+
+    def test_a_note_that_names_a_file_is_not_a_placeholder(self):
+        # #234 review: "none (except a.go)" names an unread file.
+        norm = verify_mod._norm_unread
+        for entry in ("N/A (a.go truncated)", "none (except /root/x/db.go)",
+                      "nil (vendor/x.go)", "none - see a.py", "N/A: b.ts"):
+            self.assertEqual(norm([entry]), [entry], entry)
+        for entry in ("N/A (read it all", "none (all read.)",
+                      "none - read all, e.g. everything"):
+            self.assertEqual(norm([entry]), [], entry)
+
+    def test_only_over_long_text_falls_back_to_the_words(self):
+        # #216: a 400-character entry is prose, not a path; with nothing
+        # else it is not an answer, so the field reads as missing.
+        norm = verify_mod._norm_unread
+        self.assertIsNone(norm(["x" * 400]))
+        self.assertIsNone(norm("x" * 400))
+        self.assertIsNone(norm(["x" * 400, "", None]))
+        self.assertEqual(norm(["x" * 400, "none"]), [])
+        self.assertEqual(norm(["x" * 400, "a.go"]), ["a.go"])
 
 
 if __name__ == "__main__":

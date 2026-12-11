@@ -286,28 +286,54 @@ def _norm_unread(value):
         return None
     out = []
     strings = 0
+    too_long = 0
+    placeholders = 0
     for item in value:
         if item is None or isinstance(item, (dict, list, bool)):
             continue
         strings += 1
         text = str(item).strip().replace("\\", "/")
-        if not text or len(text) >= 400 or _PLACEHOLDER_RE.match(text):
+        if not text:
+            continue
+        if len(text) >= 400:
+            too_long += 1
+            continue
+        if _is_placeholder(text):
+            placeholders += 1
             continue
         out.append(text)
     if value and not strings:
         # Only objects or nulls: an answer in a shape we cannot read, so
         # the words of "why" still count (#214 review).
         return None
+    if too_long and not out and not placeholders:
+        # Only over-long text (prose, not a path): not an answer either,
+        # so the words of "why" still count (#216).
+        return None
     return out[:20]
 
 
-# "none", "null", "N/A", "n.a.", "unknown", "-", "N/A - read it all".
+# "none", "null", "N/A", "n.a.", "N.A", "NA", "unknown", "-",
+# "N/A - read it all", "none: read all", "N/A (read it all)".
 _PLACEHOLDER_RE = re.compile(
-    # The whole text, or the word then a spaced dash or colon and a note:
-    # "null-safety.ts" and "none/x.go" are paths (#214 review).
-    r"^\s*(none|null|nil|nothing|unknown|n\.?\s*/\s*a\.?|n\.a\.|-+)"
-    r"\s*(\s[-:]\s.*|:\s.*)?$",
+    # The whole text, or the word then a spaced dash, a colon or a
+    # bracketed note: "null-safety.ts", "none/x.go" and "NA.go" are paths
+    # (#214 review, #216).
+    r"^\s*(none|null|nil|nothing|unknown|n\s*[./]?\s*a\.?|-+)"
+    r"\s*(\s[-:]\s.*|:\s.*|\((?:.*\)|[^)]*))?$",
     re.IGNORECASE)
+# A file in a placeholder's note: "none (except a.go)" names one unread.
+_NOTE_PATH_RE = re.compile(r"/|[\w-]\.[A-Za-z][A-Za-z0-9]{0,7}(?![\w.])")
+
+
+def _is_placeholder(text):
+    """Whether ``text`` means "nothing unread": a placeholder whose note,
+    if any, names no file ("N/A (a.go truncated)" names one) (#234
+    review)."""
+    match = _PLACEHOLDER_RE.match(text)
+    if not match:
+        return False
+    return not _NOTE_PATH_RE.search(match.group(2) or "")
 
 
 def _verdict_lines(text):
