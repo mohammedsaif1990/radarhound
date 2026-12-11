@@ -1442,10 +1442,11 @@ def render_markdown(payload, chunks, scope):
     except Exception:
         _rank = {}
     try:
+        # Critical first, as in the main sections; an unknown severity
+        # trails last (#230: reverse=True put Minor first).
         pre_existing.sort(
-            key=lambda item: _rank.get(_shown_severity(item), -1),
-            reverse=True,
-        )
+            key=lambda item: _rank.get(_shown_severity(item),
+                                       len(SEVERITY_ORDER)))
     except Exception:
         pass
     _body_order.extend(pre_existing)

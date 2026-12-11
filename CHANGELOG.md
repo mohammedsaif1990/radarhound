@@ -27,6 +27,9 @@ change behaviour.
 - `--head <name>` in a clone with only `origin/<name>` failed with git's
   "unknown revision". It now reviews `<remote>/<name>`, fetched first,
   and says so (#231).
+- The "Pre-existing" section listed findings Minor first: a Major or
+  Critical defect came after the minor ones. It now ranks them Critical,
+  Major, Minor, as the main sections do (#230).
 - `review --branch <name>` read as "review that branch", but `--branch`
   only sets the state key: the run reviewed the checkout. For a branch the
   clone had not fetched, that was an empty range and a clean-looking
