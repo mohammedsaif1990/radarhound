@@ -69,6 +69,10 @@ change behaviour.
   listed only when its first folder, from the repository root or from the
   doc's own folder, is a repository folder: one at head, one the change
   renamed or removed, or a near miss of one (a typo) (#224).
+- "Paths cited in changed docs that do not exist" listed an absolute path
+  cited with systemd's optional-file prefix, as in
+  `EnvironmentFile=-/etc/app/alert.env`, as the path `-/etc/app/alert.env`.
+  Such a path is no longer cited (#242).
 
 - Findings and question verdicts cite learned-lesson ids ("the L29
   class") that the report never explained. A report that cites lesson ids
