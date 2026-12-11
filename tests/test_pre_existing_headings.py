@@ -68,6 +68,15 @@ class PreExistingHeadingsTest(unittest.TestCase):
             "Old critical", "Old major", "Old minor one", "Old minor two")]
         self.assertEqual(order, sorted(order))
 
+    def test_an_unknown_pre_existing_severity_trails_last(self):
+        text = _render([
+            _finding("Odd one", "code", "pre-existing", "Info"),
+            _finding("Old minor", "code", "pre-existing", "Minor"),
+        ])
+        pre = _section(text, "## Pre-existing (not from this change)",
+                       "## Tests and docs")
+        self.assertLess(pre.index("Old minor"), pre.index("Odd one"))
+
     def test_an_introduced_test_finding_stays_under_major(self):
         text = _render([
             _finding("New test never asserts", "test", "introduced", "Major"),
