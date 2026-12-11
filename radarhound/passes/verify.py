@@ -298,7 +298,7 @@ def _norm_unread(value):
         if len(text) >= 400:
             too_long += 1
             continue
-        if _PLACEHOLDER_RE.match(text):
+        if _is_placeholder(text):
             placeholders += 1
             continue
         out.append(text)
@@ -320,8 +320,20 @@ _PLACEHOLDER_RE = re.compile(
     # bracketed note: "null-safety.ts", "none/x.go" and "NA.go" are paths
     # (#214 review, #216).
     r"^\s*(none|null|nil|nothing|unknown|n\s*[./]?\s*a\.?|-+)"
-    r"\s*(\s[-:]\s.*|:\s.*|\(.*\))?$",
+    r"\s*(\s[-:]\s.*|:\s.*|\((?:.*\)|[^)]*))?$",
     re.IGNORECASE)
+# A file in a placeholder's note: "none (except a.go)" names one unread.
+_NOTE_PATH_RE = re.compile(r"/|[\w-]\.[A-Za-z][A-Za-z0-9]{0,7}(?![\w.])")
+
+
+def _is_placeholder(text):
+    """Whether ``text`` means "nothing unread": a placeholder whose note,
+    if any, names no file ("N/A (a.go truncated)" names one) (#234
+    review)."""
+    match = _PLACEHOLDER_RE.match(text)
+    if not match:
+        return False
+    return not _NOTE_PATH_RE.search(match.group(2) or "")
 
 
 def _verdict_lines(text):
