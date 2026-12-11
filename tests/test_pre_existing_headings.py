@@ -54,6 +54,29 @@ class PreExistingHeadingsTest(unittest.TestCase):
         self.assertIn("- Major: Old cleanup leak (tests/test_app.py:7)", pre)
         self.assertIn("- Major: Old code bug (app.py:7)", pre)
 
+    def test_pre_existing_findings_are_ranked_by_severity(self):
+        # #230: the one Major came after two Minor ones.
+        text = _render([
+            _finding("Old minor one", "code", "pre-existing", "Minor"),
+            _finding("Old minor two", "code", "pre-existing", "Minor"),
+            _finding("Old major", "code", "pre-existing", "Major"),
+            _finding("Old critical", "code", "pre-existing", "Critical"),
+        ])
+        pre = _section(text, "## Pre-existing (not from this change)",
+                       "## Tests and docs")
+        order = [pre.index(title) for title in (
+            "Old critical", "Old major", "Old minor one", "Old minor two")]
+        self.assertEqual(order, sorted(order))
+
+    def test_an_unknown_pre_existing_severity_trails_last(self):
+        text = _render([
+            _finding("Odd one", "code", "pre-existing", "Info"),
+            _finding("Old minor", "code", "pre-existing", "Minor"),
+        ])
+        pre = _section(text, "## Pre-existing (not from this change)",
+                       "## Tests and docs")
+        self.assertLess(pre.index("Old minor"), pre.index("Odd one"))
+
     def test_an_introduced_test_finding_stays_under_major(self):
         text = _render([
             _finding("New test never asserts", "test", "introduced", "Major"),
