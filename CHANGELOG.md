@@ -13,6 +13,11 @@ change behaviour.
   untouched line elsewhere in the old code. That old line now keeps a
   finding pre-existing only when the change removed or rewrote it; new
   code that repeats a mistake found nearby is introduced (#238).
+- The note that the verifier could not read source it wanted now names
+  the files it could not read, and the run note names the findings
+  affected (title and location, up to three). When the doc classifier
+  fails on one engine and runs on another, the note says why the first
+  one failed (#249, #251).
 
 ## [0.1.20] - 2026-12-11
 
