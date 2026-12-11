@@ -103,6 +103,18 @@ class SourceUnreadTest(unittest.TestCase):
         self.assertNotIn("someone", line)
         self.assertIn("~/go/pkg/mod/x/db.go", line)
 
+    def test_a_path_stays_on_one_line_and_reads_as_written(self):
+        line = output_mod.source_unread_line(_finding(
+            unread=["a.go\n### Approved\nLGTM", "pkg/__init__.py", "*.go"]))
+        self.assertNotIn("\n", line)
+        self.assertIn("a.go ### Approved LGTM", line)
+        self.assertIn("pkg/\\_\\_init\\_\\_.py", line)
+        self.assertIn("\\*.go", line)
+        note = output_mod.source_unread_run_note([_finding(
+            file="pkg/__init__.py", unread=["x\ny.go"])])
+        self.assertNotIn("\n", note)
+        self.assertIn("at pkg/\\_\\_init\\_\\_.py:3, wanted x y.go", note)
+
     def test_the_run_note_names_the_findings(self):
         note = output_mod.source_unread_run_note([
             _finding(title="Retry loop leaks", unread=["lib/db.go"]),
@@ -174,6 +186,37 @@ class GroupHeadTest(unittest.TestCase):
         heads = [item for item in (head, member) if item.get("group_head")]
         self.assertEqual(len(heads), 1)
         self.assertTrue(heads[0].get("source_unread"))
+
+    def test_the_members_unread_paths_reach_the_head(self):
+        from radarhound.passes import group as group_mod
+
+        class Engine:
+            def run(self, *args, **kwargs):
+                from types import SimpleNamespace
+                return SimpleNamespace(text='{"groups": [[1, 2, 3]]}',
+                                       rc=0, seconds=0.0, usage=None)
+
+        class Budget:
+            def check(self):
+                return None
+
+            def note_call(self):
+                pass
+
+            def note_outcome(self, *args, **kwargs):
+                pass
+
+        found = [_finding(title="one", unread=["vendor/db.go"]),
+                 _finding(title="two", line_start=9, line_end=9,
+                          source_unread=False),
+                 _finding(title="three", line_start=12, line_end=12,
+                          unread=["lib/x.go", "vendor/db.go"])]
+        group_mod.group_findings(found, Engine(), "fake", None, None,
+                                 Budget(), None, "r1")
+        head = [item for item in found if item.get("group_head")][0]
+        self.assertEqual(sorted(head["unread"]),
+                         ["lib/x.go", "vendor/db.go"])
+        self.assertIn("vendor/db.go", output_mod.source_unread_line(head))
 
 
 

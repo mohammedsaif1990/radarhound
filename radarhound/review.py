@@ -3364,11 +3364,6 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             base_sha=scope.base_sha,
         )
         calls.extend(verify_calls)
-        # #207: say so once for the run, not only on each finding;
-        # #251: name the findings and what the verifier wanted.
-        _unread = output_mod.source_unread_run_note(kept)
-        if _unread:
-            _engine_notes.append(_unread)
         findings_mod.correct_origins(
             kept, scope, diff_text_by_file,
             base_lines=findings_mod.base_line_counter(
@@ -3593,6 +3588,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             _engine_notes.append(
                 "hunt calls failed on %s; %s answered those"
                 % (hunt_name, ", ".join(_hunt_others)))
+    # #207: say so once for the run, not only on each finding; #251:
+    # name the findings and what the verifier wanted, from the findings
+    # the report lists (not those dropped or moved out after verify).
+    _unread = output_mod.source_unread_run_note(payload.get("findings"))
+    if _unread:
+        _engine_notes.append(_unread)
     _add_classifier_note(_engine_notes)
     if _engine_notes:
         payload["engine_notes"] = list(_engine_notes)
@@ -4212,11 +4213,6 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             base_sha=base_sha,
         )
         calls.extend(verify_calls)
-        # #207: say so once for the run, not only on each finding;
-        # #251: name the findings and what the verifier wanted.
-        _unread = output_mod.source_unread_run_note(kept)
-        if _unread:
-            _eval_notes.append(_unread)
         findings_mod.correct_origins(
             kept, scope, diff_text_by_file,
             base_lines=findings_mod.base_line_counter(
@@ -4279,6 +4275,12 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
         history_dropped=history_dropped,
         **_budget_payload_kwargs(cfg),
     )
+    # #207: say so once for the run, not only on each finding; #251:
+    # name the findings and what the verifier wanted, from the findings
+    # the report lists (not those dropped or moved out after verify).
+    _unread = output_mod.source_unread_run_note(payload.get("findings"))
+    if _unread:
+        _eval_notes.append(_unread)
     _add_classifier_note(_eval_notes)
     if _eval_notes:
         payload["engine_notes"] = list(_eval_notes)

@@ -150,6 +150,17 @@ def _group_members(payload, head):
             and not item.get("group_head")]
 
 
+def _note_path(path):
+    """A path for a one-line Markdown note (#251): whitespace runs (a
+    newline too) become one space, secrets and the home folder are
+    masked, and ``_`` and ``*`` are escaped, so ``__init__.py`` is not
+    read as bold."""
+    from .engines import _scrub
+
+    text = _scrub(" ".join(str(path or "").split()))
+    return text.replace("_", "\\_").replace("*", "\\*")
+
+
 def _unread_paths(finding, most=3):
     """What the verifier says it could not read, masked for a posted
     comment (#251): up to ``most`` paths and "N more", or "" when it named
@@ -157,9 +168,7 @@ def _unread_paths(finding, most=3):
     paths = finding.get("unread") if isinstance(finding, dict) else None
     if not isinstance(paths, list):
         return ""
-    from .engines import _scrub
-
-    names = [_scrub(path) for path in paths if str(path or "").strip()]
+    names = [_note_path(path) for path in paths if str(path or "").strip()]
     if not names:
         return ""
     text = ", ".join(names[:most])
@@ -183,7 +192,8 @@ def source_unread_line(finding):
 def source_unread_run_note(findings, most=3):
     """The run note for checked findings whose verifier could not read
     source it wanted (#207), naming them and what it wanted (#251), or
-    None."""
+    None. Give it the findings the report lists (the payload's), so it
+    never names one a later step dropped or moved out."""
     from .engines import _scrub
 
     hit = [item for item in (findings or [])
@@ -199,7 +209,7 @@ def source_unread_run_note(findings, most=3):
         if item.get("line_start"):
             where = "%s:%s" % (where, item.get("line_start"))
         named.append('"%s" at %s, wanted %s' % (
-            title or "untitled", _scrub(where),
+            title or "untitled", _note_path(where),
             _unread_paths(item, 2) or "a dependency"))
     if len(hit) > most:
         named.append("%d more" % (len(hit) - most))
