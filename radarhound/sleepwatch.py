@@ -87,6 +87,10 @@ class SleepWatch:
                     return
             self._last = now
 
+    def clock(self):
+        """The watcher's clock reading, in seconds; it counts sleep."""
+        return self._clock()
+
     def slept_seconds(self):
         """Seconds the process did not run so far.
 

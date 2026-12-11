@@ -88,7 +88,7 @@ class Budget:
     """
 
     def __init__(self, max_calls, max_minutes, started=None,
-                 fail_streak_limit=0, slept=None):
+                 fail_streak_limit=0, slept=None, clock=None):
         try:
             self.max_calls = int(max_calls)
         except (TypeError, ValueError):
@@ -107,6 +107,12 @@ class Budget:
         # review.
         self._slept = slept
         self._slept_seen = 0.0
+        # time.monotonic stops while the computer sleeps on Linux and
+        # macOS, so the time slept is counted on ``clock``, one that keeps
+        # running (the sleep watcher's), or it would be taken off twice.
+        self._clock = clock
+        self._mono_at_init = time.monotonic()
+        self._clock_at_init = self._read_clock()
         self.calls_made = 0
         self.hit = None
         self.fail_streak = 0
@@ -120,10 +126,27 @@ class Budget:
         except Exception:
             return 0.0
 
+    def _read_clock(self):
+        if self._clock is None:
+            return None
+        try:
+            return float(self._clock())
+        except Exception:
+            return None
+
     def elapsed_minutes(self):
         """Minutes of running time spent, not counting time asleep."""
-        return max(0.0, time.monotonic() - self.started
-                   - self._slept_seconds()) / 60.0
+        now = time.monotonic()
+        clock_now = self._read_clock()
+        if self._slept is None or clock_now is None \
+                or self._clock_at_init is None:
+            return max(0.0, now - self.started) / 60.0
+        # Time before this budget was made, on the monotonic clock, plus
+        # time since on the clock that counts sleep, less the time slept.
+        elapsed = ((self._mono_at_init - self.started)
+                   + (clock_now - self._clock_at_init)
+                   - self._slept_seconds())
+        return max(0.0, elapsed) / 60.0
 
     def note_hit(self, reason):
         """Remember the first budget-stop reason."""
