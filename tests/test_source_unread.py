@@ -89,6 +89,41 @@ class SourceUnreadTest(unittest.TestCase):
         self.assertIn("could not read some source",
                       review_mod._finding_md_block(finding))
 
+    def test_the_line_names_what_it_could_not_read(self):
+        line = output_mod.source_unread_line(_finding(
+            unread=["/root/go/pkg/mod/x/db.go", "a/b.go", "c.go", "d.go"]))
+        self.assertIn("(/root/go/pkg/mod/x/db.go, a/b.go, c.go and 1 more)",
+                      line)
+        self.assertIn("a dependency, or a path outside",
+                      output_mod.source_unread_line(_finding()))
+
+    def test_the_line_masks_the_home_folder(self):
+        line = output_mod.source_unread_line(_finding(
+            unread=["/home/someone/go/pkg/mod/x/db.go"]))
+        self.assertNotIn("someone", line)
+        self.assertIn("~/go/pkg/mod/x/db.go", line)
+
+    def test_the_run_note_names_the_findings(self):
+        note = output_mod.source_unread_run_note([
+            _finding(title="Retry loop leaks", unread=["lib/db.go"]),
+            _finding(source_unread=False, title="other"),
+        ])
+        self.assertIn("for 1 checked finding (", note)
+        self.assertIn('"Retry loop leaks" at a.go:3, wanted lib/db.go', note)
+        self.assertIn("that verdict rests partly on memory", note)
+        self.assertNotIn("other", note)
+        self.assertIsNone(output_mod.source_unread_run_note(
+            [_finding(source_unread=False)]))
+        self.assertIsNone(output_mod.source_unread_run_note(None))
+
+    def test_the_run_note_lists_three_and_counts_the_rest(self):
+        note = output_mod.source_unread_run_note(
+            [_finding(title="t%d" % n) for n in range(5)])
+        self.assertIn("for 5 checked findings (", note)
+        self.assertIn('"t2" at a.go:3, wanted a dependency; 2 more)', note)
+        self.assertNotIn('"t3"', note)
+        self.assertIn("those verdicts rest", note)
+
     def test_the_markdown_report_shows_it(self):
         from tests.test_pre_existing_headings import _render
 

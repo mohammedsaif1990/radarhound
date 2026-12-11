@@ -38,6 +38,10 @@ LAST_STATUS = None
 #: and what it cost, for an ``Engine note:`` line (#45); else None.
 LAST_NOTE = None
 
+#: Why the classifier did not finish, in a few words, for the note that
+#: names the engine that took over (#251); else None.
+LAST_WHY = None
+
 
 def _docs_word(count):
     return "%d doc%s" % (count, "" if count == 1 else "s")
@@ -557,9 +561,10 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
     ``changed_by_path`` (``{path: (added lines, removed lines)}``) lets a doc
     whose changes are all in another changed doc be reviewed once (#165).
     """
-    global LAST_STATUS, LAST_NOTE
+    global LAST_STATUS, LAST_NOTE, LAST_WHY
     LAST_STATUS = None
     LAST_NOTE = None
+    LAST_WHY = None
     from . import calllog as calllog_mod
 
     mode = getattr(cfg, "review_docs", "auto") or "auto"
@@ -635,6 +640,7 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
         except Exception:
             getter_name = "claude"
         LAST_STATUS = (getter_name, "failed")
+        LAST_WHY = "could not start"
         LAST_NOTE = _cost_note(getter_name, "could not start", verdicts)
         return verdicts
     try:
@@ -667,6 +673,7 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
                          "(engine %s)" % engine_name),
                 )
             LAST_STATUS = (engine_name, "skipped")
+            LAST_WHY = "its last 3 calls failed"
             LAST_NOTE = _cost_note(
                 engine_name,
                 "was skipped because its last 3 calls failed (run `rh "
@@ -791,6 +798,7 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
             )
     LAST_STATUS = (engine_name, classifier_status)
     if classifier_status == "failed":
+        LAST_WHY = failure_kind
         LAST_NOTE = _cost_note(
             engine_name, "failed (%s; run `rh canary %s` to check it; the "
             "call is in .radarhound/calls.jsonl)" % (
