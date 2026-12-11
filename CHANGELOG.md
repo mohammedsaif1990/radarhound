@@ -25,6 +25,12 @@ change behaviour.
   says how to review the named branch (`--head <remote>/<name>`, fetched
   first) or keep the checkout under that key (`--head HEAD`). A detached
   checkout, as in CI, keeps the key as given (#227).
+- The refusal for a base behind the checkout's upstream named the same
+  ref on both sides ("origin/main is 1 commits behind origin/main"). It
+  now says the base is the clone's copy of the checkout's branch, that the
+  branch is behind its own upstream, and gives the command to run there:
+  `git pull --ff-only` where the branch is checked out (in that checkout
+  or another worktree of it), else a fetch into the branch (#225).
 
 - "Paths cited in changed docs that do not exist" listed a runtime or
   example path a doc describes (a file the app writes under a folder named
