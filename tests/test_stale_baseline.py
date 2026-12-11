@@ -51,6 +51,21 @@ class StaleBaselineTest(unittest.TestCase):
         self.assertEqual([f.path for f in scope.files], ["h.py"])
         self.assertEqual(scope.baseline_note, "")
 
+    def test_the_wide_range_check_skips_a_review_in_the_base(self):
+        import json
+        from radarhound.review import _find_latest_reviewed_ancestor
+        reviews = self.repo / ".radarhound" / "reviews"
+        reviews.mkdir(parents=True)
+        (reviews / "r1.json").write_text(json.dumps(
+            {"id": "r1", "head_sha": self.old_head, "branch": "feat"}),
+            encoding="utf-8")
+        head = _git(self.repo, "rev-parse", "feat").strip()
+        self.assertIsNone(_find_latest_reviewed_ancestor(
+            self.repo, head, self.main, "feat"))
+        # Without the merge-base it is still found (the old behaviour).
+        self.assertEqual(_find_latest_reviewed_ancestor(
+            self.repo, head, None, "feat"), (self.old_head, "r1"))
+
     def test_the_note_reaches_the_report(self):
         _chdir_init(self.repo)
         _write_config_canary(self.repo)

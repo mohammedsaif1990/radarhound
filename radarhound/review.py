@@ -444,6 +444,7 @@ def _find_latest_reviewed_ancestor(root, head_sha, base_sha=None, key=None):
     there is none.
     """
     from . import gitutil
+    from . import scope as scope_mod
 
     reviews_dir = Path(root) / ".radarhound" / "reviews"
     try:
@@ -462,6 +463,11 @@ def _find_latest_reviewed_ancestor(root, head_sha, base_sha=None, key=None):
         if not candidate or not rid or candidate == head_sha:
             continue
         if base_sha and candidate == base_sha:
+            continue
+        if base_sha and scope_mod.baseline_in_base(
+                root, candidate, base_sha, head_sha):
+            # A reused branch name: that review's head is in the base,
+            # and `--base <it>` would review base commits (#66).
             continue
         other_key = data.get("branch")
         if key and other_key and other_key != key:
