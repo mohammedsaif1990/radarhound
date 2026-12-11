@@ -4,13 +4,14 @@ Model-free: every changed document, prose or decision, is read for
 repository paths on the lines this change adds, and each path is looked up
 in the head commit's tree. A path that is not there is listed in the
 report, so a doc that names hundreds of files is not passed over silently.
-A path whose first folder is not a folder at head is not listed: it is most
-likely a runtime or example path a doc describes, not a repository path
-(#224).
+A path whose first folder is not a folder at head or at the base, and is not
+one letter or two off one, is not listed: it is most likely a runtime or
+example path a doc describes, not a repository path (#224).
 """
 
 from __future__ import annotations
 
+import difflib
 import re
 import subprocess
 
@@ -67,7 +68,7 @@ def cited_paths(text):
 
 
 def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
-                 ignored=None):
+                 ignored=None, base_folders=None):
     """``([{"doc", "line", "ref"}], total)`` for cited paths not in the
     head tree: the first ``limit`` entries and how many there were in all.
 
@@ -75,8 +76,10 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
     path is resolved from the repository root and from the doc's own
     folder; it exists when either names a file or a folder at head. It is
     listed only when, from the root or the doc's folder, its first folder
-    is a folder at head: ``data/cache/run.json`` with no ``data/`` folder
-    is a runtime or example path, not a repository path (#224).
+    is a repository folder: one at head, one in ``base_folders`` (a folder
+    the change renamed or removed), or a near miss of a folder beside it
+    (a typo). ``data/cache/run.json`` with none of these is a runtime or
+    example path, not a repository path (#224).
     ``ignored(paths)`` returns the ones git ignores (runtime or generated
     files a doc may rightly name); those are not listed.
     """
@@ -93,7 +96,8 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
                 anchors = [_anchor("", ref)]
                 if doc_dir:
                     anchors.append(_anchor(doc_dir, ref))
-                if not any(a == "" or a in folders for a in anchors):
+                if not any(_is_repo_folder(a, folders, base_folders)
+                           for a in anchors):
                     continue
                 pending.append(({"doc": doc, "line": line_no, "ref": ref},
                                 candidates))
@@ -104,6 +108,18 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
                    if not any(c in skip for c in cands)]
     entries = [entry for entry, _cands in pending]
     return entries[:limit], len(entries)
+
+
+def _is_repo_folder(anchor, folders, base_folders):
+    """Whether ``anchor`` is the root, a folder at head or at the base,
+    or a near miss of a folder beside it at head ("radarhoud" for
+    "radarhound")."""
+    if anchor == "" or anchor in folders or anchor in (base_folders or ()):
+        return True
+    parent, _sep, name = anchor.rpartition("/")
+    siblings = [f.rpartition("/")[2] for f in folders
+                if f.rpartition("/")[0] == parent]
+    return bool(difflib.get_close_matches(name, siblings, n=1, cutoff=0.8))
 
 
 def _anchor(folder, ref):
@@ -153,9 +169,10 @@ def git_ignored(root):
     return ignored
 
 
-def find(root, head_sha, doc_paths, diff_text_by_file):
+def find(root, head_sha, doc_paths, diff_text_by_file, base_sha=None):
     """``(entries, total)`` of missing cited paths for the changed
-    ``doc_paths``. Never raises: a failure returns ``([], 0)``."""
+    ``doc_paths``; ``base_sha``'s folders count as repository folders too.
+    Never raises: a failure returns ``([], 0)``."""
     from . import findings as findings_mod
 
     try:
@@ -168,7 +185,14 @@ def find(root, head_sha, doc_paths, diff_text_by_file):
         if not added_by_doc:
             return [], 0
         files, folders = head_tree(root, head_sha)
+        base_folders = set()
+        if base_sha:
+            try:
+                base_folders = head_tree(root, base_sha)[1]
+            except Exception:
+                base_folders = set()
         return missing_refs(added_by_doc, files, folders,
-                            ignored=git_ignored(root))
+                            ignored=git_ignored(root),
+                            base_folders=base_folders)
     except Exception:
         return [], 0

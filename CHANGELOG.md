@@ -30,7 +30,8 @@ change behaviour.
   example path a doc describes (a file the app writes under a folder named
   only in the prose) as a missing repository path. A cited path is now
   listed only when its first folder, from the repository root or from the
-  doc's own folder, is a folder at head (#224).
+  doc's own folder, is a repository folder: one at head, one the change
+  renamed or removed, or a near miss of one (a typo) (#224).
 
 ## [0.1.19] - 2026-12-09
 

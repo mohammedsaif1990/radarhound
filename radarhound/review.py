@@ -2797,7 +2797,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         root, scope.head_sha,
         [item.path for item in scope.files
          if router_mod.is_docs_file(item.path, cfg)],
-        diff_text_by_file)
+        diff_text_by_file, base_sha=scope.range_from)
 
     verdict = "review" if decision.review else "skip"
     if dry_run:

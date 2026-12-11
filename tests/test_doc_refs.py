@@ -87,6 +87,16 @@ class CitedPathsTest(unittest.TestCase):
             docrefs_mod.missing_refs(added, set(), folders),
             ([{"doc": "docs/a.md", "line": 1, "ref": "guide/gone.md"}], 1))
 
+    def test_a_typo_or_a_base_folder_is_still_listed(self):
+        # #232 review: a mistyped top folder, or one the change renamed or
+        # removed, is a stale citation, not a runtime path.
+        folders = {"radarhound", "src"}
+        added = {"a.md": {1: "radarhoud/cli.py, lib/x.py, data/run.json"}}
+        self.assertEqual(
+            [e["ref"] for e in docrefs_mod.missing_refs(
+                added, set(), folders, base_folders={"lib"})[0]],
+            ["radarhoud/cli.py", "lib/x.py"])
+
 
 class FindInRepoTest(unittest.TestCase):
     def test_only_added_lines_and_only_missing_paths(self):
@@ -115,6 +125,32 @@ class FindInRepoTest(unittest.TestCase):
         # Ignored (build/) and non-ASCII (docs/caf\u00e9.md) are not listed.
         self.assertEqual(found, ([{"doc": "LIST.md", "line": 3,
                                    "ref": "src/b.py"}], 1))
+
+    def test_a_folder_the_change_renamed_is_still_listed(self):
+        repo = Path(tempfile.mkdtemp(prefix="rh-test-docrefs-"))
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        _git(repo, "init", "-q")
+        _git(repo, "config", "user.email", "t@example.com")
+        _git(repo, "config", "user.name", "t")
+        (repo / "lib").mkdir()
+        (repo / "lib" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        (repo / "README.md").write_text("intro\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "base")
+        base = _git(repo, "rev-parse", "HEAD").strip()
+        _git(repo, "mv", "lib", "src")
+        with open(repo / "README.md", "a", encoding="utf-8") as handle:
+            handle.write("see lib/x.py; the app writes data/run.json\n")
+        _git(repo, "commit", "-qam", "head")
+        head = _git(repo, "rev-parse", "HEAD").strip()
+        diff = _git(repo, "diff", "%s..%s" % (base, head), "--", "README.md")
+        self.assertEqual(
+            docrefs_mod.find(repo, head, ["README.md"], {"README.md": diff},
+                             base_sha=base),
+            ([{"doc": "README.md", "line": 2, "ref": "lib/x.py"}], 1))
+        self.assertEqual(
+            docrefs_mod.find(repo, head, ["README.md"], {"README.md": diff}),
+            ([], 0))
 
     def test_a_git_failure_returns_nothing(self):
         self.assertEqual(docrefs_mod.find(
