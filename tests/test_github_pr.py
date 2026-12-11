@@ -287,6 +287,43 @@ class PullRequestReviewTest(unittest.TestCase):
         self.assertIn("No findings", client.comments[0]["body"])
         self.assertEqual(client.comments[1]["body"], second)
 
+    def test_a_failed_latest_push_post_is_posted_by_the_next_run(self):
+        # #27: the state moved on, so the next run has nothing new; it
+        # posts the pending review all the same.
+        class Flaky(FakeGh):
+            down = False
+
+            def api(self, path, method="GET", fields=None):
+                if method != "GET" and self.down:
+                    raise github_mod.GhError("HTTP 502")
+                return super().api(path, method, fields)
+
+        client = Flaky(self._pr())
+        self._review(client, post=True)
+        self._push("more.py", "y = 2")
+        client.pr_data = self._pr()
+        client.down = True
+        info, _err = self._review(client, post=True, scope_choice="latest")
+        self.assertIn("HTTP 502", info["post_error"])
+        pending = self.repo / ".radarhound" / "post-pending.json"
+        self.assertEqual(json.loads(pending.read_text(encoding="utf-8")),
+                         {"acme/widget#7": [Path(info["json"]).name]})
+        self.assertEqual(len(client.comments), 1)
+        client.down = False
+        _info, err = self._review(client, post=True, scope_choice="latest")
+        self.assertEqual(len(client.comments), 2)
+        self.assertIn("whose post failed before", err)
+        self.assertFalse(pending.exists())
+
+    def test_a_dry_run_does_not_post_pending_reviews(self):
+        client = FakeGh(self._pr())
+        self._review(client, post=True)
+        (self.repo / ".radarhound" / "post-pending.json").write_text(
+            json.dumps({"acme/widget#7": ["nope.json"]}), encoding="utf-8")
+        self._review(client, post=True, dry_run=True)
+        self.assertTrue(
+            (self.repo / ".radarhound" / "post-pending.json").exists())
+
     def test_a_saved_latest_push_review_is_not_posted_twice(self):
         # If the state write after the post is lost, the next run finds
         # the same range already reviewed. It must not add a copy.
