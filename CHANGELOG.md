@@ -18,6 +18,10 @@ change behaviour.
   same file, and the report says it was moved. It was marked unsure, with
   a warning about the citation, even when the verifier had found the right
   line (#248).
+- `rh feedback` now says which lesson a warning is about and which
+  findings it was learned from, e.g. lesson L1 ("Hold the lock.", learned
+  from finding 1a2b...) was saved without the file pattern. It named
+  neither, so a dropped or unscoped lesson could not be traced (#253).
 
 ## [0.1.20] - 2026-12-11
 
