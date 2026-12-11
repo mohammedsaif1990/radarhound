@@ -26,6 +26,12 @@ change behaviour.
   first) or keep the checkout under that key (`--head HEAD`). A detached
   checkout, as in CI, keeps the key as given (#227).
 
+- The verifier's "unread" field read "N.A", "NA" and "N/A (note)" as file
+  paths, and an entry of 400 or more characters, dropped as prose, still
+  counted as an answer, so the verifier's own words were not read for an
+  unread file. Those spellings are now placeholders, and a field holding
+  only over-long text reads as missing (#216).
+
 ## [0.1.19] - 2026-12-09
 
 ### Fixed
