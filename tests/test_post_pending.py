@@ -74,7 +74,7 @@ class PostPendingTest(unittest.TestCase):
         self.assertEqual(self._pending(), {"acme/widget#7": ["r1.json"]})
         client = _Client()
         n, err = self._retry(client)
-        self.assertEqual(n, 1)
+        self.assertEqual(n, 0)
         self.assertEqual(len(client.posts), 1)
         self.assertIn("r1", err)
         self.assertIsNone(self._pending())
@@ -85,11 +85,12 @@ class PostPendingTest(unittest.TestCase):
         self._mark(self._save("r1", "a" * 40))
         self._mark(self._save("r2", "b" * 40))
         client = _Client(fail=1)
-        self.assertEqual(self._retry(client)[0], 0)
+        self.assertEqual(self._retry(client)[0], 2)
         self.assertEqual(self._pending(),
                          {"acme/widget#7": ["r1.json", "r2.json"]})
         n, _ = self._retry(client)
-        self.assertEqual(n, 2)
+        self.assertEqual(n, 0)
+        self.assertEqual(len(client.posts), 2)
         self.assertIn("bug r1", client.posts[0])
         self.assertIn("bug r2", client.posts[1])
         self.assertIsNone(self._pending())
@@ -109,6 +110,31 @@ class PostPendingTest(unittest.TestCase):
                 self.root, _Client(), "acme/widget", 8)
         self.assertEqual(n, 0)
         self.assertEqual(self._pending(), {"acme/widget#7": ["r1.json"]})
+
+    def test_bad_names_and_values_are_dropped(self):
+        self._save("r1", "a" * 40)
+        (self.root / ".radarhound" / "post-pending.json").write_text(
+            json.dumps({"acme/widget#7": ["../../x.json", "r1.json", 5],
+                        "acme/widget#8": "r1.json"}), encoding="utf-8")
+        client = _Client()
+        self.assertEqual(self._retry(client)[0], 0)
+        self.assertEqual(len(client.posts), 1)
+        self.assertEqual(self._pending(), {"acme/widget#8": "r1.json"})
+        with redirect_stderr(io.StringIO()):
+            left = review_mod._retry_pending_posts(
+                self.root, client, "acme/widget", 8)
+        self.assertEqual(left, 0)
+        self.assertEqual(len(client.posts), 1)
+        self.assertIsNone(self._pending())
+
+    def test_the_key_ignores_the_repo_case(self):
+        self._save("r1", "a" * 40)
+        with redirect_stderr(io.StringIO()):
+            review_mod._mark_post_pending(
+                self.root, "Acme/Widget", 7, self.reviews / "r1.json")
+        client = _Client()
+        self._retry(client)
+        self.assertEqual(len(client.posts), 1)
 
     def test_a_broken_pending_file_reads_as_empty(self):
         (self.root / ".radarhound" / "post-pending.json").write_text(
