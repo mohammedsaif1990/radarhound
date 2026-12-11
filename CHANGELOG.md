@@ -22,7 +22,9 @@ change behaviour.
   `rh feedback`, or an earlier pairing). It now only records the pairing.
   A distillation that ran while `rh feedback` recorded verdicts wrote back
   the list it had read at the start and dropped them; it now re-reads the
-  file and sets only its own `distilled` flags (#74).
+  file and sets only its own `distilled` flags. Lesson counts recorded
+  meanwhile (an accept, a decline, a review's use) are added to its own
+  before it saves the lessons (#74).
 - In a clone used only for reviews, the base set in config (no `--base`)
   went stale on every push and each run stopped with "local main is N
   commits behind origin/main". When the local base has no commits of its

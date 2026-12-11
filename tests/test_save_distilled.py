@@ -46,5 +46,24 @@ class SaveDistilledTest(unittest.TestCase):
                          [False, True])
 
 
+class MergeCountersTest(unittest.TestCase):
+    def test_counts_recorded_meanwhile_are_added(self):
+        from radarhound import lessons as lessons_mod
+        start_list = [{"id": "L1", "hits": 2, "accepted": 1},
+                      {"id": "L2", "hits": 0}]
+        start = lessons_mod.counters(start_list)
+        # The distillation's own list: L1 strengthened, L3 added.
+        mine = [{"id": "L1", "hits": 2, "accepted": 2},
+                {"id": "L2", "hits": 0}, {"id": "L3", "hits": 0}]
+        # On disk meanwhile: L1 accepted once more, L2 used by a review,
+        # L3 written by someone else under the same id.
+        disk = [{"id": "L1", "hits": 2, "accepted": 2},
+                {"id": "L2", "hits": 1}, {"id": "L3", "hits": 7}]
+        lessons_mod.merge_counters(mine, start, disk)
+        self.assertEqual(mine[0]["accepted"], 3)
+        self.assertEqual(mine[1]["hits"], 1)
+        self.assertEqual(mine[2]["hits"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

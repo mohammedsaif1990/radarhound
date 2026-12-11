@@ -486,6 +486,7 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
     items = feedback_mod.load_feedback(root, memory_dir)
     pending = [item for item in items if not item.get("distilled", False)]
     lessons = lessons_mod.load_lessons(root, memory_dir)
+    start_counts = lessons_mod.counters(lessons)
     total_added = total_strengthened = total_edited = total_skipped = 0
     total_dropped = 0
     dropped_by_reason = {}
@@ -561,6 +562,8 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
     feedback_mod.save_distilled(root, items, memory_dir)
+    lessons_mod.merge_counters(
+        lessons, start_counts, lessons_mod.load_lessons(root, memory_dir))
     lessons_mod.check_retirement(lessons)
     lessons_mod.save_and_regenerate(root, lessons, memory_dir)
     if dropped_by_reason:
