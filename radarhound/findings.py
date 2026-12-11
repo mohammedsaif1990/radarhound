@@ -224,6 +224,26 @@ def _removed_line_numbers(diff_text):
     return removed
 
 
+def _added_line_numbers(diff_text):
+    """New-side numbers of the lines a unified diff adds."""
+    added = set()
+    line_no = None
+    for line in str(diff_text or "").split("\n"):
+        line = line[:-1] if line.endswith("\r") else line
+        if line.startswith("@@"):
+            match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)", line)
+            line_no = int(match.group(1)) if match else None
+            continue
+        if line_no is None or line.startswith("\\"):
+            continue
+        if line.startswith("+"):
+            added.add(line_no)
+            line_no += 1
+        elif not line.startswith("-"):
+            line_no += 1
+    return added
+
+
 def _parse_base(base):
     """``(path, first, last)`` of a base ("path:N" or "path:N-M"), or
     None when its line part is not numbers."""
@@ -934,7 +954,7 @@ def _cite_path(text):
     return path
 
 
-def flag_bad_citations(findings, snapshot_dir):
+def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
     """Give each finding ``bad_cites``: every ``path:line`` it cites (its
     location, evidence, body, reason) whose line is past the end of that
     file in the reviewed tree, as ``"path:N (the file has M lines)"``
@@ -942,8 +962,14 @@ def flag_bad_citations(findings, snapshot_dir):
     path that is not a regular file inside the tree (``..``, a symlink, a
     URL) is left alone. A bare file name is the finding's own file, or
     the one file of that name in the tree (#150); a name two files share
-    is left alone. Returns the number of findings flagged."""
+    is left alone. ``diff_text_by_file`` (``{path: unified diff}``) lets a
+    finding whose own line is past the end move to the verifier's cause
+    when that is a line the change added (#248). Returns the number of
+    findings flagged."""
     counts = {}
+    added_by_path = {}
+    for diff_path, diff_text in (diff_text_by_file or {}).items():
+        added_by_path[_norm_path(diff_path)] = _added_line_numbers(diff_text)
     try:
         root = os.path.realpath(str(snapshot_dir))
     except (OSError, ValueError):
@@ -1034,13 +1060,14 @@ def flag_bad_citations(findings, snapshot_dir):
             finding["bad_cites"] = bad
             flagged += 1
             _drop_bad_evidence(finding, file_path, line_count,
-                               resolve_bare)
+                               resolve_bare, added_by_path)
         else:
             finding.pop("bad_cites", None)
     return flagged
 
 
-def _drop_bad_evidence(finding, file_path, line_count, resolve_bare):
+def _drop_bad_evidence(finding, file_path, line_count, resolve_bare,
+                       added_by_path=None):
     """Act on cites past the end of their file (#105): an Evidence entry
     that cites one is removed (listed in ``evidence_dropped``), and a
     finding whose own location is one becomes UNSURE. The warning line
@@ -1075,6 +1102,10 @@ def _drop_bad_evidence(finding, file_path, line_count, resolve_bare):
     except (TypeError, ValueError):
         start = 0
     if file_path and start and past_end(file_path, start):
+        if _anchor_at_cause(finding, file_path, line_count,
+                            (added_by_path or {}).get(
+                                _norm_path(file_path))):
+            return
         # The finding points at a line that does not exist: it cannot be
         # settled from the code it names.
         finding["verdict"] = "UNSURE"
@@ -1082,6 +1113,49 @@ def _drop_bad_evidence(finding, file_path, line_count, resolve_bare):
         finding["unsure_why"] = (
             "its own location, %s:%d, is past the end of the file (%d "
             "lines)" % (file_path, start, line_count(file_path)))
+
+
+_CAUSE_LINES_RE = re.compile(r"^(.+):(\d+)(?:-(\d+))?$")
+
+
+def _anchor_at_cause(finding, file_path, line_count, added=None):
+    """Move a finding whose own line is past the end of its file to the
+    line the verifier gave as its cause, when that names lines of the same
+    file that exist and that the change added (``added``, new-side line
+    numbers) (#248). A cause on a removed line is in the base file's
+    numbering, not a head line, so the finding stays put. The move is
+    kept in ``anchored_at_cause`` and the own location leaves
+    ``bad_cites``. Returns whether it moved."""
+    match = _CAUSE_LINES_RE.match(_cite_path(finding.get("cause")).strip())
+    if not match or _cite_path(match.group(1)) != file_path:
+        return False
+    first = int(match.group(2))
+    last = int(match.group(3) or first)
+    total = line_count(file_path)
+    if total is None or not 1 <= first <= last <= total:
+        return False
+    if not added or not any(number in added
+                            for number in range(first, last + 1)):
+        return False
+    old = []
+    for key in ("line_start", "line_end"):
+        try:
+            old.append(int(finding.get(key) or 0))
+        except (TypeError, ValueError):
+            pass
+    finding["anchored_at_cause"] = "%s:%d -> %s" % (
+        file_path, old[0] if old else 0,
+        first if first == last else "%d-%d" % (first, last))
+    finding["line_start"] = first
+    finding["line_end"] = last
+    own = {"%s:%d" % (file_path, number) for number in old if number}
+    kept = [item for item in finding.get("bad_cites") or []
+            if str(item).split(" (", 1)[0] not in own]
+    if kept:
+        finding["bad_cites"] = kept
+    else:
+        finding.pop("bad_cites", None)
+    return True
 
 
 def snapshot_lines(snapshot_dir, file_path):

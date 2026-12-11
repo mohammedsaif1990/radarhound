@@ -13,6 +13,11 @@ change behaviour.
   untouched line elsewhere in the old code. That old line now keeps a
   finding pre-existing only when the change removed or rewrote it; new
   code that repeats a mistake found nearby is introduced (#238).
+- A finding whose own line is past the end of its file is anchored at the
+  line the verifier gave as its cause, when that is a real line of the
+  same file, and the report says it was moved. It was marked unsure, with
+  a warning about the citation, even when the verifier had found the right
+  line (#248).
 
 ## [0.1.20] - 2026-12-11
 

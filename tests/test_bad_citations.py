@@ -11,6 +11,14 @@ from radarhound import output as output_mod
 from radarhound import review as review_mod
 
 
+# src/app.py (10 lines in the tree) gained lines 2-6; old line 6 was
+# removed (#248).
+_APP_DIFF = ("--- a/src/app.py\n+++ b/src/app.py\n@@ -1,6 +1,10 @@\n"
+             " one\n+a\n+b\n+c\n+d\n+e\n two\n three\n four\n-gone\n"
+             " five\n")
+_DIFFS = {"src/app.py": _APP_DIFF}
+
+
 def _finding(**extra):
     finding = {
         "severity": "Minor",
@@ -76,6 +84,75 @@ class FlagTest(unittest.TestCase):
         # The finding's own location is still past the end: say so.
         self.assertIn("Check the citation: `src/app.py:808`",
                       output_mod.bad_cites_line(finding))
+
+    def test_a_location_past_the_end_moves_to_the_verifiers_cause(self):
+        # #248: the hunter gave line 855 of a 10-line file; the verifier's
+        # cause names line 6 of the same file.
+        finding = _finding(line_start=855, line_end=855, evidence=[],
+                           body="The out-of-scope line contradicts item 4.",
+                           verdict="CONFIRMED", cause="src/app.py:6")
+        findings_mod.flag_bad_citations([finding], self.tmp, _DIFFS)
+        self.assertEqual(finding["verdict"], "CONFIRMED")
+        self.assertNotIn("unsure", finding)
+        self.assertEqual((finding["line_start"], finding["line_end"]), (6, 6))
+        self.assertEqual(finding["anchored_at_cause"], "src/app.py:855 -> 6")
+        self.assertNotIn("bad_cites", finding)
+        self.assertIsNone(output_mod.bad_cites_line(finding))
+        self.assertEqual(
+            output_mod.relocated_cites_line(finding),
+            "Its own line was past the end of the file; it is shown at the "
+            "verifier's cause (src/app.py:855 -> 6).")
+
+    def test_a_cause_range_moves_and_other_bad_cites_stay(self):
+        finding = _finding(line_start=808, line_end=845,
+                           evidence=["src/lib.py:769"],
+                           cause="./src/app.py:2-4")
+        findings_mod.flag_bad_citations([finding], self.tmp, _DIFFS)
+        self.assertEqual((finding["line_start"], finding["line_end"]), (2, 4))
+        self.assertEqual(finding["anchored_at_cause"],
+                         "src/app.py:808 -> 2-4")
+        self.assertEqual(finding["bad_cites"],
+                         ["src/lib.py:769 (the file has 3 lines)"])
+
+    def test_a_cause_that_cannot_anchor_leaves_it_unsure(self):
+        cases = {
+            "other file": "src/lib.py:2",
+            "past the end too": "src/app.py:40",
+            "backwards": "src/app.py:5-2",
+            "none": "none",
+            "no line": "src/app.py",
+            # A removed line is in base numbering: not a head line.
+            "removed line": "src/app.py:9",
+            "unchanged line": "src/app.py:7-8",
+        }
+        for name, cause in cases.items():
+            finding = _finding(line_start=808, line_end=808, cause=cause,
+                               verdict="CONFIRMED")
+            findings_mod.flag_bad_citations([finding], self.tmp, _DIFFS)
+            self.assertEqual(finding["verdict"], "UNSURE", name)
+            self.assertEqual(finding["line_start"], 808, name)
+            self.assertNotIn("anchored_at_cause", finding, name)
+
+    def test_without_the_diff_the_finding_stays_unsure(self):
+        finding = _finding(line_start=855, line_end=855,
+                           verdict="CONFIRMED", cause="src/app.py:6")
+        findings_mod.flag_bad_citations([finding], self.tmp)
+        self.assertEqual(finding["verdict"], "UNSURE")
+        self.assertNotIn("anchored_at_cause", finding)
+
+    def test_a_line_end_that_is_not_a_number_still_moves(self):
+        finding = _finding(line_start=855, line_end="abc",
+                           verdict="CONFIRMED", cause="src/app.py:6")
+        findings_mod.flag_bad_citations([finding], self.tmp, _DIFFS)
+        self.assertEqual((finding["line_start"], finding["line_end"]), (6, 6))
+        self.assertEqual(finding["anchored_at_cause"], "src/app.py:855 -> 6")
+
+    def test_the_move_is_said_in_the_report(self):
+        finding = _finding(line_start=855, line_end=855, evidence=[],
+                           verdict="CONFIRMED", cause="src/app.py:6")
+        findings_mod.flag_bad_citations([finding], self.tmp, _DIFFS)
+        self.assertIn("shown at the verifier's cause",
+                      review_mod._finding_md_block(finding))
 
     def test_bare_name_evidence_means_the_findings_own_file(self):
         # lib.py is the only file of that name, so it is checked too (#150).
