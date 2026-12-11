@@ -1101,6 +1101,91 @@ def _post_pr_review(client, repo, number, payload, head_sha, quiet=True):
     return url, None
 
 
+_POST_PENDING = "post-pending.json"
+
+
+def _pending_key(repo, number):
+    return "%s#%d" % (repo, number)
+
+
+def _read_pending(root):
+    path = Path(root) / ".radarhound" / _POST_PENDING
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_pending(root, data):
+    path = Path(root) / ".radarhound" / _POST_PENDING
+    data = {key: value for key, value in data.items() if value}
+    try:
+        if not data:
+            if path.exists():
+                path.unlink()
+            return
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _mark_post_pending(root, repo, number, json_path):
+    """Remember a latest-push review whose post failed (#27).
+
+    Its state already moved to the new head, so the next run finds nothing
+    new and would never post it; ``_retry_pending_posts`` does."""
+    data = _read_pending(root)
+    key = _pending_key(repo, number)
+    names = [name for name in data.get(key) or []
+             if isinstance(name, str)]
+    name = Path(json_path).name
+    if name not in names:
+        names.append(name)
+    data[key] = names
+    _write_pending(root, data)
+    print("radarhound: the next --post run for pull request #%d posts it "
+          "first" % number, file=sys.stderr)
+
+
+def _retry_pending_posts(root, client, repo, number, quiet=True):
+    """Post saved latest-push reviews whose post failed earlier (#27),
+    oldest first; stop at the first that fails again. Returns the count
+    posted."""
+    data = _read_pending(root)
+    key = _pending_key(repo, number)
+    names = [name for name in data.get(key) or []
+             if isinstance(name, str)]
+    if not names:
+        return 0
+    reviews = Path(root) / ".radarhound" / "reviews"
+    posted = 0
+    left = list(names)
+    for name in names:
+        try:
+            payload = json.loads((reviews / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            left.remove(name)  # gone or unreadable: nothing to post
+            continue
+        if not isinstance(payload, dict):
+            left.remove(name)
+            continue
+        print("radarhound: posting review %s, whose post failed before"
+              % (payload.get("id") or name), file=sys.stderr)
+        _url, error = _post_pr_review(
+            client, repo, number, payload,
+            str(payload.get("head_sha") or ""), quiet=quiet)
+        if error is not None:
+            break
+        left.remove(name)
+        posted += 1
+    data[key] = left
+    _write_pending(root, data)
+    return posted
+
+
 def _check_head_present(root, head_sha):
     """Exit 2 unless ``head_sha`` exists locally (no fetch)."""
     from . import gitutil
@@ -2639,6 +2724,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             print("radarhound: %s" % exc, file=sys.stderr)
             raise SystemExit(2)
         mr_data = {"title": _pr_title, "description": _pr_body}
+        if post and not dry_run:
+            _retry_pending_posts(
+                root, client, pr_repo, pr_number,
+                quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
     if mr is not None or pr is not None:
         if mr is not None:
             (mr_number, mr_data, diff_refs, base_sha, head_sha,
@@ -3489,6 +3578,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         posted_url, post_error = _post_pr_review(
             client, pr_repo, pr_number, payload, scope.head_sha,
             quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
+        if post_error is not None and _is_partial_payload(payload):
+            _mark_post_pending(root, pr_repo, pr_number, json_path)
     elif post:
         _print_post_dry_run(
             root, cfg, mr_number, diff_refs, payload, chunks, scope)

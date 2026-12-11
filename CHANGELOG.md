@@ -17,6 +17,10 @@ change behaviour.
 
 ### Fixed
 
+- A review of the latest push whose `--post` failed (a network error, a
+  GitHub outage) was never posted: the next run found no new commits and
+  stopped. It is now kept in `.radarhound/post-pending.json`, and the next
+  `--post` run on that pull request posts it first, oldest first (#27).
 - In a clone used only for reviews, the base set in config (no `--base`)
   went stale on every push and each run stopped with "local main is N
   commits behind origin/main". When the local base has no commits of its
