@@ -17,6 +17,14 @@ change behaviour.
 
 ### Fixed
 
+- GitLab learning credited a finding's lessons again when a review bot's
+  comment paired with a finding already accepted or fixed (with
+  `rh feedback`, or an earlier pairing). It now only records the pairing.
+  A distillation that ran while `rh feedback` recorded verdicts wrote back
+  the list it had read at the start and dropped them; it now re-reads the
+  file and sets only its own `distilled` flags. Lesson counts recorded
+  meanwhile (an accept, a decline, a review's use) are added to its own
+  before it saves the lessons (#74).
 - A review of the latest push whose `--post` failed (a network error, a
   GitHub outage) was never posted: the next run found no new commits and
   stopped. It is now kept in `.radarhound/post-pending.json`, and the next

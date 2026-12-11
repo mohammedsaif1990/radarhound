@@ -141,6 +141,43 @@ def get_lesson(lessons, lesson_id):
     return None
 
 
+COUNTERS = ("hits", "accepted", "declined")
+
+
+def _count(lesson, name):
+    try:
+        return int((lesson or {}).get(name, 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def counters(lessons):
+    """``{id: {counter: n}}``: the counts a long run started from."""
+    return {lesson.get("id"): {name: _count(lesson, name)
+                               for name in COUNTERS}
+            for lesson in lessons or [] if lesson.get("id")}
+
+
+def merge_counters(lessons, start, disk):
+    """Add to ``lessons`` the counts others recorded since ``start`` (#74).
+
+    A distillation holds the lessons for minutes while ``rh feedback``,
+    ``rh learn`` or a review bump counters on disk; saving its own list
+    would undo those. For each lesson known at the start and on disk, the
+    change on disk since the start is added."""
+    on_disk = {lesson.get("id"): lesson for lesson in disk or []
+               if lesson.get("id")}
+    for lesson in lessons or []:
+        lid = lesson.get("id")
+        if lid not in start or lid not in on_disk:
+            continue
+        for name in COUNTERS:
+            delta = _count(on_disk[lid], name) - start[lid].get(name, 0)
+            if delta:
+                lesson[name] = _count(lesson, name) + delta
+    return lessons
+
+
 def is_active(lesson):
     """True when the lesson is not retired."""
     return not lesson.get("retired")
