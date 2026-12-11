@@ -32,6 +32,11 @@ change behaviour.
   `git pull --ff-only` where the branch is checked out (in that checkout
   or another worktree of it), else a fetch into the branch (#225).
 
+- Findings and question verdicts cite learned-lesson ids ("the L29
+  class") that the report never explained. A report that cites lesson ids
+  now ends with a "Lessons cited" section listing each id with its text
+  (#226).
+
 ## [0.1.19] - 2026-12-09
 
 ### Fixed
