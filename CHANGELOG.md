@@ -17,6 +17,16 @@ change behaviour.
 
 ### Fixed
 
+- In a clone used only for reviews, the base set in config (no `--base`)
+  went stale on every push and each run stopped with "local main is N
+  commits behind origin/main". When the local base has no commits of its
+  own, the review now uses the upstream branch and says so (#235). An
+  explicit `--base`, or a base with commits of its own, is still refused,
+  and the refusal now gives the command that moves the base and names
+  `--no-fetch` (#231).
+- `--head <name>` in a clone with only `origin/<name>` failed with git's
+  "unknown revision". It now reviews `<remote>/<name>`, fetched first,
+  and says so (#231).
 - `review --branch <name>` read as "review that branch", but `--branch`
   only sets the state key: the run reviewed the checkout. For a branch the
   clone had not fetched, that was an empty range and a clean-looking

@@ -1594,13 +1594,20 @@ def _no_branch_exit(ref):
     raise SystemExit(2)
 
 
-def _ensure_base_fresh(root, base, no_fetch, head=None):
+def _ensure_base_fresh(root, base, no_fetch, head=None,
+                       follow_upstream=False):
     """Fetch the base first (B11).
 
     ``base`` is the ref ``scope.resolve`` would use. Commit ids and
     refs without a remote or upstream need nothing. ``<remote>/<branch>``
     (split at the first ``/``) is fetched; a local branch with an
     upstream fetches the upstream and refuses (exit 2) when behind it.
+
+    With ``follow_upstream`` (the base came from config, not ``--base``),
+    a local base that is behind its upstream and has no commits of its
+    own is replaced by the upstream, which is returned (#235): a review
+    mirror nobody commits to falls behind on every push. Otherwise
+    returns None and the base stays as given.
     """
     from . import gitutil
 
@@ -1686,15 +1693,93 @@ def _ensure_base_fresh(root, base, no_fetch, head=None):
     except (TypeError, ValueError):
         return
     if behind > 0:
+        try:
+            ahead = int(gitutil.run(
+                ["rev-list", "--count", "%s..%s" % (upstream, base)],
+                cwd=str(root)).strip())
+        except (gitutil.GitError, TypeError, ValueError):
+            ahead = None
+        if follow_upstream and ahead == 0:
+            print(
+                "radarhound: local %s is %d commits behind %s and has "
+                "no commits of its own; reviewing against %s"
+                % (base, behind, upstream, upstream),
+                file=sys.stderr,
+            )
+            if up_remote in remotes:
+                _refuse_if_behind_other_remote(
+                    root, upstream, up_remote, up_branch, remotes, head)
+            return upstream
         print(
-            "radarhound: local %s is %d commits behind %s; update it "
-            "or pass --base %s" % (base, behind, upstream, upstream),
+            "radarhound: local %s is %d commits behind %s; %s, pass "
+            "--base %s, or pass --no-fetch to review against the local "
+            "copy" % (base, behind, upstream,
+                      _move_base_hint(root, base, upstream, ahead),
+                      upstream),
             file=sys.stderr,
         )
         raise SystemExit(2)
     if up_remote in remotes:
         _refuse_if_behind_other_remote(
             root, base, up_remote, up_branch, remotes, head)
+    return None
+
+
+def _move_base_hint(root, base, upstream, ahead):
+    """The command that brings local ``base`` up to ``upstream`` (#231)."""
+    from . import gitutil
+
+    if ahead:
+        return ("it has %d commits of its own: merge or rebase it onto %s"
+                % (ahead, upstream))
+    try:
+        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
+                              cwd=str(root)).strip()
+    except gitutil.GitError:
+        current = ""
+    if current == base:
+        return "move it with `git merge --ff-only %s`" % upstream
+    return "move it with `git branch -f %s %s`" % (base, upstream)
+
+
+def _resolve_bare_head(root, head, no_fetch):
+    """``--head <name>`` when the clone has no local ``<name>`` but a
+    remote has it: use ``<remote>/<name>`` and say so (#231). A clone
+    used only for reviews often has just the remote-tracking branches,
+    and git's own "unknown revision" error did not say what to pass."""
+    from . import gitutil
+
+    if head is None:
+        return head
+    name = str(head)
+    if not name or re.match(r"^[0-9a-fA-F]{7,40}$", name):
+        return head
+    try:
+        gitutil.run(["rev-parse", "--verify", "-q", "%s^{commit}" % name],
+                    cwd=str(root))
+        return head
+    except gitutil.GitError:
+        pass
+    try:
+        remotes = gitutil.run(["remote"], cwd=str(root)).split()
+    except gitutil.GitError:
+        return head
+    if not remotes or name.split("/", 1)[0] in remotes:
+        return head
+    remote = _branch_remote(root, name, remotes)
+    if remote is None:
+        return head
+    candidate = "%s/%s" % (remote, name)
+    if no_fetch:
+        try:
+            gitutil.run(["rev-parse", "--verify", "-q",
+                         "refs/remotes/%s^{commit}" % candidate],
+                        cwd=str(root))
+        except gitutil.GitError:
+            return head
+    print("radarhound: no local branch %s; reviewing %s"
+          % (name, candidate), file=sys.stderr)
+    return candidate
 
 
 def _ensure_head_fresh(root, head):
@@ -2578,13 +2663,18 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         _base_for_fetch = (
             base if base is not None
             else config_mod.load(root).target_branch)
+        head = _resolve_bare_head(root, head, no_fetch)
         _refuse_branch_not_checked_out(root, branch, head)
         if not no_fetch:
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).
             _head_fetched = _ensure_head_fresh(root, head)
-            _ensure_base_fresh(root, _base_for_fetch, False,
-                               head=head if head is not None else "HEAD")
+            _upstream_base = _ensure_base_fresh(
+                root, _base_for_fetch, False,
+                head=head if head is not None else "HEAD",
+                follow_upstream=base is None)
+            if _upstream_base is not None:
+                base = _base_for_fetch = _upstream_base
             if _head_fetched:
                 _refuse_empty_head(root, _base_for_fetch, head)
         head_ref = head if head is not None else "HEAD"
