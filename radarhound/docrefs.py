@@ -4,6 +4,9 @@ Model-free: every changed document, prose or decision, is read for
 repository paths on the lines this change adds, and each path is looked up
 in the head commit's tree. A path that is not there is listed in the
 report, so a doc that names hundreds of files is not passed over silently.
+A path whose first folder is not a folder at head is not listed: it is most
+likely a runtime or example path a doc describes, not a repository path
+(#224).
 """
 
 from __future__ import annotations
@@ -70,7 +73,10 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
 
     ``added_by_doc`` maps a doc path to ``{line number: added text}``. A
     path is resolved from the repository root and from the doc's own
-    folder; it exists when either names a file or a folder at head.
+    folder; it exists when either names a file or a folder at head. It is
+    listed only when, from the root or the doc's folder, its first folder
+    is a folder at head: ``data/cache/run.json`` with no ``data/`` folder
+    is a runtime or example path, not a repository path (#224).
     ``ignored(paths)`` returns the ones git ignores (runtime or generated
     files a doc may rightly name); those are not listed.
     """
@@ -84,6 +90,11 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
                     candidates.append(_join(doc_dir, ref))
                 if any(c in files or c in folders for c in candidates):
                     continue
+                anchors = [_anchor("", ref)]
+                if doc_dir:
+                    anchors.append(_anchor(doc_dir, ref))
+                if not any(a == "" or a in folders for a in anchors):
+                    continue
                 pending.append(({"doc": doc, "line": line_no, "ref": ref},
                                 candidates))
     if pending and ignored is not None:
@@ -95,8 +106,22 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
     return entries[:limit], len(entries)
 
 
+def _anchor(folder, ref):
+    """The folder ``ref`` names first, resolved from ``folder``: for
+    ``../src/x.py`` from ``docs`` it is ``src``, and for ``../a.md`` it is
+    ``""``, the root, which always exists."""
+    pieces = []
+    for piece in ref.split("/")[:-1]:
+        if piece == "." or not piece:
+            continue
+        pieces.append(piece)
+        if piece != "..":
+            break
+    return _join(folder, "/".join(pieces))
+
+
 def _join(folder, ref):
-    parts = folder.split("/")
+    parts = folder.split("/") if folder else []
     for piece in ref.split("/"):
         if piece == "..":
             if parts:

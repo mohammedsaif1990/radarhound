@@ -37,7 +37,7 @@ class CitedPathsTest(unittest.TestCase):
 
     def test_missing_refs_resolve_from_root_and_doc_folder(self):
         files = {"src/a.py", "docs/guide/b.md"}
-        folders = {"src", "docs", "docs/guide"}
+        folders = {"src", "docs", "docs/guide", "old"}
         added = {"docs/guide/index.md": {
             3: "uses src/a.py and ../guide/b.md",
             4: "and ./b.md, src/gone.py",
@@ -52,16 +52,40 @@ class CitedPathsTest(unittest.TestCase):
     def test_ignored_paths_are_not_listed(self):
         added = {"a.md": {1: "edit .rh/config.toml and src/gone.py"}}
         entries, total = docrefs_mod.missing_refs(
-            added, set(), set(),
+            added, set(), {".rh", "src"},
             ignored=lambda paths: [p for p in paths if p.startswith(".rh/")])
         self.assertEqual([e["ref"] for e in entries], ["src/gone.py"])
         self.assertEqual(total, 1)
 
     def test_the_list_is_capped(self):
         added = {"a.md": {n: "x/%d.py" % n for n in range(1, 80)}}
-        entries, total = docrefs_mod.missing_refs(added, set(), set())
+        entries, total = docrefs_mod.missing_refs(added, set(), {"x"})
         self.assertEqual(len(entries), docrefs_mod.MAX_PER_REVIEW)
         self.assertEqual(total, 79)
+
+    def test_a_path_under_no_folder_at_head_is_not_listed(self):
+        # #224: a runtime or example path a doc describes ("the app writes
+        # data/cache/run.json") is not a repository path.
+        files = {"src/a.py", "docs/guide/b.md"}
+        folders = {"src", "docs", "docs/guide"}
+        added = {"docs/guide/index.md": {
+            1: "the app writes data/cache/run.json at run time",
+            2: "see src/gone.py and ../gone.md",
+            3: "and ../../src/lost.py, ../other/c.md",
+            4: "and ./local/d.md",
+        }}
+        self.assertEqual(
+            [(e["line"], e["ref"]) for e in docrefs_mod.missing_refs(
+                added, files, folders)[0]],
+            [(2, "src/gone.py"), (2, "../gone.md"),
+             (3, "../../src/lost.py")])
+
+    def test_a_folder_under_the_doc_folder_counts(self):
+        folders = {"docs", "docs/guide"}
+        added = {"docs/a.md": {1: "guide/gone.md"}}
+        self.assertEqual(
+            docrefs_mod.missing_refs(added, set(), folders),
+            ([{"doc": "docs/a.md", "line": 1, "ref": "guide/gone.md"}], 1))
 
 
 class FindInRepoTest(unittest.TestCase):

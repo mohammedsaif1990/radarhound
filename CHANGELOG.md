@@ -26,6 +26,12 @@ change behaviour.
   first) or keep the checkout under that key (`--head HEAD`). A detached
   checkout, as in CI, keeps the key as given (#227).
 
+- "Paths cited in changed docs that do not exist" listed a runtime or
+  example path a doc describes (a file the app writes under a folder named
+  only in the prose) as a missing repository path. A cited path is now
+  listed only when its first folder, from the repository root or from the
+  doc's own folder, is a folder at head (#224).
+
 ## [0.1.19] - 2026-12-09
 
 ### Fixed
