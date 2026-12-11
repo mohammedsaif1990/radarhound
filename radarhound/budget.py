@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import time
 
+# #222: a failed call noted this long after a wake, on the monotonic
+# clock, is taken for the sleep's: calls in flight across a sleep fail
+# around the wake, several at once when they run in parallel.
+WAKE_GRACE_S = 600.0
+
 
 def _base_number(value):
     """Return ``value`` as a number, or None when it is not one."""
@@ -88,7 +93,8 @@ class Budget:
     """
 
     def __init__(self, max_calls, max_minutes, started=None,
-                 fail_streak_limit=0):
+                 fail_streak_limit=0, slept=None, clock=None,
+                 last_wake=None):
         try:
             self.max_calls = int(max_calls)
         except (TypeError, ValueError):
@@ -102,10 +108,84 @@ class Budget:
         except (TypeError, ValueError):
             self.fail_streak_limit = 0
         self.started = time.monotonic() if started is None else started
+        # #222: seconds the computer slept so far (a callable); that time
+        # is not charged to max_minutes, a sleeping machine is not a slow
+        # review.
+        self._slept = slept
+        # Sleep before this budget was made is not this budget's: it is
+        # neither taken off its minutes nor taken as a wake (#222 review).
+        self._slept_at_init = self._slept_seconds()
+        self._slept_seen = self._slept_at_init
+        self._woke_at = None
+        # The watcher's clock reading at the last wake (#222 review): the
+        # wake time is the watcher's, not when this budget first saw it.
+        self._last_wake = last_wake
+        # time.monotonic stops while the computer sleeps on Linux and
+        # macOS, so the time slept is counted on ``clock``, one that keeps
+        # running (the sleep watcher's), or it would be taken off twice.
+        self._clock = clock
+        self._mono_at_init = time.monotonic()
+        self._clock_at_init = self._read_clock()
         self.calls_made = 0
         self.hit = None
         self.fail_streak = 0
         self.last_failure = None
+
+    def _slept_seconds(self):
+        if self._slept is None:
+            return 0.0
+        try:
+            return max(0.0, float(self._slept()))
+        except Exception:
+            return 0.0
+
+    def _read_clock(self):
+        if self._clock is None:
+            return None
+        try:
+            return float(self._clock())
+        except Exception:
+            return None
+
+    def _note_wake(self):
+        """Read the sleep total; when it grew, remember the wake."""
+        slept_now = self._slept_seconds()
+        if slept_now > self._slept_seen:
+            self._slept_seen = slept_now
+            self._woke_at = time.monotonic()
+
+    def _just_woke(self):
+        """Whether the computer woke, after this budget was made, less
+        than WAKE_GRACE_S ago."""
+        if self._last_wake is not None:
+            try:
+                woke = self._last_wake()
+                now = self._read_clock()
+                if woke is None or now is None \
+                        or self._clock_at_init is None:
+                    return False
+                woke = float(woke)
+                return (woke > self._clock_at_init
+                        and now - woke <= WAKE_GRACE_S)
+            except Exception:
+                return False
+        return (self._woke_at is not None
+                and time.monotonic() - self._woke_at <= WAKE_GRACE_S)
+
+    def elapsed_minutes(self):
+        """Minutes of running time spent, not counting time asleep."""
+        now = time.monotonic()
+        clock_now = self._read_clock()
+        if self._slept is None or clock_now is None \
+                or self._clock_at_init is None:
+            return max(0.0, now - self.started) / 60.0
+        # Time before this budget was made, on the monotonic clock, plus
+        # time since on the clock that counts sleep, less the time slept.
+        self._note_wake()
+        elapsed = ((self._mono_at_init - self.started)
+                   + (clock_now - self._clock_at_init)
+                   - (self._slept_seen - self._slept_at_init))
+        return max(0.0, elapsed) / 60.0
 
     def note_hit(self, reason):
         """Remember the first budget-stop reason."""
@@ -165,6 +245,14 @@ class Budget:
                     failed = True
             except (TypeError, ValueError):
                 failed = True
+            self._note_wake()
+            if failed and self._just_woke():
+                # #222: a call that fails just after the computer woke
+                # most likely ran across the sleep; that is the sleep's
+                # failure, not the engine's, and it does not count toward
+                # the fail streak. Every call failing at the wake is
+                # excused, not only the first one noted (#222 review).
+                return
             if failed:
                 self.fail_streak = self.fail_streak + 1
                 if error:
@@ -204,7 +292,7 @@ class Budget:
         call_limit = self._call_limit(reserve)
         if self.calls_made >= call_limit:
             return "max_calls_per_review reached (%d)" % self.max_calls
-        elapsed_minutes = (time.monotonic() - self.started) / 60.0
+        elapsed_minutes = self.elapsed_minutes()
         try:
             minute_limit = float(self.max_minutes) * (100 - reserve) / 100.0
         except (TypeError, ValueError):

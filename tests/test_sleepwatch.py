@@ -50,6 +50,13 @@ class SleepWatchTest(unittest.TestCase):
         self._tick_after(5 + 120)
         self.assertEqual(self.watch.slept_seconds(), 720)
 
+    def test_last_wake_is_the_clock_reading_at_the_last_gap(self):
+        self.assertIsNone(self.watch.last_wake())
+        self._tick_after(5 + 600)
+        woke = self.clock.now
+        self._tick_after(5)
+        self.assertEqual(self.watch.last_wake(), woke)
+
     def test_a_gap_the_thread_has_not_seen_yet_is_counted(self):
         # The review can ask right after wake-up, before the thread ticks.
         self.clock.now += 5 + 900

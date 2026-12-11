@@ -3137,7 +3137,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     call_budget, minute_budget = _effective_budgets(cfg, scope)
     budget = budget_mod.Budget(
         call_budget, minute_budget, started,
-        fail_streak_limit=getattr(cfg, "engine_fail_streak", 6))
+        fail_streak_limit=getattr(cfg, "engine_fail_streak", 6),
+        slept=(sleep_watch.slept_seconds
+               if sleep_watch is not None else None),
+        clock=getattr(sleep_watch, "clock", None),
+        last_wake=getattr(sleep_watch, "last_wake", None))
 
     state_key = _state_key_for(root, mr_branch, branch, head_ref,
                                  scope.head_sha)

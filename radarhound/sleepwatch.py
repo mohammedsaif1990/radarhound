@@ -67,6 +67,7 @@ class SleepWatch:
         self._clock = clock if clock is not None else steady_clock()
         self._last = None
         self._slept = 0.0
+        self._woke = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -83,9 +84,21 @@ class SleepWatch:
                 gap = now - self._last - self.interval
                 if gap > self.threshold:
                     self._slept += gap
+                    self._woke = now
                 if now < self._last:
                     return
             self._last = now
+
+    def clock(self):
+        """The watcher's clock reading, in seconds; it counts sleep."""
+        return self._clock()
+
+    def last_wake(self):
+        """The clock reading when the last sleep was seen to end, or
+        None when the computer has not slept."""
+        self.tick()
+        with self._lock:
+            return self._woke
 
     def slept_seconds(self):
         """Seconds the process did not run so far.
