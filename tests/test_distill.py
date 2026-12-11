@@ -207,8 +207,9 @@ class DistillTest(unittest.TestCase):
         self.assertEqual(new["scope"], ["app/jobs.py"])
         self.assertEqual(lessons_mod.get_lesson(loaded, "L2")["scope"],
                          ["app/jobs.py"])
-        self.assertIn("its file pattern ['app/*', 3] is not a list of "
-                      "patterns", err)
+        self.assertIn('a proposed lesson ("Not text.", learned from '
+                      "app!301#0) was not saved: its file pattern "
+                      "['app/*', 3] is not a list of patterns", err)
         self.assertIn("saved without the file patterns 'a/x.py', 'b/**': "
                       "they match none of the files it was learned from "
                       "(app/jobs.py); it covers 'app/jobs.py'", err)
@@ -220,7 +221,9 @@ class DistillTest(unittest.TestCase):
                       err)
         self.assertIn("its file patterns 'app/x.py', 'app/y/**' match none "
                       "of the files it was learned from (app/jobs.py)", err)
-        self.assertIn("its file pattern None is not a list of patterns", err)
+        self.assertIn('a proposed lesson ("No list.", learned from '
+                      "app!301#0) was not saved: its file pattern None is "
+                      "not a list of patterns", err)
         self.assertNotIn("['app/jobs.py'", err)
 
     def test_invalid_ops_dropped_with_stderr(self):
@@ -255,7 +258,8 @@ class DistillTest(unittest.TestCase):
         self.assertEqual(summary["skipped"], 1)
         # #100: each drop says in plain words what was not saved and why.
         self.assertNotIn("dropping", err)
-        self.assertIn("was not saved: its kind 'hint' is "
+        self.assertIn('a proposed lesson ("Bad kind.", learned from '
+                      "app!301#0) was not saved: its kind 'hint' is "
                       "not one of check, fact, suppress", err)
         self.assertIn('a proposed lesson ("no text", learned from '
                       'app!301#0) was not saved: its text is empty',
@@ -270,7 +274,8 @@ class DistillTest(unittest.TestCase):
                       "must be a list of finding numbers from 0 to 0 "
                       "(items [7])", err)
         self.assertIn("from 0 to 0 (items [0, 9])", err)
-        self.assertIn("was not saved: its text is not "
+        self.assertIn('a proposed lesson ("no text", learned from '
+                      "app!301#0) was not saved: its text is not "
                       "text (list)", err)
         self.assertIn("a proposed edit of lesson 'L1' was not saved: its "
                       "text is not text (NoneType)", err)
