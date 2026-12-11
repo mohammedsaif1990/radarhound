@@ -1699,7 +1699,8 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
                 cwd=str(root)).strip())
         except (gitutil.GitError, TypeError, ValueError):
             ahead = None
-        if follow_upstream and ahead == 0:
+        if follow_upstream and ahead == 0 and not _is_ancestor(
+                root, head or "HEAD", upstream):
             print(
                 "radarhound: local %s is %d commits behind %s and has "
                 "no commits of its own; reviewing against %s"
@@ -1725,21 +1726,44 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
     return None
 
 
-def _move_base_hint(root, base, upstream, ahead):
-    """The command that brings local ``base`` up to ``upstream`` (#231)."""
+def _is_ancestor(root, ref, other):
+    """True when ``ref`` is already contained in ``other``."""
     from . import gitutil
 
+    try:
+        gitutil.run(["merge-base", "--is-ancestor", str(ref), str(other)],
+                    cwd=str(root))
+        return True
+    except gitutil.GitError:
+        return False
+
+
+def _move_base_hint(root, base, upstream, ahead):
+    """The command that brings local ``base`` up to ``upstream`` (#231).
+
+    ``ahead`` None means the count could not be read: no command that
+    could drop commits is offered then."""
+    from . import gitutil
+
+    if ahead is None:
+        return "update it (fast-forward it, or merge or rebase it onto %s)" % (
+            upstream)
     if ahead:
         return ("it has %d commits of its own: merge or rebase it onto %s"
                 % (ahead, upstream))
+    name = str(base)
+    for prefix in ("refs/heads/", "heads/"):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
     try:
         current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
                               cwd=str(root)).strip()
     except gitutil.GitError:
         current = ""
-    if current == base:
+    if current == name:
         return "move it with `git merge --ff-only %s`" % upstream
-    return "move it with `git branch -f %s %s`" % (base, upstream)
+    return "move it with `git branch -f %s %s`" % (name, upstream)
 
 
 def _resolve_bare_head(root, head, no_fetch):
@@ -2582,6 +2606,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         raise SystemExit(2)
     _scope_choice_str = scope_choice or "auto"
     _scope_note = None
+    _ref_notes = []  # #231/#235: refs swapped for their remote copies
 
     state_file = root / ".radarhound" / "state.json"
     state = _read_state(state_file)
@@ -2663,7 +2688,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         _base_for_fetch = (
             base if base is not None
             else config_mod.load(root).target_branch)
+        _asked_head = head
         head = _resolve_bare_head(root, head, no_fetch)
+        if head != _asked_head:
+            _ref_notes.append("--head %s reviewed as %s (no local branch)"
+                              % (_asked_head, head))
         _refuse_branch_not_checked_out(root, branch, head)
         if not no_fetch:
             # The head first: the stale-base checks ask whether the
@@ -2674,6 +2703,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 head=head if head is not None else "HEAD",
                 follow_upstream=base is None)
             if _upstream_base is not None:
+                _ref_notes.append(
+                    "base %s is behind %s with no commits of its own; "
+                    "reviewed against %s" % (
+                        _base_for_fetch, _upstream_base, _upstream_base))
                 base = _base_for_fetch = _upstream_base
             if _head_fetched:
                 _refuse_empty_head(root, _base_for_fetch, head)
@@ -2737,6 +2770,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         print("radarhound: %s" % _base_note, file=sys.stderr)
         _scope_note = "; ".join(
             part for part in (_scope_note, _base_note) if part)
+    if _ref_notes:
+        _scope_note = "; ".join(
+            part for part in (_ref_notes + [_scope_note]) if part)
 
     # A pull request comment run (--post) keeps the quiet skip below: a
     # CI rerun on the same head posts nothing and stays green.

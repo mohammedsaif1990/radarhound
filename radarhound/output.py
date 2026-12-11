@@ -878,7 +878,10 @@ def render_markdown(payload, chunks, scope):
                 ("; " + payload["scope_note"]) if payload.get("scope_note")
                 else ""))
         else:
-            lines.append("Scope: auto (merge-base, key %s)" % _state_key)
+            lines.append("Scope: auto (merge-base, key %s%s)" % (
+                _state_key,
+                ("; " + payload["scope_note"]) if payload.get("scope_note")
+                else ""))
     else:
         lines.append("Scope: %s (%s%s)" % (
             _scope_choice,

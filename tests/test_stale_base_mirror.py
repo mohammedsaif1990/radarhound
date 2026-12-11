@@ -8,7 +8,9 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from tests.test_fetch_scope_timing import _commit, _git, _make_repo
+from tests.test_fetch_scope_timing import (
+    _chdir_init, _commit, _empty_engines, _git, _make_repo, _payload_of,
+    _write_config_canary)
 
 
 class StaleBaseMirrorTest(unittest.TestCase):
@@ -101,6 +103,45 @@ class StaleBaseMirrorTest(unittest.TestCase):
     def test_unknown_head_is_refused_not_a_git_traceback(self):
         err = self._refused(head="nope")
         self.assertIn("origin/nope", err)
+
+    def test_the_swaps_reach_the_report(self):
+        # #237 review: a stderr line alone left the saved report silent.
+        self._stale_main_and_feat()
+        _git(self.repo, "push", "origin", "feat")
+        _git(self.repo, "checkout", "-q", "--detach")
+        _git(self.repo, "branch", "-D", "feat")
+        _chdir_init(self.repo)
+        _write_config_canary(self.repo)
+        from radarhound.review import run_review
+        with redirect_stderr(io.StringIO()):
+            info = run_review(repo=self.repo, head="feat",
+                              engines=_empty_engines())
+        note = _payload_of(info)["scope_note"]
+        self.assertIn("--head feat reviewed as origin/feat", note)
+        self.assertIn("base main is behind origin/main", note)
+        md = Path(info["md"]).read_text(encoding="utf-8")
+        self.assertIn("reviewed against origin/main", md)
+
+    def test_a_checked_out_stale_base_is_refused_not_emptied(self):
+        # #237 review: HEAD inside the upstream gave an empty range.
+        self._stale_main_and_feat()
+        _git(self.repo, "checkout", "-q", "main")
+        err = self._refused()
+        self.assertIn("`git merge --ff-only origin/main`", err)
+
+    def test_a_full_ref_base_gets_the_short_name_in_the_hint(self):
+        from radarhound.review import _move_base_hint
+        hint = _move_base_hint(self.repo, "refs/heads/main", "origin/main", 0)
+        self.assertIn("`git merge --ff-only origin/main`", hint)
+        _git(self.repo, "checkout", "-q", "-b", "other")
+        hint = _move_base_hint(self.repo, "refs/heads/main", "origin/main", 0)
+        self.assertIn("`git branch -f main origin/main`", hint)
+
+    def test_an_unknown_ahead_count_offers_no_branch_force(self):
+        from radarhound.review import _move_base_hint
+        hint = _move_base_hint(self.repo, "main", "origin/main", None)
+        self.assertNotIn("branch -f", hint)
+        self.assertNotIn("--ff-only", hint)
 
 
 if __name__ == "__main__":
