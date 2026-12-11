@@ -3266,6 +3266,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total
+    # What a bare "L29" in a verdict or finding is (#226).
+    _lesson_texts = output_mod.cited_lessons(payload, all_lessons)
+    if _lesson_texts:
+        payload["lesson_texts"] = _lesson_texts
     if _effective_hunt_mode == "questions":
         # The engines whose ask calls succeeded, from the call log: a
         # failed ask call is retried on the next hunt engine, so the

@@ -582,6 +582,41 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
     return payload
 
 
+# A lesson id as the engines cite it ("the L29 class", "which L108
+# suppresses"), not a line anchor like "#L12" or "a.py:L12" (#226).
+_LESSON_ID_RE = re.compile(r"(?<![\w#:/.-])L\d+(?![\w-])")
+LESSON_TEXT_CHARS = 160
+
+
+def cited_lessons(payload, lessons):
+    """``{id: text}`` for the lessons whose ids the payload's text cites,
+    so the report can say what a bare "L29" is (#226). The text is cut
+    to ``LESSON_TEXT_CHARS``."""
+    try:
+        blob = json.dumps(payload, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return {}
+    ids = set(_LESSON_ID_RE.findall(blob))
+    out = {}
+    for lesson in lessons or []:
+        if not isinstance(lesson, dict):
+            continue
+        lesson_id = str(lesson.get("id") or "")
+        if lesson_id in ids:
+            text = _one_line(lesson.get("text", ""))
+            if len(text) > LESSON_TEXT_CHARS:
+                text = text[:LESSON_TEXT_CHARS - 3].rstrip() + "..."
+            out[lesson_id] = text
+    return out
+
+
+def _lesson_sort_key(lesson_id):
+    try:
+        return (0, int(lesson_id[1:]))
+    except ValueError:
+        return (1, lesson_id)
+
+
 def _context_record(context):
     """Return the stored context record (title + char count) or None."""
     if context is None:
@@ -1714,6 +1749,22 @@ def render_markdown(payload, chunks, scope):
     else:
         lines.append("(none)")
     lines.append("")
+    _lesson_texts = payload.get("lesson_texts") or {}
+    if isinstance(_lesson_texts, dict) and _lesson_texts:
+        _cited = set(_LESSON_ID_RE.findall("\n".join(lines)))
+        _shown_ids = sorted((i for i in _lesson_texts if i in _cited),
+                            key=_lesson_sort_key)
+        if _shown_ids:
+            lines.append("## Lessons cited")
+            lines.append("")
+            lines.append("Ids like L29 in this report are lessons learned "
+                         "from this project's past reviews "
+                         "(`rh lessons show <id>`).")
+            lines.append("")
+            for _lesson_id in _shown_ids:
+                lines.append("- %s: %s" % (
+                    _lesson_id, _one_line(_lesson_texts[_lesson_id])))
+            lines.append("")
     _tbp = list(payload.get("time_by_pass") or [])
     if _tbp:
         lines.append("## Time by pass")

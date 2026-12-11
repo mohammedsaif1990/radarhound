@@ -26,6 +26,11 @@ change behaviour.
   first) or keep the checkout under that key (`--head HEAD`). A detached
   checkout, as in CI, keeps the key as given (#227).
 
+- Findings and question verdicts cite learned-lesson ids ("the L29
+  class") that the report never explained. A report that cites lesson ids
+  now ends with a "Lessons cited" section listing each id with its text
+  (#226).
+
 ## [0.1.19] - 2026-12-09
 
 ### Fixed
