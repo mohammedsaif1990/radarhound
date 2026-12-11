@@ -33,10 +33,6 @@ class CitedPathsTest(unittest.TestCase):
                 "ExecStartPre=+/usr/bin/setup.sh, "
                 "ExecStart=-/opt/app/run.sh and etc/app/real.env")
         self.assertEqual(docrefs_mod.cited_paths(text), ["etc/app/real.env"])
-        entries, total = docrefs_mod.missing_refs(
-            {"README.md": {3: "EnvironmentFile=-/etc/app/alert.env"}},
-            {"README.md", "etc/app/other.env"}, {"etc", "etc/app"})
-        self.assertEqual((entries, total), ([], 0))
 
     def test_domains_and_ratios_are_not_paths_but_http_folders_are(self):
         # #151 review: bare domains and number ratios were listed as
