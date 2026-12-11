@@ -524,6 +524,27 @@ def _record_bot_paired(root, fp, key, memory_dir=None):
         pass
 
 
+def _has_accept_verdict(root, fp, memory_dir=None):
+    """True when finding ``fp`` is accepted or fixed already: its status
+    in the store, or a feedback item of kind accepted that nothing
+    superseded (#74)."""
+    from . import feedback as feedback_mod
+    from . import findings as findings_mod
+
+    try:
+        store = findings_mod.load_store(
+            Path(root) / ".radarhound" / "findings.jsonl")
+        if (store.get(fp) or {}).get("status") in ("accepted", "fixed"):
+            return True
+        return any(
+            isinstance(item, dict) and item.get("fp") == fp
+            and item.get("kind") == "accepted"
+            and not item.get("superseded")
+            for item in feedback_mod.load_feedback(root, memory_dir))
+    except Exception:
+        return False
+
+
 def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     """Learn from one GitLab MR; returns a summary dict.
 
@@ -750,7 +771,11 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                             summary["declined"] += 1
                         _record_bot_paired(root, fp, key, memory_dir)
             else:
-                if fp:
+                if fp and _has_accept_verdict(root, fp, memory_dir):
+                    # Accepted or fixed already (rh feedback, or an earlier
+                    # pairing): its lessons were credited then (#74).
+                    _record_bot_paired(root, fp, key, memory_dir)
+                elif fp:
                     try:
                         feedback_mod.mark_finding(root, fp, "accepted")
                     except KeyError:

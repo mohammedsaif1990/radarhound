@@ -117,6 +117,28 @@ def save_feedback(root_or_path, items, memory_dir=None):
     return path
 
 
+def _item_key(item):
+    """Who an item is, across a re-read: what it was written with."""
+    return tuple(json.dumps(item.get(name), sort_keys=True)
+                 for name in ("ts", "kind", "fp", "file", "title"))
+
+
+def save_distilled(root, items, memory_dir=None):
+    """Save the ``distilled`` flags of ``items`` over a fresh read (#74).
+
+    Distillation runs for minutes; ``rh feedback`` may add or supersede
+    items meanwhile. Writing the list read at the start would drop those,
+    so the file is read again and only the flags this run set are applied
+    to it."""
+    done = {_item_key(item) for item in items
+            if isinstance(item, dict) and item.get("distilled")}
+    fresh = load_feedback(root, memory_dir)
+    for item in fresh:
+        if isinstance(item, dict) and _item_key(item) in done:
+            item["distilled"] = True
+    return save_feedback(root, fresh, memory_dir)
+
+
 def append_feedback(root, item, memory_dir=None):
     """Append one feedback item; returns the item."""
     path = feedback_path(root, memory_dir)
@@ -465,6 +487,7 @@ __all__ = [
     "record_feedback",
     "record_imported",
     "record_miss",
+    "save_distilled",
     "save_feedback",
     "undistilled_count",
 ]

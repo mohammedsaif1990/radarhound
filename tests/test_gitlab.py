@@ -208,6 +208,34 @@ class GitLabLearnTest(unittest.TestCase):
                 "cmd_hash": _canary_mod.engine_cmd_hash(_Fake())}}),
             encoding="utf-8")
 
+    def test_an_accepted_finding_is_not_credited_again(self):
+        # #74: accepted with rh feedback, then paired with a bot comment.
+        from radarhound.config import load as load_config
+
+        store_path = self.repo / ".radarhound" / "findings.jsonl"
+        store = findings_mod.load_store(store_path)
+        store[FP_PAIRED]["status"] = "accepted"
+        findings_mod.save_store(store_path, store)
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertEqual(summary["accepted"], 0)
+        lessons = {item["id"]: item
+                   for item in lessons_mod.load_lessons(self.repo)}
+        self.assertEqual(lessons["L2"].get("accepted", 0), 0)
+        events = [event.get("event") for event in findings_mod.load_store(
+            store_path)[FP_PAIRED]["history"]]
+        self.assertIn("bot_paired", events)
+
+    def test_an_accept_verdict_in_feedback_is_not_credited_again(self):
+        from radarhound.config import load as load_config
+
+        feedback_mod.append_feedback(self.repo, {
+            "ts": "2026-01-01T00:00:00+00:00", "kind": "accepted",
+            "fp": FP_PAIRED, "file": "app/pay.py", "title": "t"})
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertEqual(summary["accepted"], 0)
+
     def test_learn_splits_kinds_and_updates(self):
         from radarhound.config import load as load_config
 
