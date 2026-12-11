@@ -17,6 +17,10 @@ change behaviour.
 
 ### Fixed
 
+- An incremental review whose stored commit was already part of the base
+  (a reused branch name, or the base moved past it) reviewed from that
+  commit, taking in base work. The review now falls back to the
+  merge-base range and says why in the Scope line (#66).
 - In a clone used only for reviews, the base set in config (no `--base`)
   went stale on every push and each run stopped with "local main is N
   commits behind origin/main". When the local base has no commits of its

@@ -938,6 +938,7 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
     candidate = stored.get(source_branch)
     range_from = base_sha
     incremental = False
+    baseline_note = ""
     if not full and isinstance(candidate, str) and candidate:
         try:
             gitutil.run(
@@ -949,6 +950,11 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
         except gitutil.GitError:
             range_from = base_sha
             incremental = False
+        if incremental and scope_mod.baseline_in_base(
+                root, candidate, base_sha, head_sha):
+            range_from = base_sha
+            incremental = False
+            baseline_note = scope_mod.STALE_BASELINE_NOTE
     diff_range = "%s..%s" % (range_from, head_sha)
     numstat_raw = gitutil.run(
         ["diff", "-z", "--numstat", "-M", diff_range], cwd=str(root))
@@ -992,6 +998,7 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
         files=files,
         incremental=incremental,
         base_only=base_only,
+        baseline_note=baseline_note,
     )
 
 
@@ -2757,6 +2764,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         if scope_choice is None and not full and not scope.incremental:
             _check_wide_range(root, scope, _key)
 
+    _baseline_note = getattr(scope, "baseline_note", "") or ""
+    if _baseline_note:
+        print("radarhound: %s" % _baseline_note, file=sys.stderr)
+        _scope_note = "; ".join(
+            part for part in (_scope_note, _baseline_note) if part)
     _base_only = list(getattr(scope, "base_only", None) or [])
     if _base_only:
         # #187: the base was merged into the branch since the last

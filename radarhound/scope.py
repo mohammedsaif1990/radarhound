@@ -32,6 +32,34 @@ class Scope:
     # Files an incremental range left out because only a merge of the
     # base into the branch changed them since the last review (#187).
     base_only: list = field(default_factory=list)
+    # Why a stored baseline was not used (#66); "" when none was dropped.
+    baseline_note: str = ""
+
+
+STALE_BASELINE_NOTE = (
+    "the last review's commit is already in the base (a reused branch "
+    "name, or the base moved past it), so the whole range")
+
+
+def baseline_in_base(repo, candidate, merge_base, head_sha):
+    """True when the stored baseline ``candidate`` is a commit of the base
+    itself: a strict ancestor of the merge-base (#66). The range
+    ``candidate..head`` would then take in base commits; the merge-base
+    range covers all the branch's own work. A base merged into the
+    branch later (the merge-base then is not behind ``candidate``) is
+    #187's case and is left alone, and so is a head on the base itself
+    (reviewing the base branch: its merge-base is the head)."""
+    from . import gitutil
+
+    if (not candidate or not merge_base or candidate == merge_base
+            or merge_base == head_sha):
+        return False
+    try:
+        gitutil.run(["merge-base", "--is-ancestor", candidate, merge_base],
+                    cwd=str(repo))
+        return True
+    except gitutil.GitError:
+        return False
 
 
 def drop_base_only(repo, files, base_sha, last_sha, head_sha):
@@ -243,6 +271,7 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
         key = state_key(repo, head_ref, head_sha)
     range_from = merge_base
     incremental = False
+    baseline_note = ""
     candidate = stored.get(key)
     if not full and isinstance(candidate, str) and candidate:
         try:
@@ -252,6 +281,11 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
         except gitutil.GitError:
             range_from = merge_base
             incremental = False
+        if incremental and baseline_in_base(
+                repo, candidate, merge_base, head_sha):
+            range_from = merge_base
+            incremental = False
+            baseline_note = STALE_BASELINE_NOTE
 
     diff_range = "%s..%s" % (range_from, head_sha)
     numstat_raw = gitutil.run(["diff", "-z", "--numstat", "-M", diff_range], cwd=repo)
@@ -297,4 +331,5 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
         files=files,
         incremental=incremental,
         base_only=base_only,
+        baseline_note=baseline_note,
     )
