@@ -6,6 +6,14 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A finding on code the change added is no longer filed under
+  Pre-existing just because the verifier pointed at the same mistake in an
+  untouched line elsewhere in the old code. That old line now keeps a
+  finding pre-existing only when the change removed or rewrote it; new
+  code that repeats a mistake found nearby is introduced (#238).
+
 ## [0.1.20] - 2026-12-11
 
 ### Added

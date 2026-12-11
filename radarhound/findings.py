@@ -204,17 +204,63 @@ def _uncaused(finding, files, incremental=False):
             "is this one" % cause)
 
 
+def _removed_line_numbers(diff_text):
+    """Old-side numbers of the lines a unified diff removes."""
+    removed = set()
+    line_no = None
+    for line in str(diff_text or "").split("\n"):
+        line = line[:-1] if line.endswith("\r") else line
+        if line.startswith("@@"):
+            match = re.match(r"^@@ -(\d+)", line)
+            line_no = int(match.group(1)) if match else None
+            continue
+        if line_no is None or line.startswith("\\"):
+            continue
+        if line.startswith("-"):
+            removed.add(line_no)
+            line_no += 1
+        elif not line.startswith("+"):
+            line_no += 1
+    return removed
+
+
+def _parse_base(base):
+    """``(path, first, last)`` of a base ("path:N" or "path:N-M"), or
+    None when its line part is not numbers."""
+    path, _sep, numbers = base.rpartition(":")
+    first, _dash, last = numbers.partition("-")
+    try:
+        first = int(first)
+        last = int(last) if last else first
+    except ValueError:
+        return None
+    return path, first, last
+
+
+def _base_rewritten(base, removed_of):
+    """Whether ``base`` (valid: ``_base_line_exists`` passed) reaches a
+    line this change removed or rewrote, one line either side for a
+    verifier that counts a line off (#238). ``removed_of(path)`` gives the
+    removed old-side numbers of a base path, or None when the diff cannot
+    tell (a renamed file's path-limited diff shows every line as added):
+    then the verifier keeps its word. A base line the change left alone is
+    a sibling of the cited code, not its earlier version: new lines that
+    copy its defect are a new instance of it."""
+    path, first, last = _parse_base(base)
+    removed = removed_of(path)
+    if removed is None:
+        return True
+    return any(first - 1 <= number <= last + 1 for number in removed)
+
+
 def _base_line_exists(base, new_files, base_lines):
     """Whether ``base`` ("path:N" or "path:N-M") names a line of a file
     that existed before the change. Without ``base_lines`` only a file
     the change added is refused."""
-    path, _sep, numbers = base.rpartition(":")
-    try:
-        first, _dash, last = numbers.partition("-")
-        first = int(first)
-        last = int(last) if last else first
-    except ValueError:
+    parsed = _parse_base(base)
+    if parsed is None:
         return False
+    path, first, last = parsed
     if (first < 1 or last < first
             or _is_touched(path, {_norm_path(n) for n in new_files})):
         return False
@@ -294,8 +340,9 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     the finding's file is new in the change, or when every line it cites
     was added by the change. It overrides ``introduced`` and ``worsened``
     when the verifier's ``cause`` is "none" or a file outside the change.
-    A ``pre-existing`` whose verifier cites the same defect in the
-    pre-change code (``base_cause``) keeps its word (#96); ``base_lines``
+    A ``pre-existing`` whose verifier cites the same defect in
+    pre-change code the change removed or rewrote (``base_cause``) keeps
+    its word (#96, #238); ``base_lines``
     (``path -> line count at the base``, or None) checks that line exists.
     Returns the number of findings corrected.
     """
@@ -337,6 +384,25 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             if other != path:
                 out |= removed
         return out
+
+    removed_numbers = {}
+
+    def _removed_of(base_path):
+        """Old-side line numbers the change removed from ``base_path``,
+        or None for the old path of a renamed or copied file, whose
+        path-limited diff shows every line as added."""
+        if not removed_numbers:
+            for item in files:
+                path = str(item.path)
+                old = getattr(item, "old_path", None)
+                status = str(getattr(item, "status", "") or "").upper()
+                if old or status[:1] in ("R", "C"):
+                    removed_numbers[_norm_path(old or path)] = None
+                else:
+                    removed_numbers.setdefault(
+                        _norm_path(path),
+                        _removed_line_numbers(texts.get(path, "")))
+        return removed_numbers.get(_norm_path(base_path), set())
 
     moves = []
 
@@ -417,9 +483,13 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             # kept the defect, so new lines are no proof of a new one (#96).
             # Only here, where it would otherwise be relabelled: a finding
             # on untouched lines needs no note, and one in a new file is new.
+            # The base line must be one the change removed or rewrote: an
+            # untouched line elsewhere only shows the same mistake exists
+            # beside the new code (#238).
             base = _norm_path(finding.get("base_cause"))
             if base and base != "none" and _base_line_exists(
-                    base, new_files, base_lines):
+                    base, new_files, base_lines) and _base_rewritten(
+                        base, _removed_of):
                 finding["origin_base"] = base
                 continue
             why = "every line it cites was added by this change"
