@@ -32,6 +32,13 @@ change behaviour.
   `git pull --ff-only` where the branch is checked out (in that checkout
   or another worktree of it), else a fetch into the branch (#225).
 
+- "Paths cited in changed docs that do not exist" listed a runtime or
+  example path a doc describes (a file the app writes under a folder named
+  only in the prose) as a missing repository path. A cited path is now
+  listed only when its first folder, from the repository root or from the
+  doc's own folder, is a repository folder: one at head, one the change
+  renamed or removed, or a near miss of one (a typo) (#224).
+
 - Findings and question verdicts cite learned-lesson ids ("the L29
   class") that the report never explained. A report that cites lesson ids
   now ends with a "Lessons cited" section listing each id with its text
