@@ -444,6 +444,7 @@ def _find_latest_reviewed_ancestor(root, head_sha, base_sha=None, key=None):
     there is none.
     """
     from . import gitutil
+    from . import scope as scope_mod
 
     reviews_dir = Path(root) / ".radarhound" / "reviews"
     try:
@@ -462,6 +463,11 @@ def _find_latest_reviewed_ancestor(root, head_sha, base_sha=None, key=None):
         if not candidate or not rid or candidate == head_sha:
             continue
         if base_sha and candidate == base_sha:
+            continue
+        if base_sha and scope_mod.baseline_in_base(
+                root, candidate, base_sha, head_sha):
+            # A reused branch name: that review's head is in the base,
+            # and `--base <it>` would review base commits (#66).
             continue
         other_key = data.get("branch")
         if key and other_key and other_key != key:
@@ -938,6 +944,7 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
     candidate = stored.get(source_branch)
     range_from = base_sha
     incremental = False
+    baseline_note = ""
     if not full and isinstance(candidate, str) and candidate:
         try:
             gitutil.run(
@@ -949,6 +956,11 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
         except gitutil.GitError:
             range_from = base_sha
             incremental = False
+        if incremental and scope_mod.baseline_in_base(
+                root, candidate, base_sha, head_sha):
+            range_from = base_sha
+            incremental = False
+            baseline_note = scope_mod.STALE_BASELINE_NOTE
     diff_range = "%s..%s" % (range_from, head_sha)
     numstat_raw = gitutil.run(
         ["diff", "-z", "--numstat", "-M", diff_range], cwd=str(root))
@@ -992,6 +1004,7 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
         files=files,
         incremental=incremental,
         base_only=base_only,
+        baseline_note=baseline_note,
     )
 
 
@@ -1099,6 +1112,110 @@ def _post_pr_review(client, repo, number, payload, head_sha, quiet=True):
           % ("updated" if updated else "posted", number, url or ""),
           file=sys.stderr)
     return url, None
+
+
+_POST_PENDING = "post-pending.json"
+
+
+def _pending_key(repo, number):
+    # Lower case, as github.state_key: the configured and the origin
+    # spelling of the repo may differ in case.
+    return "%s#%d" % (str(repo).lower(), number)
+
+
+def _read_pending(root):
+    path = Path(root) / ".radarhound" / _POST_PENDING
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _pending_names(data, key):
+    """The saved review file names pending under ``key``: bare ``*.json``
+    names only, so a hand-edited file cannot point outside the reviews
+    directory."""
+    value = data.get(key)
+    if not isinstance(value, list):
+        return []
+    return [name for name in value
+            if isinstance(name, str) and name.endswith(".json")
+            and name == Path(name).name and name not in ("", ".json")]
+
+
+def _write_pending(root, data):
+    """Write the pending file atomically. Returns False, after saying so,
+    when it could not be written."""
+    path = Path(root) / ".radarhound" / _POST_PENDING
+    data = {key: value for key, value in data.items() if value}
+    try:
+        if not data:
+            if path.exists():
+                path.unlink()
+            return True
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError as exc:
+        print("radarhound: could not write %s: %s" % (path, exc),
+              file=sys.stderr)
+        return False
+
+
+def _mark_post_pending(root, repo, number, json_path):
+    """Remember a latest-push review whose post failed or was held (#27).
+
+    Its state already moved to the new head, so the next run finds nothing
+    new and would never post it; ``_retry_pending_posts`` does."""
+    data = _read_pending(root)
+    key = _pending_key(repo, number)
+    names = _pending_names(data, key)
+    name = Path(json_path).name
+    if name not in names:
+        names.append(name)
+    data[key] = names
+    if _write_pending(root, data):
+        print("radarhound: the next --post run for pull request #%d posts "
+              "it" % number, file=sys.stderr)
+    else:
+        print("radarhound: a later run will not post it; the review is "
+              "saved in %s" % json_path, file=sys.stderr)
+
+
+def _retry_pending_posts(root, client, repo, number, quiet=True):
+    """Post saved latest-push reviews whose post failed earlier (#27),
+    oldest first; stop at the first that fails again. The file is
+    rewritten after each post, so an interrupt does not post one twice.
+    Returns the number still pending."""
+    data = _read_pending(root)
+    key = _pending_key(repo, number)
+    names = _pending_names(data, key)
+    if names != data.get(key):
+        data[key] = names
+        _write_pending(root, data)
+    reviews = Path(root) / ".radarhound" / "reviews"
+    left = list(names)
+    for name in names:
+        try:
+            payload = json.loads((reviews / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            payload = None
+        if isinstance(payload, dict):
+            print("radarhound: posting review %s, whose post failed before"
+                  % (payload.get("id") or name), file=sys.stderr)
+            _url, error = _post_pr_review(
+                client, repo, number, payload,
+                str(payload.get("head_sha") or ""), quiet=quiet)
+            if error is not None:
+                break
+        # Posted, or gone or unreadable: nothing left to post.
+        left.remove(name)
+        data[key] = left
+        if not _write_pending(root, data):
+            break
+    return len(left)
 
 
 def _check_head_present(root, head_sha):
@@ -2615,6 +2732,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     mr_branch = None
     diff_refs = None
     pr_number = None
+    _pending_left = 0
     pr_repo = None
     if pr is not None:
         from . import github as github_mod
@@ -2639,6 +2757,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             print("radarhound: %s" % exc, file=sys.stderr)
             raise SystemExit(2)
         mr_data = {"title": _pr_title, "description": _pr_body}
+        if post and not dry_run:
+            _pending_left = _retry_pending_posts(
+                root, client, pr_repo, pr_number,
+                quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
     if mr is not None or pr is not None:
         if mr is not None:
             (mr_number, mr_data, diff_refs, base_sha, head_sha,
@@ -2757,6 +2879,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         if scope_choice is None and not full and not scope.incremental:
             _check_wide_range(root, scope, _key)
 
+    _baseline_note = getattr(scope, "baseline_note", "") or ""
+    if _baseline_note:
+        print("radarhound: %s" % _baseline_note, file=sys.stderr)
+        _scope_note = "; ".join(
+            part for part in (_scope_note, _baseline_note) if part)
     _base_only = list(getattr(scope, "base_only", None) or [])
     if _base_only:
         # #187: the base was merged into the branch since the last
@@ -3485,10 +3612,20 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
 
     posted_url = None
     post_error = None
-    if post and pr_number is not None:
+    if (post and pr_number is not None and _pending_left
+            and _is_partial_payload(payload)):
+        # An older latest-push review is still not posted: this one waits
+        # behind it, so the comments keep their order (#27).
+        print("radarhound: an earlier review of this pull request is still "
+              "not posted; this one is held behind it", file=sys.stderr)
+        post_error = "an earlier review is still not posted"
+        _mark_post_pending(root, pr_repo, pr_number, json_path)
+    elif post and pr_number is not None:
         posted_url, post_error = _post_pr_review(
             client, pr_repo, pr_number, payload, scope.head_sha,
             quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
+        if post_error is not None and _is_partial_payload(payload):
+            _mark_post_pending(root, pr_repo, pr_number, json_path)
     elif post:
         _print_post_dry_run(
             root, cfg, mr_number, diff_refs, payload, chunks, scope)

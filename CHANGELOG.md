@@ -25,6 +25,16 @@ change behaviour.
   file and sets only its own `distilled` flags. Lesson counts recorded
   meanwhile (an accept, a decline, a review's use) are added to its own
   before it saves the lessons (#74).
+- A review of the latest push whose `--post` failed (a network error, a
+  GitHub outage) was never posted: the next run found no new commits and
+  stopped. It is now kept in `.radarhound/post-pending.json`, and the next
+  `--post` run on that pull request posts it first, oldest first. While
+  an older one still fails, a newer latest-push review waits behind it,
+  so the comments keep their order (#27).
+- An incremental review whose stored commit was already part of the base
+  (a reused branch name, or the base moved past it) reviewed from that
+  commit, taking in base work. The review now falls back to the
+  merge-base range and says why in the Scope line (#66).
 - In a clone used only for reviews, the base set in config (no `--base`)
   went stale on every push and each run stopped with "local main is N
   commits behind origin/main". When the local base has no commits of its
