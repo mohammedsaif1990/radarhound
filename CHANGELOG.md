@@ -18,6 +18,10 @@ change behaviour.
   same file, and the report says it was moved. It was marked unsure, with
   a warning about the citation, even when the verifier had found the right
   line (#248).
+- An engine call that failed (timed out, exited or answered nothing)
+  while the computer slept is now run once more, so its question is asked
+  instead of dropped. Asking only the questions a review skipped, without
+  a full re-run, is still to do (#244).
 
 ## [0.1.20] - 2026-12-11
 
