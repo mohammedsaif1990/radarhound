@@ -2633,13 +2633,498 @@ def mode_filter(findings, mode):
     return shown, hidden
 
 
+def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
+                        scope_choice_str, scope_note, pre_existing_flag,
+                        dry_run, engines, memory_dir, mr, pr, post,
+                        client, mr_branch, mr_number, pr_number, pr_repo,
+                        diff_refs, review_context, report_mode, started,
+                        branch_arg):
+    """Finish the newest incomplete questions-mode review (``--resume``).
+
+    Runs under the review lock through ``run_review``: selects the
+    source review, applies the refusal rules (writing nothing when
+    refused), rederives range/base/chunks from the source, runs only
+    the unanswered probe work, and merges saved and new results. See
+    ``radarhound/resume.py`` for the pure helpers this calls.
+    """
+    import dataclasses
+
+    from . import budget as budget_mod
+    from . import canary as canary_mod
+    from . import chunking as chunking_mod
+    from . import findings as findings_mod
+    from . import gitutil
+    from . import output as output_mod
+    from . import resume as resume_mod
+    from . import snapshot as snapshot_mod
+    from .passes import verify as verify_mod
+
+    reviews_dir = root / ".radarhound" / "reviews"
+    reviews = resume_mod.load_reviews(reviews_dir)
+    source = resume_mod.select_source(
+        reviews, scope.head_sha, scope_choice_str)
+    if source is None:
+        _fail("no incomplete questions-mode review of this head and "
+              "scope to resume")
+    if pre_existing_flag is not None:
+        try:
+            source_pre = str(source.get("pre_existing") or "off")
+        except Exception:
+            source_pre = "off"
+        if str(pre_existing_flag) != source_pre:
+            _fail("--resume --pre-existing differs from the source "
+                  "review (%s)" % source_pre, code=2)
+    reason = resume_mod.refusal_reason(source, reviews)
+    if reason is not None:
+        _fail("cannot resume %s: %s" % (source.get("id"), reason),
+              code=2)
+    # Step 1: rederive range, base_sha and chunks from the source.
+    try:
+        scope = dataclasses.replace(
+            scope, range_from=str(source.get("range_from") or ""),
+            base_sha=str(source.get("base_sha") or ""))
+    except Exception:
+        pass
+    diff_text_by_file = {}
+    for item in scope.files:
+        diff_text_by_file[item.path] = gitutil.run(
+            ["diff", "%s..%s" % (scope.range_from, scope.head_sha),
+             "--", item.path],
+            cwd=root,
+        )
+    chunks = chunking_mod.make_chunks(
+        scope, diff_text_by_file, cfg, None)
+    reason = resume_mod.refusal_reason(
+        source, reviews,
+        current_chunk_files=[[str(name) for name in
+                              (list(getattr(chunk, "files", [])) or [])]
+                             for chunk in chunks])
+    if reason is not None:
+        _fail("cannot resume %s: %s" % (source.get("id"), reason),
+              code=2)
+    ranks = resume_mod.unanswered_ranks(source.get("questions"))
+    if dry_run:
+        # Report what would resume and write nothing: no review
+        # files, no state, no calls log.
+        print("would resume %s (%d unanswered of %d kept questions)" % (
+            source.get("id"), len(ranks),
+            sum(1 for item in (source.get("questions") or [])
+                if isinstance(item, dict) and item.get("kept"))))
+        print("range: %s..%s (%d files)" % (
+            scope.range_from, scope.head_sha, len(scope.files)))
+        print("chunks: %d" % len(chunks))
+        return {
+            "id": source.get("id"),
+            "md": None,
+            "json": None,
+            "history_dropped": 0,
+            "structure_pins": int(source.get("structure_pins") or 0),
+            "structure_pins_note": None,
+            "decision": None,
+            "chunks": chunks,
+            "scope": scope,
+            "context": review_context,
+            "doc_verdicts": None,
+            "report_mode": report_mode,
+            "mode_hidden": list(source.get("mode_hidden") or []),
+            "resumed_from": source.get("id"),
+            "unanswered_ranks": list(ranks),
+            "status": source.get("status"),
+        }
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    base_id = "%s-%s" % (stamp, scope.head_sha[:7])
+    review_id = base_id
+    suffix = 2
+    while (reviews_dir / (review_id + ".json")).exists():
+        review_id = "%s-%d" % (base_id, suffix)
+        suffix += 1
+
+    def minutes():
+        return (time.monotonic() - started) / 60.0
+
+    calls_file = root / ".radarhound" / "calls.jsonl"
+    calls = []
+    call_budget, minute_budget = _effective_budgets(cfg, scope)
+    budget = budget_mod.Budget(
+        call_budget, minute_budget, started,
+        fail_streak_limit=getattr(cfg, "engine_fail_streak", 6),
+        slept=None, clock=None, last_wake=None)
+    state_key = _state_key_for(root, mr_branch, branch_arg, head_ref,
+                               scope.head_sha)
+
+    entries = canary_mod.read_canary(root)
+    usable_hunt, _tried = _resolve_hunt_engines(cfg, entries)
+    if not usable_hunt:
+        _pick_hunt_engine(cfg, entries, engines)
+        usable_hunt = []
+    hunt_name = usable_hunt[0]
+    verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
+    hunt_engine = _build_engine(cfg, hunt_name, engines)
+    verify_engine = _build_engine(cfg, verify_name, engines)
+    _check_canary(cfg, entries, hunt_name, "hunt", engine=hunt_engine)
+    _check_canary(cfg, entries, verify_name, "verify",
+                  engine=verify_engine)
+    fallback_engines = []
+    for fallback_name in usable_hunt[1:]:
+        fallback_engines.append(
+            (fallback_name, _build_engine(cfg, fallback_name, engines)))
+        _check_canary(cfg, entries, fallback_name, "hunt",
+                      engine=fallback_engines[-1][1])
+    try:
+        from . import lessons as lessons_mod
+
+        all_lessons = lessons_mod.load_lessons(root, memory_dir)
+    except Exception:
+        all_lessons = []
+
+    raw_dir = str(reviews_dir / (review_id + ".raw"))
+    saved_findings = [dict(item) for item in
+                      (source.get("findings") or [])
+                      if isinstance(item, dict)]
+    new_probe_findings = []
+    probe_records = []
+    probe_chunks = []
+    metas_by_rank = {}
+    kept, refuted, verify_calls = [], [], []
+    deduped_count = 0
+    folded = {"findings": [], "suppressed": [],
+              "still_open": [], "carried": []}
+    _branch_review_ids = set()
+    if ranks:
+        by_rank = {}
+        for item in source.get("questions") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                rank = int(item.get("rank"))
+            except (TypeError, ValueError):
+                continue
+            if rank in ranks:
+                by_rank[rank] = item
+        ordered = [by_rank[rank] for rank in sorted(by_rank)]
+        rank_map = resume_mod.position_to_rank_map(sorted(by_rank))
+        probe_chunks_in = []
+        for entry in ordered:
+            try:
+                source_number = int(entry.get("chunk", 1) or 1)
+            except (TypeError, ValueError):
+                source_number = 1
+            if 1 <= source_number <= len(chunks):
+                origin = chunks[source_number - 1]
+            else:
+                origin = chunks[0]
+            probe_chunks_in.append(chunking_mod.Chunk(
+                files=list(origin.files),
+                diff_lines=origin.diff_lines))
+        with snapshot_mod.Snapshot(root, head=scope.head_sha) as snap:
+            from . import rules as rules_mod
+            try:
+                if bool(getattr(cfg, "project_rules", True)):
+                    rules_obj = rules_mod.load_rules(
+                        snap, cfg, root=root)
+                else:
+                    rules_obj = rules_mod.Rules(
+                        [], [], [],
+                        profile=rules_mod.load_profile(root, cfg))
+            except Exception:
+                rules_obj = rules_mod.Rules([], [], [])
+            new_probe_findings, probe_records, probe_chunks = \
+                resume_mod.run_probe_stage(
+                    ordered, probe_chunks_in, diff_text_by_file, scope,
+                    hunt_engine, hunt_name, cfg, snap, budget,
+                    calls_file, review_id, root=root, raw_dir=raw_dir,
+                    fallback_engines=fallback_engines, rules=rules_obj,
+                    rank_map=rank_map)
+            calls.extend(probe_records)
+            for position, chunk in enumerate(probe_chunks or [], 1):
+                try:
+                    rank = int(rank_map.get(position, position))
+                except (TypeError, ValueError):
+                    continue
+                try:
+                    metas_by_rank[rank] = dict(
+                        getattr(chunk, "hunt", {}) or {})
+                except Exception:
+                    pass
+            try:
+                findings_mod.relocate_diff_positions(
+                    new_probe_findings,
+                    {number: list(getattr(chunk, "files", []) or [])
+                     for number, chunk in enumerate(chunks, 1)},
+                    diff_text_by_file, snap)
+            except Exception:
+                pass
+            exclusion = resume_mod.computed_exclusion_set(
+                saved_findings, source.get("refuted"),
+                source.get("suppressed"), source.get("tracked"),
+                source.get("still_open"), source.get("mode_hidden"),
+                snapshot_dir=snap)
+            kept_new, _dropped = resume_mod.filter_new_findings(
+                new_probe_findings, exclusion)
+            try:
+                if reviews_dir.is_dir():
+                    for _rp in reviews_dir.glob("*.json"):
+                        try:
+                            _rd = json.loads(
+                                _rp.read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            continue
+                        if (isinstance(_rd, dict)
+                                and _rd.get("branch") == state_key
+                                and _rd.get("id")):
+                            _branch_review_ids.add(_rd.get("id"))
+            except OSError:
+                pass
+            try:
+                findings_mod.attach_earlier(
+                    root / ".radarhound" / "findings.jsonl",
+                    kept_new, snap, _branch_review_ids)
+            except Exception:
+                pass
+            try:
+                _decision_depth = int(
+                    (source.get("decision") or {}).get("depth") or 2)
+            except (TypeError, ValueError):
+                _decision_depth = 2
+            deduped_new, deduped_count = findings_mod.dedupe(kept_new)
+            kept, refuted, verify_calls = verify_mod.run_verify(
+                deduped_new, _decision_depth, verify_engine,
+                verify_name, cfg, snap, budget, calls_file, review_id,
+                context=review_context, raw_dir=raw_dir,
+                base_sha=scope.base_sha)
+            calls.extend(verify_calls)
+            findings_mod.correct_origins(
+                kept, scope, diff_text_by_file,
+                base_lines=findings_mod.base_line_counter(
+                    root, getattr(scope, "base_sha", None)))
+            try:
+                findings_mod.flag_bad_citations(kept, snap,
+                                                diff_text_by_file)
+            except Exception:
+                pass
+            findings_mod.annotate_calls(kept)
+            kept, _history_dropped = _drop_history_findings(kept, cfg)
+            _carry_from = set(_branch_review_ids or set())
+            _carry_from.discard(str(source.get("id") or ""))
+            folded = findings_mod.apply_review(
+                root / ".radarhound" / "findings.jsonl",
+                review_id, kept,
+                [item.path for item in scope.files], snap,
+                carry_from=_carry_from or None,
+                earlier_reviews=_branch_review_ids)
+    saved_ids = resume_mod.saved_fingerprints(
+        saved_findings, source.get("refuted"), source.get("suppressed"),
+        source.get("tracked"), source.get("still_open"),
+        source.get("mode_hidden"))
+    stripped_saved = resume_mod.strip_group_keys(saved_findings)
+    new_shown = [dict(item) for item in folded.get("findings", [])
+                 if isinstance(item, dict)]
+    carried = resume_mod.filter_saved_duplicates(
+        [item for item in folded.get("carried", [])
+         if isinstance(item, dict)], saved_ids)
+    still_open_new = resume_mod.filter_saved_duplicates(
+        [item for item in folded.get("still_open", [])
+         if isinstance(item, dict)], saved_ids)
+    from .passes import group as group_mod
+    try:
+        with snapshot_mod.Snapshot(root, head=scope.head_sha) as _snap2:
+            _grouped, grouping, group_calls = \
+                group_mod.group_findings(
+                    new_shown, verify_engine, verify_name, cfg,
+                    _snap2, budget, calls_file, review_id,
+                    raw_dir=raw_dir)
+    except Exception:
+        _grouped, grouping, group_calls = list(new_shown), {
+            "ran": False, "findings": 0, "groups": 0}, []
+    calls.extend(group_calls or [])
+    try:
+        findings_mod.record_groups(
+            root / ".radarhound" / "findings.jsonl", new_shown,
+            review_id)
+    except Exception as exc:
+        print("radarhound: could not store the finding groups (%s); "
+              "give each finding its own verdict" % exc,
+              file=sys.stderr)
+        for _item in new_shown:
+            if isinstance(_item, dict):
+                _item["verdict_alone"] = True
+    merged_questions = []
+    for item in source.get("questions") or []:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        try:
+            rank = int(entry.get("rank"))
+        except (TypeError, ValueError):
+            merged_questions.append(entry)
+            continue
+        meta = metas_by_rank.get(rank)
+        if isinstance(meta, dict) and meta:
+            entry["probe_status"] = meta.get("status")
+            why = meta.get("no_defect_why")
+            entry["no_defect_why"] = str(why) if why else None
+        if rank in metas_by_rank:
+            entry["probe_findings"] = sum(
+                1 for finding in new_probe_findings
+                if isinstance(finding, dict)
+                and finding.get("question") == rank)
+        merged_questions.append(entry)
+    probe_failures, probe_skipped = resume_mod.recompute_probe_outcome(
+        merged_questions, metas_by_rank)
+    try:
+        from . import doctype as _doctype_mod
+
+        _classifier_status = _doctype_mod.LAST_STATUS
+    except Exception:
+        _classifier_status = None
+    resumed_partial = {
+        "calls": {"count": len(calls),
+                  "seconds": sum(call.get("seconds", 0.0)
+                                 for call in calls)},
+        "minutes": minutes(),
+        "deduped": int(deduped_count or 0),
+        "history_dropped": 0,
+        "pre_existing_repeats": 0,
+        "slept_seconds": 0,
+        "time_by_pass": _time_by_pass_rows(calls_file, review_id),
+        "grouping": grouping,
+        "call_budget": call_budget,
+        "minute_budget": minute_budget,
+        "budget_hit": budget.hit or budget.check(),
+        "findings": list(new_shown),
+        "refuted": list(refuted or []),
+        "suppressed": list(folded.get("suppressed") or []),
+        "still_open": list(still_open_new or []),
+        "carried": list(carried or []),
+        "tracked": [],
+        "mode_hidden": [],
+        "hunt_failures": [],
+        "verify_failures": [
+            {"batch": int((record or {}).get("batch", 0) or 0),
+             "rc": int((record or {}).get("rc", 0) or 0)}
+            for record in (verify_calls or [])
+            if isinstance(record, dict) and record.get("failed")],
+        "rules_errors": [],
+        "questions": merged_questions,
+        "probe_failures": probe_failures,
+        "probe_skipped": probe_skipped,
+        "engine_notes": [],
+        "engines": {"hunt": hunt_name, "verify": verify_name,
+                    "probe": hunt_name},
+    }
+    try:
+        from . import __version__ as _running_version
+    except Exception:
+        _running_version = ""
+    merged = resume_mod.merge_payload(
+        source, resumed_partial, review_id, _running_version,
+        all_lessons=all_lessons, resumed_ran_probe=True)
+    try:
+        _status, _hunt_failures, _verify_failures, _hunt_skipped, \
+            _probe_failures_s, _probe_skipped_s = _review_status(
+                chunks, merged.get("verify_failures"), probe_chunks
+                if probe_chunks else [])
+    except Exception:
+        _status = merged.get("status")
+    merged["status"] = _status
+    merged["probe_failures"] = list(probe_failures)
+    merged["probe_skipped"] = list(probe_skipped)
+    shown_findings, hidden_findings = mode_filter(
+        list(new_shown) + list(stripped_saved), report_mode)
+    # Like the normal path, the report shows the mode-filtered
+    # findings; saved entries keep last_review = the source id
+    # because only new findings went through apply_review above.
+    merged["findings"] = list(shown_findings)
+    merged["mode_hidden"] = list(hidden_findings)
+    try:
+        merged["lesson_texts"] = output_mod.cited_lessons(
+            merged, all_lessons)
+    except Exception:
+        pass
+    try:
+        _unread = output_mod.source_unread_run_note(
+            merged.get("findings"))
+    except Exception:
+        _unread = None
+    _engine_notes = [note for note in
+                     (merged.get("engine_notes") or [])
+                     if "could not read source" not in str(note)]
+    if _unread and _unread not in _engine_notes:
+        _engine_notes.append(_unread)
+    _add_classifier_note(_engine_notes)
+    if _engine_notes:
+        merged["engine_notes"] = list(_engine_notes)
+    json_path, md_path = output_mod.write_review(
+        reviews_dir, review_id, merged, chunks, scope)
+    if resume_mod.should_advance_state(merged):
+        state[state_key] = scope.head_sha
+        _write_state(state_file, state)
+    posted_url, post_error = None, None
+    if post and pr_number is not None and merged.get("status") \
+            == "reviewed":
+        posted_url, post_error = _post_pr_review(
+            client, pr_repo, pr_number, merged, scope.head_sha,
+            quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
+        if post_error is not None and _is_partial_payload(merged):
+            _mark_post_pending(root, pr_repo, pr_number, json_path)
+    elif post:
+        _print_post_dry_run(
+            root, cfg, mr_number, diff_refs, merged, chunks, scope)
+    _repeat_engine_notes(_engine_notes)
+    print(str(md_path))
+    return {
+        "id": review_id,
+        "md": str(md_path),
+        "json": str(json_path),
+        "resumed_from": source.get("id"),
+        "unanswered_ranks": list(ranks),
+        "decision": None,
+        "chunks": chunks,
+        "scope": scope,
+        "findings": list(shown_findings),
+        "mode_hidden": list(hidden_findings),
+        "report_mode": report_mode,
+        "history_dropped": 0,
+        "structure_pins": int(source.get("structure_pins") or 0),
+        "structure_pins_note": None,
+        "refuted": list(refuted or []),
+        "suppressed": list(folded.get("suppressed") or []),
+        "still_open": list(still_open_new or []),
+        "tracked": [],
+        "scope_choice": scope_choice_str,
+        "calls": calls,
+        "budget_hit": merged.get("budget_hit"),
+        "mr": None,
+        "pr": pr_number,
+        "posted_url": posted_url,
+        "post_error": post_error,
+        "diff_refs": diff_refs,
+        "failed_calls": sum(
+            1 for record in (calls or [])
+            if isinstance(record, dict) and record.get("failed")),
+        "context": review_context,
+        "doc_verdicts": None,
+        "status": merged.get("status"),
+        "hunt_failures": list(merged.get("hunt_failures") or []),
+        "verify_failures": list(merged.get("verify_failures") or []),
+        "hunt_skipped": list(merged.get("hunt_skipped") or []),
+        "deduped": int(merged.get("deduped") or 0),
+        "hunt_mode": "questions",
+        "questions": list(merged_questions),
+        "probe_failures": list(probe_failures),
+        "probe_skipped": list(probe_skipped),
+    }
+
+
 def _run_review_impl(repo=None, base=None, head=None, full=False,
                      dry_run=False, engines=None, memory_dir=None,
                      mr=None, post=False, client=None, title=None,
                      description_file=None, context=None, hunt_mode=None,
                      no_fetch=False, branch=None, scope_choice=None,
                      pre_existing=None, report_mode=None, again=False,
-                     pr=None, sleep_watch=None, force=False):
+                     pr=None, sleep_watch=None, force=False,
+                     resume=False):
     """Run the review flow. Returns an info dict.
 
     ``engines`` optionally injects ``{name: engine}`` instances (tests);
@@ -2726,6 +3211,20 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             file=sys.stderr,
         )
         raise SystemExit(2)
+    if resume:
+        from . import resume as _resume_mod
+
+        _resume_mod.validate_resume_args(
+            {"resume": True, "full": full, "base": base, "head": head,
+             "branch": branch,
+             "scope": scope_choice if scope_choice != "auto" else None,
+             "scope_choice": None, "hunt_mode": hunt_mode,
+             "again": again, "pre_existing": None},
+        )
+        if again:
+            print("radarhound: --resume cannot be used with --again",
+                  file=sys.stderr)
+            raise SystemExit(2)
     _scope_choice_str = scope_choice or "auto"
     _scope_note = None
     _ref_notes = []  # #231/#235: refs swapped for their remote copies
@@ -2913,7 +3412,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     _nothing_new = getattr(scope, "incremental", False) and (
         (scope.range_from and scope.range_from == scope.head_sha)
         or (not scope.files and getattr(scope, "base_only", None)))
-    if _nothing_new and not post and not dry_run and not again:
+    if _nothing_new and not post and not dry_run and not again and not resume:
         # #203: nothing was committed since the last review of this
         # branch. Saying "skipped: 0 code lines" and exiting 0 read as a
         # clean pass; this is no review at all.
@@ -2926,7 +3425,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                  if scope.range_from != scope.head_sha else ""),
               code=EXIT_NOTHING_NEW)
 
-    if not again and not dry_run:
+    if not again and not dry_run and not resume:
         _dup_reviews_dir = root / ".radarhound" / "reviews"
         _dup_state_key = _state_key_for(
             root, mr_branch, branch, head_ref, scope.head_sha)
@@ -3041,6 +3540,19 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             local_title_text, local_desc_text)
     else:
         review_context = None
+
+    if resume:
+        return _run_resumed_review(
+            root=root, cfg=cfg, scope=scope, state=state,
+            state_file=state_file, head_ref=head_ref,
+            scope_choice_str=_scope_choice_str, scope_note=_scope_note,
+            pre_existing_flag=pre_existing, dry_run=dry_run,
+            engines=engines, memory_dir=memory_dir, mr=mr, pr=pr,
+            post=post, client=client, mr_branch=mr_branch,
+            mr_number=mr_number, pr_number=pr_number, pr_repo=pr_repo,
+            diff_refs=diff_refs, review_context=review_context,
+            report_mode=_effective_report_mode,
+            started=started, branch_arg=branch)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     base_id = "%s-%s" % (stamp, scope.head_sha[:7])
@@ -3732,12 +4244,14 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                client=None, title=None, description_file=None,
                context=None, hunt_mode=None, no_fetch=False,
                branch=None, scope_choice=None, pre_existing=None,
-               report_mode=None, again=False, pr=None, force=False):
+               report_mode=None, again=False, pr=None, force=False,
+               resume=False):
     """Run the review flow, one at a time per repo (B33).
 
     Takes ``.radarhound/review.lock`` unless ``dry_run`` is set;
     exits 3 when another review holds it. ``again`` re-reviews a
-    range that already has a reviewed report.
+    range that already has a reviewed report. ``resume`` finishes the
+    newest incomplete questions-mode review of the same range/head.
     """
     _preload_modules()
     if dry_run:
@@ -3749,7 +4263,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
-            again=again, pr=pr, force=force)
+            again=again, pr=pr, force=force, resume=resume)
     from . import config as config_mod
     from . import project as project_mod
 
@@ -3883,7 +4397,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
                 branch=branch, scope_choice=scope_choice,
                 pre_existing=pre_existing, report_mode=report_mode,
-                again=again, pr=pr, sleep_watch=_sleep_watch, force=force)
+                again=again, pr=pr, sleep_watch=_sleep_watch, force=force,
+                resume=resume)
     finally:
         running_mod.unregister(running_path)
         try:
