@@ -158,14 +158,74 @@ def _group_members(payload, head):
             and not item.get("group_head")]
 
 
+def _note_path(path):
+    """A path for a one-line Markdown note (#251): whitespace runs (a
+    newline too) become one space, secrets and the home folder are
+    masked, and ``_`` and ``*`` are escaped, so ``__init__.py`` is not
+    read as bold."""
+    from .engines import _scrub
+
+    text = _scrub(" ".join(str(path or "").split()))
+    return text.replace("_", "\\_").replace("*", "\\*")
+
+
+def _unread_paths(finding, most=3):
+    """What the verifier says it could not read, masked for a posted
+    comment (#251): up to ``most`` paths and "N more", or "" when it named
+    none (the words of its "why" said so)."""
+    paths = finding.get("unread") if isinstance(finding, dict) else None
+    if not isinstance(paths, list):
+        return ""
+    names = [_note_path(path) for path in paths if str(path or "").strip()]
+    if not names:
+        return ""
+    text = ", ".join(names[:most])
+    if len(names) > most:
+        text += " and %d more" % (len(names) - most)
+    return text
+
+
 def source_unread_line(finding):
     """The note for a verdict whose verifier could not read source it
-    wanted (#207), or None."""
+    wanted (#207), naming what it could not read (#251), or None."""
     if not (isinstance(finding, dict) and finding.get("source_unread")):
         return None
-    return ("The verifier could not read some source it wanted (a "
-            "dependency, or a path outside the reviewed tree); this verdict "
-            "rests partly on what it remembers of that code.")
+    paths = _unread_paths(finding)
+    return ("The verifier could not read some source it wanted (%s); this "
+            "verdict rests partly on what it remembers of that code." % (
+                paths or "a dependency, or a path outside the reviewed "
+                "tree"))
+
+
+def source_unread_run_note(findings, most=3):
+    """The run note for checked findings whose verifier could not read
+    source it wanted (#207), naming them and what it wanted (#251), or
+    None. Give it the findings the report lists (the payload's), so it
+    never names one a later step dropped or moved out."""
+    from .engines import _scrub
+
+    hit = [item for item in (findings or [])
+           if isinstance(item, dict) and item.get("source_unread")]
+    if not hit:
+        return None
+    named = []
+    for item in hit[:most]:
+        title = _scrub(" ".join(str(item.get("title") or "").split()))
+        if len(title) > 60:
+            title = title[:57].rstrip() + "..."
+        where = item.get("file") or "?"
+        if item.get("line_start"):
+            where = "%s:%s" % (where, item.get("line_start"))
+        named.append('"%s" at %s, wanted %s' % (
+            title or "untitled", _note_path(where),
+            _unread_paths(item, 2) or "a dependency"))
+    if len(hit) > most:
+        named.append("%d more" % (len(hit) - most))
+    return ("the verifier could not read source it wanted for %d checked "
+            "finding%s (%s); %s partly on memory" % (
+                len(hit), "" if len(hit) == 1 else "s", "; ".join(named),
+                "that verdict rests" if len(hit) == 1
+                else "those verdicts rest"))
 
 
 def bad_cites_line(finding):

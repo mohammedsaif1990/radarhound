@@ -24,6 +24,7 @@ class ClassifyOnAnotherEngineTest(unittest.TestCase):
         self.engines = {"bad": self.bad, "good": self.good}
         self.addCleanup(setattr, doctype_mod, "LAST_STATUS", None)
         self.addCleanup(setattr, doctype_mod, "LAST_NOTE", None)
+        self.addCleanup(setattr, doctype_mod, "LAST_WHY", None)
 
     def _run(self, passing):
         first = doctype_mod.decide(self.pairs, self.cfg, lambda: self.bad)
@@ -41,14 +42,41 @@ class ClassifyOnAnotherEngineTest(unittest.TestCase):
         self.assertEqual(out["plan.md"].by, "model")
         self.assertEqual(len(self.good.calls), 1)
         self.assertEqual(doctype_mod.LAST_STATUS, ("good", "ok"))
-        self.assertIn("classifier bad failed; classified on good instead",
+        self.assertIn("classifier bad failed (", doctype_mod.LAST_NOTE)
+        self.assertIn("; classified on good instead", doctype_mod.LAST_NOTE)
+
+    def test_the_fallback_note_says_why_the_first_engine_failed(self):
+        _first, _out = self._run({"bad", "good"})
+        note = doctype_mod.LAST_NOTE
+        self.assertIn("credit balance too low", note)
+        self.assertLess(note.index("credit balance too low"),
+                        note.index("classified on good instead"))
+
+    def test_a_skipped_classifier_says_why_in_the_fallback_note(self):
+        with mock.patch.object(doctype_mod, "recent_classifier_failures",
+                               return_value=3):
+            first, out = self._run_with_calls_file({"bad", "good"})
+        self.assertIn("classifier bad was skipped (its last 3 calls "
+                      "failed); classified on good instead",
                       doctype_mod.LAST_NOTE)
+
+    def _run_with_calls_file(self, passing):
+        first = doctype_mod.decide(self.pairs, self.cfg, lambda: self.bad,
+                                   calls_file=Path("calls.jsonl"))
+        with mock.patch("radarhound.canary.read_canary", return_value={}), \
+                mock.patch("radarhound.canary.engine_ok",
+                           side_effect=lambda entries, name, *a, **k:
+                           (name in passing, "")):
+            return first, review_mod._classify_on_another_engine(
+                Path("."), self.pairs, self.cfg, self.engines, None, "rid",
+                None, first)
 
     def test_with_no_other_passing_engine_the_failure_stands(self):
         first, out = self._run({"bad"})
         self.assertIs(out, first)
         self.assertEqual(doctype_mod.LAST_STATUS, ("bad", "failed"))
         self.assertIn("credit balance too low", doctype_mod.LAST_NOTE)
+        self.assertIn("credit balance too low", doctype_mod.LAST_WHY)
         self.assertEqual(self.good.calls, [])
 
     def test_a_working_classifier_is_not_run_again(self):
