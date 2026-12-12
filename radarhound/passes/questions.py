@@ -1415,6 +1415,30 @@ def build_sibling_task(guard, guarded_text, guard_diff, sites,
     return "\n".join(lines)
 
 
+def run_probe_stage(questions_subset, chunks, diff_text_by_file, scope,
+                    engine, engine_name, cfg, snapshot, budget, calls_file,
+                    review_id, root=None, raw_dir=None, fallback_engines=None,
+                    rules=None, pre_existing_on=True, rank_map=None,
+                    runner=None):
+    """Run one probe batch; map probe positions to saved ranks at edges.
+
+    The probe works on positions 1..n inside, as today. ``rank_map``
+    maps each probe position to its saved rank (identity on the normal
+    path); findings carry the saved rank in ``question`` and raw files
+    are renamed from position names to rank names, including the
+    recheck dir. Shared with the ``--resume`` path in
+    ``radarhound/resume.py``.
+    """
+    from .. import resume as resume_mod
+
+    return resume_mod.run_probe_stage(
+        questions_subset, chunks, diff_text_by_file, scope, engine,
+        engine_name, cfg, snapshot, budget, calls_file, review_id,
+        root=root, raw_dir=raw_dir, fallback_engines=fallback_engines,
+        rules=rules, pre_existing_on=pre_existing_on, rank_map=rank_map,
+        runner=runner)
+
+
 def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                   snapshot, budget, calls_file, review_id, all_lessons=None,
                   context=None, doc_verdicts=None, root=None, raw_dir=None,
