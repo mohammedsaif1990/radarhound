@@ -410,6 +410,25 @@ def _failed(result):
         return True
 
 
+def _add_usage(first, second):
+    """Two calls' usage added up, key by key; None when neither has any."""
+    if not isinstance(first, dict) or not first:
+        return second
+    if not isinstance(second, dict) or not second:
+        return dict(first)
+    total = dict(second)
+    for key, value in first.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        have = total.get(key)
+        if isinstance(have, bool) or not isinstance(have, (int, float)):
+            if key not in total:
+                total[key] = value
+            continue
+        total[key] = have + value
+    return total
+
+
 class TemplateEngine:
     """One command-template engine."""
 
@@ -574,11 +593,31 @@ class TemplateEngine:
             why = (failure_reason(result) or "failed").split(":", 1)[0]
         except Exception:
             why = "failed"
+        # The run again is one more call: it is held to the review's
+        # budget and counted in it (#244 review).
+        budget = getattr(watch, "budget", None)
+        if budget is not None:
+            try:
+                blocked = budget.check()
+            except Exception:
+                blocked = None
+            if blocked:
+                print("radarhound: a call to engine '%s' failed (%s) after "
+                      "the computer slept while it ran; not run again: %s"
+                      % (self.name, why, blocked), file=sys.stderr)
+                return result
+            try:
+                budget.note_call()
+            except Exception:
+                pass
         print("radarhound: a call to engine '%s' failed (%s) after the "
               "computer slept while it ran; running it again"
               % (self.name, why), file=sys.stderr)
-        return self._run_once(task, workdir, tools, model=model,
-                              effort=effort, task_name=task_name)
+        again = self._run_once(task, workdir, tools, model=model,
+                               effort=effort, task_name=task_name)
+        # What the first try spent is still spent (#244 review).
+        again.usage = _add_usage(result.usage, again.usage)
+        return again
 
     def _run_once(self, task, workdir, tools, model=None, effort=None,
                   task_name=None):

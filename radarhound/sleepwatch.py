@@ -80,6 +80,9 @@ class SleepWatch:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
+        # The review's budget, when it set one: a call run again after a
+        # sleep is held to it (#244).
+        self.budget = None
 
     def tick(self):
         """Read the clock once and count the gap since the last read.
