@@ -381,6 +381,35 @@ def _split_output_json(text, rc):
             return "", None, 0
 
 
+def _sleep_watch():
+    """The running review's sleep watch, or None (#244)."""
+    try:
+        from .. import sleepwatch
+
+        return sleepwatch.current()
+    except Exception:
+        return None
+
+
+def _slept_seconds(watch):
+    """Seconds ``watch`` has seen the computer sleep; 0 without one."""
+    if watch is None:
+        return 0.0
+    try:
+        return float(watch.slept_seconds())
+    except Exception:
+        return 0.0
+
+
+def _failed(result):
+    """Whether an engine result is a failed call: a non-zero exit (124
+    is a timeout) or an empty answer."""
+    try:
+        return int(result.rc) != 0 or not str(result.text or "").strip()
+    except Exception:
+        return True
+
+
 class TemplateEngine:
     """One command-template engine."""
 
@@ -522,7 +551,38 @@ class TemplateEngine:
     # -- running ---------------------------------------------------------
     def run(self, task, workdir, tools, model=None, effort=None,
             task_name=None):
-        """Run the engine on ``task`` in ``workdir``."""
+        """Run the engine on ``task`` in ``workdir``.
+
+        A call that failed (timed out, a non-zero exit or an empty
+        answer) while the computer slept is run once more (#244): the
+        sleep stopped it, not the engine, and the question it asked would
+        otherwise be dropped.
+        """
+        watch = _sleep_watch()
+        slept_before = _slept_seconds(watch)
+        result = self._run_once(task, workdir, tools, model=model,
+                                effort=effort, task_name=task_name)
+        if watch is None or not _failed(result):
+            return result
+        if _slept_seconds(watch) <= slept_before:
+            return result
+        try:
+            from . import failure_reason
+
+            # Only the kind ("timed out", "exit 2"): the engine's own
+            # text stays in the calls log.
+            why = (failure_reason(result) or "failed").split(":", 1)[0]
+        except Exception:
+            why = "failed"
+        print("radarhound: a call to engine '%s' failed (%s) after the "
+              "computer slept while it ran; running it again"
+              % (self.name, why), file=sys.stderr)
+        return self._run_once(task, workdir, tools, model=model,
+                              effort=effort, task_name=task_name)
+
+    def _run_once(self, task, workdir, tools, model=None, effort=None,
+                  task_name=None):
+        """Run the engine once on ``task`` in ``workdir``."""
         workdir = Path(workdir)
         argv, stdin_text, env_overrides = self.build_command(
             task, workdir, tools, model=model, effort=effort,
