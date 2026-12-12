@@ -18,6 +18,10 @@ change behaviour.
   added in the same file, and the report says it was moved. It was marked unsure, with
   a warning about the citation, even when the verifier had found the right
   line (#248).
+- An engine call that failed (timed out, exited or answered nothing)
+  while the computer slept is now run once more, so its question is asked
+  instead of dropped. Asking only the questions a review skipped, without
+  a full re-run, is still to do (#244).
 - `rh feedback` now says which lesson a warning is about and which
   findings it was learned from, e.g. lesson L1 ("Hold the lock.", learned
   from finding 1a2b...) was saved without the file pattern. It named

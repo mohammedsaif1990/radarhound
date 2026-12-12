@@ -3147,6 +3147,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                if sleep_watch is not None else None),
         clock=getattr(sleep_watch, "clock", None),
         last_wake=getattr(sleep_watch, "last_wake", None))
+    if sleep_watch is not None:
+        # A call run again after a sleep is held to this budget (#244).
+        try:
+            sleep_watch.budget = budget
+        except Exception:
+            pass
 
     state_key = _state_key_for(root, mr_branch, branch, head_ref,
                                  scope.head_sha)

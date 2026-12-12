@@ -26,6 +26,15 @@ INTERVAL_S = 5.0
 # than the interval is.
 THRESHOLD_S = 30.0
 
+# The watch of the review that is running, so an engine call can tell
+# that the computer slept while it ran (#244).
+_ACTIVE = None
+
+
+def current():
+    """The :class:`SleepWatch` of the running review, or None."""
+    return _ACTIVE
+
 
 def steady_clock():
     """A clock in seconds that counts sleep and ignores time changes.
@@ -71,6 +80,9 @@ class SleepWatch:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
+        # The review's budget, when it set one: a call run again after a
+        # sleep is held to it (#244).
+        self.budget = None
 
     def tick(self):
         """Read the clock once and count the gap since the last read.
@@ -115,13 +127,19 @@ class SleepWatch:
             self.tick()
 
     def __enter__(self):
+        global _ACTIVE
         self.tick()
+        self._prev_active = _ACTIVE
+        _ACTIVE = self
         self._thread = threading.Thread(
             target=self._run, name="rh-sleepwatch", daemon=True)
         self._thread.start()
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        global _ACTIVE
+        if _ACTIVE is self:
+            _ACTIVE = getattr(self, "_prev_active", None)
         self._stop.set()
         thread = self._thread
         if thread is not None:
@@ -140,4 +158,4 @@ def minutes_text(seconds):
     return "about %d minute%s" % (minutes, "" if minutes == 1 else "s")
 
 
-__all__ = ["SleepWatch", "minutes_text", "steady_clock"]
+__all__ = ["SleepWatch", "current", "minutes_text", "steady_clock"]
