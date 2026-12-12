@@ -252,6 +252,31 @@ def _append_sources(lesson, batch, indexes):
             sources.append(source)
 
 
+def _lesson_label(text, batch, indexes):
+    """The proposed lesson's first words and the findings it was learned
+    from, for a note about it (#253): a batch holds several findings, so
+    a note must say which lesson and which findings it is about."""
+    words = str(text or "").replace('"', "'").split()
+    head = " ".join(words[:8]) + (" ..." if len(words) > 8 else "")
+    # A finding's id; else where the feedback came from (a review
+    # comment's "repo!MR#note"), or a lesson added by hand.
+    names = []
+    for i in indexes:
+        item = batch[i]
+        if item.get("fp"):
+            name = "finding %s" % item.get("fp")
+        elif item.get("source") and item.get("source") != "manual":
+            name = str(item.get("source"))
+        else:
+            name = "a lesson added by hand"
+        if name not in names:
+            names.append(name)
+    text = ", ".join(names[:3])
+    if len(names) > 3:
+        text += " and %d more" % (len(names) - 3)
+    return '"%s", learned from %s' % (head or "no text", text or "nothing")
+
+
 def apply_ops(lessons, batch, ops):
     """Validate and apply distill ``ops`` to ``lessons`` in place.
 
@@ -289,17 +314,21 @@ def apply_ops(lessons, batch, ops):
             scope = op.get("scope")
             if kind not in KINDS:
                 print(
-                    "radarhound: learning: a proposed lesson was not saved: "
-                    "its kind %r is not one of %s"
-                    % (kind, ", ".join(sorted(KINDS))),
+                    "radarhound: learning: a proposed lesson (%s) was not "
+                    "saved: its kind %r is not one of %s"
+                    % (_lesson_label(text, batch, indexes), kind,
+                       ", ".join(sorted(KINDS))),
                     file=sys.stderr,
                 )
                 _drop("bad kind")
                 continue
             if not isinstance(text, str) or not 1 <= len(text) <= 300:
                 print(
-                    "radarhound: learning: a proposed lesson was not saved: "
-                    "its text %s" % _text_problem(text),
+                    "radarhound: learning: a proposed lesson (%s) was not "
+                    "saved: its text %s" % (
+                        _lesson_label(text if isinstance(text, str) else "",
+                                      batch, indexes),
+                        _text_problem(text)),
                     file=sys.stderr,
                 )
                 _drop("bad text")
@@ -307,10 +336,12 @@ def apply_ops(lessons, batch, ops):
             split = _scope_split(scope, batch, indexes)
             sources = ", ".join(sorted({str(batch[i].get("file") or "?")
                                         for i in indexes}))
+            label = _lesson_label(text, batch, indexes)
             if split is None:
                 print(
-                    "radarhound: learning: a proposed lesson was not saved: "
-                    "its file pattern %r is not a list of patterns" % (scope,),
+                    "radarhound: learning: a proposed lesson (%s) was not "
+                    "saved: its file pattern %r is not a list of patterns"
+                    % (label, scope),
                     file=sys.stderr,
                 )
                 _drop("bad scope")
@@ -318,10 +349,10 @@ def apply_ops(lessons, batch, ops):
             matched, unmatched = split
             if unmatched and not matched:
                 print(
-                    "radarhound: learning: a proposed lesson was not saved: "
-                    "its file pattern%s %s match%s none of the files it was "
-                    "learned from (%s)" % (
-                        "s" if len(unmatched) > 1 else "",
+                    "radarhound: learning: a proposed lesson (%s) was not "
+                    "saved: its file pattern%s %s match%s none of the files "
+                    "it was learned from (%s)" % (
+                        label, "s" if len(unmatched) > 1 else "",
                         _patterns(unmatched),
                         "" if len(unmatched) > 1 else "es",
                         sources),
@@ -329,21 +360,23 @@ def apply_ops(lessons, batch, ops):
                 )
                 _drop("bad scope")
                 continue
+            scope = matched
+            new_id = lessons_mod.next_id(lessons)
             if unmatched:
                 # Keep the lesson on the patterns its findings back (#139).
                 print(
-                    "radarhound: learning: a proposed lesson was saved without "
+                    "radarhound: learning: lesson %s (%s) was saved without "
                     "the file pattern%s %s: %s none of the files it was "
                     "learned from (%s); it covers %s" % (
+                        new_id, label,
                         "s" if len(unmatched) > 1 else "",
                         _patterns(unmatched),
                         "they match" if len(unmatched) > 1 else "it matches",
                         sources, _patterns(matched)),
                     file=sys.stderr,
                 )
-            scope = matched
             record = {
-                "id": lessons_mod.next_id(lessons),
+                "id": new_id,
                 "kind": kind,
                 "scope": list(scope),
                 "text": text,
