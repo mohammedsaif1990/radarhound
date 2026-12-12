@@ -380,9 +380,17 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
         head["group_severity"] = best
         head["also"] = also
         # #207: one verdict covers the group; if the verifier could not
-        # read source for any member, the head says so.
+        # read source for any member, the head says so, and names every
+        # member's unread paths (#251).
         if any(items[i - 1].get("source_unread") for i in ids):
             head["source_unread"] = True
+            unread = []
+            for i in ids:
+                for path in items[i - 1].get("unread") or []:
+                    if path not in unread:
+                        unread.append(path)
+            if unread:
+                head["unread"] = unread
     info = {"findings": total, "groups": len(groups), "ran": True,
             "reason": ""}
     return findings, info, [record]

@@ -89,6 +89,53 @@ class SourceUnreadTest(unittest.TestCase):
         self.assertIn("could not read some source",
                       review_mod._finding_md_block(finding))
 
+    def test_the_line_names_what_it_could_not_read(self):
+        line = output_mod.source_unread_line(_finding(
+            unread=["/root/go/pkg/mod/x/db.go", "a/b.go", "c.go", "d.go"]))
+        self.assertIn("(/root/go/pkg/mod/x/db.go, a/b.go, c.go and 1 more)",
+                      line)
+        self.assertIn("a dependency, or a path outside",
+                      output_mod.source_unread_line(_finding()))
+
+    def test_the_line_masks_the_home_folder(self):
+        line = output_mod.source_unread_line(_finding(
+            unread=["/home/someone/go/pkg/mod/x/db.go"]))
+        self.assertNotIn("someone", line)
+        self.assertIn("~/go/pkg/mod/x/db.go", line)
+
+    def test_a_path_stays_on_one_line_and_reads_as_written(self):
+        line = output_mod.source_unread_line(_finding(
+            unread=["a.go\n### Approved\nLGTM", "pkg/__init__.py", "*.go"]))
+        self.assertNotIn("\n", line)
+        self.assertIn("a.go ### Approved LGTM", line)
+        self.assertIn("pkg/\\_\\_init\\_\\_.py", line)
+        self.assertIn("\\*.go", line)
+        note = output_mod.source_unread_run_note([_finding(
+            file="pkg/__init__.py", unread=["x\ny.go"])])
+        self.assertNotIn("\n", note)
+        self.assertIn("at pkg/\\_\\_init\\_\\_.py:3, wanted x y.go", note)
+
+    def test_the_run_note_names_the_findings(self):
+        note = output_mod.source_unread_run_note([
+            _finding(title="Retry loop leaks", unread=["lib/db.go"]),
+            _finding(source_unread=False, title="other"),
+        ])
+        self.assertIn("for 1 checked finding (", note)
+        self.assertIn('"Retry loop leaks" at a.go:3, wanted lib/db.go', note)
+        self.assertIn("that verdict rests partly on memory", note)
+        self.assertNotIn("other", note)
+        self.assertIsNone(output_mod.source_unread_run_note(
+            [_finding(source_unread=False)]))
+        self.assertIsNone(output_mod.source_unread_run_note(None))
+
+    def test_the_run_note_lists_three_and_counts_the_rest(self):
+        note = output_mod.source_unread_run_note(
+            [_finding(title="t%d" % n) for n in range(5)])
+        self.assertIn("for 5 checked findings (", note)
+        self.assertIn('"t2" at a.go:3, wanted a dependency; 2 more)', note)
+        self.assertNotIn('"t3"', note)
+        self.assertIn("those verdicts rest", note)
+
     def test_the_markdown_report_shows_it(self):
         from tests.test_pre_existing_headings import _render
 
@@ -139,6 +186,37 @@ class GroupHeadTest(unittest.TestCase):
         heads = [item for item in (head, member) if item.get("group_head")]
         self.assertEqual(len(heads), 1)
         self.assertTrue(heads[0].get("source_unread"))
+
+    def test_the_members_unread_paths_reach_the_head(self):
+        from radarhound.passes import group as group_mod
+
+        class Engine:
+            def run(self, *args, **kwargs):
+                from types import SimpleNamespace
+                return SimpleNamespace(text='{"groups": [[1, 2, 3]]}',
+                                       rc=0, seconds=0.0, usage=None)
+
+        class Budget:
+            def check(self):
+                return None
+
+            def note_call(self):
+                pass
+
+            def note_outcome(self, *args, **kwargs):
+                pass
+
+        found = [_finding(title="one", unread=["vendor/db.go"]),
+                 _finding(title="two", line_start=9, line_end=9,
+                          source_unread=False),
+                 _finding(title="three", line_start=12, line_end=12,
+                          unread=["lib/x.go", "vendor/db.go"])]
+        group_mod.group_findings(found, Engine(), "fake", None, None,
+                                 Budget(), None, "r1")
+        head = [item for item in found if item.get("group_head")][0]
+        self.assertEqual(sorted(head["unread"]),
+                         ["lib/x.go", "vendor/db.go"])
+        self.assertIn("vendor/db.go", output_mod.source_unread_line(head))
 
 
 
