@@ -896,5 +896,217 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
         self.assertEqual(fps.count("H1"), 1)
 
 
+class FilterNewFindingsMissingFpTest(unittest.TestCase):
+    """T1 (Do 1): new findings without fp are fingerprinted for dedupe."""
+
+    def test_filter_new_findings_computes_missing_fp(self):
+        from radarhound import findings as findings_mod
+
+        tmp = Path(
+            tempfile.mkdtemp(prefix="rh-test-resume-fp-")).resolve()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        (tmp / "a.py").write_text(
+            "line one\nline two\nline three\n", encoding="utf-8")
+        anchor, _sha = findings_mod.anchor_for(str(tmp), "a.py", 2)
+        exclusion = {
+            findings_mod.fingerprint("a.py", "Title one", anchor)}
+        items = [
+            {"file": "a.py", "title": "Title one", "line_start": 2},
+            {"file": "a.py", "title": "Title two", "line_start": 2},
+        ]
+        kept, dropped = resume_mod.filter_new_findings(
+            items, exclusion, snapshot_dir=str(tmp))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(len(dropped), 1)
+        # The computed fp is used for the dedupe only.
+        for item in items:
+            self.assertNotIn("fp", item)
+
+
+class ResumeSourceDocVerdictsTest(unittest.TestCase):
+    """T2 (Do 2): the resumed chunks reuse the source doc verdicts."""
+
+    def _git(self, repo, *args):
+        proc = subprocess.run(
+            ["git", *args], cwd=str(repo), capture_output=True,
+            text=True, encoding="utf-8")
+        if proc.returncode != 0:
+            raise AssertionError(
+                "git %s failed: %s" % (" ".join(args), proc.stderr))
+        return proc.stdout
+
+    def _make_repo_two_commits(self):
+        repo = Path(tempfile.mkdtemp(prefix="rh-test-resume-")).resolve()
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        self._git(repo, "init", "-b", "main")
+        self._git(repo, "config", "user.name", "RH Test")
+        self._git(repo, "config", "user.email", "rh-test@example.com")
+        (repo / "a.py").write_text("a = 1\n", encoding="utf-8")
+        self._git(repo, "add", "a.py")
+        self._git(repo, "commit", "-m", "base")
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        self._git(repo, "add", "a.py")
+        self._git(repo, "commit", "-m", "change")
+        return repo
+
+    def test_resume_passes_source_doc_verdicts_to_make_chunks(self):
+        from unittest import mock
+
+        from radarhound import chunking as chunking_mod
+        from radarhound.review import run_review
+
+        repo = self._make_repo_two_commits()
+        old = Path.cwd()
+        os.chdir(repo)
+        try:
+            from radarhound.cli import main as _main
+
+            _main(["init"])
+        finally:
+            os.chdir(old)
+        (repo / ".radarhound" / "config.toml").write_text(
+            'hunt_engines = ["fake"]\nverify_engine = "fake"\n'
+            'hunt_mode = "questions"\n', encoding="utf-8")
+        from radarhound import canary as canary_mod
+        from radarhound.engines.fake import FakeEngine
+        entry = {"engine": "fake", "find": True, "write_blocked": True,
+                 "shell_blocked": True, "effort_names": [],
+                 "seconds": 0.1, "help_excerpt": "",
+                 "ts": "2026-01-01T00:00:00+00:00",
+                 "cmd_hash": canary_mod.engine_cmd_hash(FakeEngine())}
+        (repo / ".radarhound" / "canary.json").write_text(
+            json.dumps({"fake": entry}), encoding="utf-8")
+        head_sha = self._git(repo, "rev-parse", "HEAD").strip()
+        range_from = self._git(
+            repo, "merge-base", "HEAD~1", "HEAD").strip()
+        self.assertTrue(range_from)
+        self.assertNotEqual(range_from, head_sha)
+        from radarhound import scope as scope_mod
+        key = scope_mod.state_key(repo, "HEAD", head_sha)
+        (repo / ".radarhound" / "state.json").write_text(
+            json.dumps({key: head_sha}), encoding="utf-8")
+        reviews_dir = repo / ".radarhound" / "reviews"
+        reviews_dir.mkdir(parents=True, exist_ok=True)
+        source = _payload(
+            "20260102-000000-%s" % head_sha[:7], head=head_sha,
+            range_from=range_from, base_sha=range_from,
+            doc_verdicts={"docs/x.md": "decision"},
+            chunks=[{"files": ["a.py"], "diff_lines": 1}],
+            questions=[_question(1, "failed")])
+        (reviews_dir / (source["id"] + ".json")).write_text(
+            json.dumps(source), encoding="utf-8")
+
+        def respond(task, workdir, tools, model, effort):
+            return '{"done": true, "files_read": 0}\n'
+
+        with mock.patch.object(
+                chunking_mod, "make_chunks",
+                wraps=chunking_mod.make_chunks) as mocked:
+            with redirect_stdout(io.StringIO()), redirect_stderr(
+                    io.StringIO()):
+                info = run_review(repo=repo, dry_run=True, resume=True,
+                                  engines={"fake": FakeEngine(
+                                      responses=respond)})
+        self.assertIsNone(info["json"])
+        self.assertEqual(mocked.call_args[0][3],
+                         {"docs/x.md": "decision"})
+
+
+class ResumeRangeFromMovedTest(unittest.TestCase):
+    """T3 (Do 3): a rebuilt range_from that moved refuses the resume."""
+
+    def _git(self, repo, *args):
+        proc = subprocess.run(
+            ["git", *args], cwd=str(repo), capture_output=True,
+            text=True, encoding="utf-8")
+        if proc.returncode != 0:
+            raise AssertionError(
+                "git %s failed: %s" % (" ".join(args), proc.stderr))
+        return proc.stdout
+
+    def _make_repo_two_commits(self):
+        repo = Path(tempfile.mkdtemp(prefix="rh-test-resume-")).resolve()
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        self._git(repo, "init", "-b", "main")
+        self._git(repo, "config", "user.name", "RH Test")
+        self._git(repo, "config", "user.email", "rh-test@example.com")
+        (repo / "a.py").write_text("a = 1\n", encoding="utf-8")
+        self._git(repo, "add", "a.py")
+        self._git(repo, "commit", "-m", "base")
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        self._git(repo, "add", "a.py")
+        self._git(repo, "commit", "-m", "change")
+        return repo
+
+    def test_resume_refuses_when_range_from_moved(self):
+        import dataclasses
+        from unittest import mock
+
+        from radarhound import scope as scope_mod
+        from radarhound.review import run_review
+
+        repo = self._make_repo_two_commits()
+        old = Path.cwd()
+        os.chdir(repo)
+        try:
+            from radarhound.cli import main as _main
+
+            _main(["init"])
+        finally:
+            os.chdir(old)
+        (repo / ".radarhound" / "config.toml").write_text(
+            'hunt_engines = ["fake"]\nverify_engine = "fake"\n'
+            'hunt_mode = "questions"\n', encoding="utf-8")
+        from radarhound import canary as canary_mod
+        from radarhound.engines.fake import FakeEngine
+        entry = {"engine": "fake", "find": True, "write_blocked": True,
+                 "shell_blocked": True, "effort_names": [],
+                 "seconds": 0.1, "help_excerpt": "",
+                 "ts": "2026-01-01T00:00:00+00:00",
+                 "cmd_hash": canary_mod.engine_cmd_hash(FakeEngine())}
+        (repo / ".radarhound" / "canary.json").write_text(
+            json.dumps({"fake": entry}), encoding="utf-8")
+        head_sha = self._git(repo, "rev-parse", "HEAD").strip()
+        range_from = self._git(
+            repo, "merge-base", "HEAD~1", "HEAD").strip()
+        self.assertTrue(range_from)
+        self.assertNotEqual(range_from, head_sha)
+        from radarhound.scope import state_key
+        key = state_key(repo, "HEAD", head_sha)
+        (repo / ".radarhound" / "state.json").write_text(
+            json.dumps({key: head_sha}), encoding="utf-8")
+        reviews_dir = repo / ".radarhound" / "reviews"
+        reviews_dir.mkdir(parents=True, exist_ok=True)
+        source = _payload(
+            "20260102-000000-%s" % head_sha[:7], head=head_sha,
+            range_from=range_from, base_sha=range_from,
+            chunks=[{"files": ["a.py"], "diff_lines": 1}],
+            questions=[_question(1, "failed")])
+        (reviews_dir / (source["id"] + ".json")).write_text(
+            json.dumps(source), encoding="utf-8")
+
+        def respond(task, workdir, tools, model, effort):
+            return '{"done": true, "files_read": 0}\n'
+
+        real_resolve = scope_mod.resolve
+
+        def fake_resolve(*args, **kwargs):
+            scope = real_resolve(*args, **kwargs)
+            return dataclasses.replace(scope, range_from="0" * 40)
+
+        err = io.StringIO()
+        with mock.patch.object(scope_mod, "resolve",
+                               side_effect=fake_resolve):
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                with self.assertRaises(SystemExit) as ctx:
+                    run_review(repo=repo, dry_run=True, resume=True,
+                               engines={"fake": FakeEngine(
+                                   responses=respond)})
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn(
+            "the range of the source review no longer resolves",
+            err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

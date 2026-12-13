@@ -388,13 +388,19 @@ def computed_exclusion_set(saved, refuted, suppressed, tracked, still_open,
     return fps
 
 
-def filter_new_findings(new_findings, exclusion_fps):
+def filter_new_findings(new_findings, exclusion_fps, snapshot_dir=None):
     """Drop new findings whose fingerprint is already settled.
 
     Returns ``(kept, dropped)``. Saved findings need no re-verify, so
     callers run verify only on ``kept`` (``verify_calls == 0`` for the
     saved set holds because the saved set never reaches verify).
+    Probe findings carry no ``fp`` until ``apply_review`` sets it, so
+    with ``snapshot_dir`` their fingerprint is computed the same way
+    ``computed_exclusion_set`` fingerprints saved entries (never
+    written back into the item); without it they are kept.
     """
+    from . import findings as findings_mod
+
     excluded = {str(fp) for fp in exclusion_fps or set()}
     kept, dropped = [], []
     for item in new_findings or []:
@@ -402,6 +408,17 @@ def filter_new_findings(new_findings, exclusion_fps):
             fp = str((item or {}).get("fp") or "")
         except Exception:
             fp = ""
+        if not fp and snapshot_dir is not None:
+            try:
+                fp = str(findings_mod.fingerprint(
+                    str(item.get("file", "")),
+                    item.get("title", ""),
+                    findings_mod.anchor_for(
+                        snapshot_dir,
+                        str(item.get("file", "")),
+                        int(item.get("line_start", 0) or 0))[0]))
+            except Exception:
+                fp = ""
         if fp and fp in excluded:
             dropped.append(item)
         else:

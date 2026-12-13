@@ -2701,6 +2701,11 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         scope = dataclasses.replace(
             scope,
             base_sha=str(source.get("base_sha") or scope.base_sha or ""))
+    if str(scope.range_from) != source_range_from:
+        _fail("cannot resume %s: the range of the source review no "
+              "longer resolves (now %s, was %s)"
+              % (source.get("id"), scope.range_from,
+                 source_range_from), code=2)
     diff_text_by_file = {}
     for item in scope.files:
         diff_text_by_file[item.path] = gitutil.run(
@@ -2708,8 +2713,11 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
              "--", item.path],
             cwd=root,
         )
+    source_doc_verdicts = (
+        source.get("doc_verdicts")
+        if isinstance(source.get("doc_verdicts"), dict) else None)
     chunks = chunking_mod.make_chunks(
-        scope, diff_text_by_file, cfg, None)
+        scope, diff_text_by_file, cfg, source_doc_verdicts)
     reason = resume_mod.refusal_reason(
         source, reviews,
         current_chunk_files=[[str(name) for name in
@@ -2877,7 +2885,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 source.get("still_open"), source.get("mode_hidden"),
                 snapshot_dir=snap)
             kept_new, _dropped = resume_mod.filter_new_findings(
-                new_probe_findings, exclusion)
+                new_probe_findings, exclusion, snapshot_dir=snap)
             try:
                 if reviews_dir.is_dir():
                     for _rp in reviews_dir.glob("*.json"):
