@@ -6,6 +6,15 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `rh review --resume` finishes the newest incomplete questions-mode review
+  of the same range and head. It runs only the probe questions that were
+  skipped, failed or unparsed, keeps everything the first run settled, and
+  merges the counts, budget header and lists into one review. It refuses
+  when a newer review of the range finished, when the hunt was skipped or
+  failed, or when the chunks changed.
+
 ### Fixed
 
 - A finding on code the change added is no longer filed under
