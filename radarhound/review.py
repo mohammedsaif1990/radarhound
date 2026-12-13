@@ -2679,12 +2679,28 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         _fail("cannot resume %s: %s" % (source.get("id"), reason),
               code=2)
     # Step 1: rederive range, base_sha and chunks from the source.
+    from . import scope as scope_mod
+    key = scope_mod.state_key(root, head_ref, scope.head_sha)
+    source_range_from = str(source.get("range_from") or "")
+    if not source_range_from:
+        _fail("cannot resume %s: cannot rebuild the scope of the source "
+              "review" % source.get("id"), code=2)
     try:
-        scope = dataclasses.replace(
-            scope, range_from=str(source.get("range_from") or ""),
-            base_sha=str(source.get("base_sha") or ""))
+        scope = scope_mod.resolve(
+            root, None, head_ref, False, {key: source_range_from},
+            key=key)
     except Exception:
-        pass
+        _fail("cannot resume %s: cannot rebuild the scope of the source "
+              "review" % source.get("id"), code=2)
+    try:
+        _scope_field_names = {
+            item.name for item in dataclasses.fields(scope)}
+    except Exception:
+        _scope_field_names = {"base_sha"}
+    if "base_sha" in _scope_field_names:
+        scope = dataclasses.replace(
+            scope,
+            base_sha=str(source.get("base_sha") or scope.base_sha or ""))
     diff_text_by_file = {}
     for item in scope.files:
         diff_text_by_file[item.path] = gitutil.run(
@@ -3002,7 +3018,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "hunt_failures": [],
         "verify_failures": [
             {"batch": int((record or {}).get("batch", 0) or 0),
-             "rc": int((record or {}).get("rc", 0) or 0)}
+             "rc": int((record or {}).get("rc", 0) or 0),
+             "failed": True}
             for record in (verify_calls or [])
             if isinstance(record, dict) and record.get("failed")],
         "rules_errors": [],
@@ -3036,7 +3053,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     # findings; saved entries keep last_review = the source id
     # because only new findings went through apply_review above.
     merged["findings"] = list(shown_findings)
-    merged["mode_hidden"] = list(hidden_findings)
+    merged["mode_hidden"] = list(resume_mod._union_by_fp(
+        source.get("mode_hidden"), hidden_findings))
     try:
         merged["lesson_texts"] = output_mod.cited_lessons(
             merged, all_lessons)
@@ -3083,7 +3101,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "chunks": chunks,
         "scope": scope,
         "findings": list(shown_findings),
-        "mode_hidden": list(hidden_findings),
+        "mode_hidden": list(merged.get("mode_hidden") or []),
         "report_mode": report_mode,
         "history_dropped": 0,
         "structure_pins": int(source.get("structure_pins") or 0),
