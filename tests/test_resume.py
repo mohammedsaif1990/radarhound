@@ -899,17 +899,30 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
 class FilterNewFindingsMissingFpTest(unittest.TestCase):
     """T1 (Do 1): new findings without fp are fingerprinted for dedupe."""
 
-    def test_filter_new_findings_computes_missing_fp(self):
-        from radarhound import findings as findings_mod
-
+    def _tmp_with_a_py(self):
         tmp = Path(
             tempfile.mkdtemp(prefix="rh-test-resume-fp-")).resolve()
         self.addCleanup(shutil.rmtree, str(tmp), True)
         (tmp / "a.py").write_text(
             "line one\nline two\nline three\n", encoding="utf-8")
-        anchor, _sha = findings_mod.anchor_for(str(tmp), "a.py", 2)
-        exclusion = {
-            findings_mod.fingerprint("a.py", "Title one", anchor)}
+        return tmp
+
+    def test_filter_new_findings_computes_missing_fp(self):
+        from radarhound import findings as findings_mod
+
+        tmp = self._tmp_with_a_py()
+        store_path = tmp / "findings.jsonl"
+        finding = {
+            "severity": "Major",
+            "file": "a.py",
+            "line_start": 2,
+            "line_end": 2,
+            "title": "Title one",
+            "body": "Body.",
+        }
+        out = findings_mod.apply_review(
+            store_path, "r1", [finding], ["a.py"], str(tmp))
+        exclusion = {out["findings"][0]["fp"]}
         items = [
             {"file": "a.py", "title": "Title one", "line_start": 2},
             {"file": "a.py", "title": "Title two", "line_start": 2},
@@ -921,6 +934,61 @@ class FilterNewFindingsMissingFpTest(unittest.TestCase):
         # The computed fp is used for the dedupe only.
         for item in items:
             self.assertNotIn("fp", item)
+
+    def test_missing_fp_kept_when_snapshot_dir_is_none(self):
+        from radarhound import findings as findings_mod
+
+        tmp = self._tmp_with_a_py()
+        store_path = tmp / "findings.jsonl"
+        finding = {
+            "severity": "Major",
+            "file": "a.py",
+            "line_start": 2,
+            "line_end": 2,
+            "title": "Title one",
+            "body": "Body.",
+        }
+        out = findings_mod.apply_review(
+            store_path, "r1", [finding], ["a.py"], str(tmp))
+        exclusion = {out["findings"][0]["fp"]}
+        items = [
+            {"file": "a.py", "title": "Title one", "line_start": 2},
+        ]
+        kept, dropped = resume_mod.filter_new_findings(items, exclusion)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(dropped, [])
+        items = [
+            {"file": "a.py", "title": "Title one", "line_start": 2},
+        ]
+        kept, dropped = resume_mod.filter_new_findings(
+            items, exclusion, snapshot_dir=None)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(dropped, [])
+
+    def test_missing_fp_with_unreadable_file_uses_the_empty_anchor(self):
+        from radarhound import findings as findings_mod
+
+        tmp = self._tmp_with_a_py()
+        exclusion = {
+            findings_mod.fingerprint("gone.py", "Title one", "")}
+        items = [
+            {"file": "gone.py", "title": "Title one", "line_start": 2},
+        ]
+        kept, dropped = resume_mod.filter_new_findings(
+            items, exclusion, snapshot_dir=str(tmp))
+        self.assertEqual(len(dropped), 1)
+        self.assertEqual(kept, [])
+
+    def test_missing_fp_exception_fallback_keeps_the_item(self):
+        tmp = self._tmp_with_a_py()
+        items = [
+            {"file": "a.py", "title": "Title one",
+             "line_start": "not a number"},
+        ]
+        kept, dropped = resume_mod.filter_new_findings(
+            items, {"anything"}, snapshot_dir=str(tmp))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(dropped, [])
 
 
 class ResumeSourceDocVerdictsTest(unittest.TestCase):
@@ -935,27 +1003,33 @@ class ResumeSourceDocVerdictsTest(unittest.TestCase):
                 "git %s failed: %s" % (" ".join(args), proc.stderr))
         return proc.stdout
 
-    def _make_repo_two_commits(self):
+    def _make_repo_two_commits(self, with_doc=False):
         repo = Path(tempfile.mkdtemp(prefix="rh-test-resume-")).resolve()
         self.addCleanup(shutil.rmtree, str(repo), True)
         self._git(repo, "init", "-b", "main")
         self._git(repo, "config", "user.name", "RH Test")
         self._git(repo, "config", "user.email", "rh-test@example.com")
         (repo / "a.py").write_text("a = 1\n", encoding="utf-8")
-        self._git(repo, "add", "a.py")
+        if with_doc:
+            (repo / "docs" / "x.md").parent.mkdir(
+                parents=True, exist_ok=True)
+            (repo / "docs" / "x.md").write_text(
+                "x = 1\n", encoding="utf-8")
+            self._git(repo, "add", "a.py", "docs/x.md")
+        else:
+            self._git(repo, "add", "a.py")
         self._git(repo, "commit", "-m", "base")
         (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
-        self._git(repo, "add", "a.py")
+        if with_doc:
+            (repo / "docs" / "x.md").write_text(
+                "x = 2\n", encoding="utf-8")
+            self._git(repo, "add", "a.py", "docs/x.md")
+        else:
+            self._git(repo, "add", "a.py")
         self._git(repo, "commit", "-m", "change")
         return repo
 
-    def test_resume_passes_source_doc_verdicts_to_make_chunks(self):
-        from unittest import mock
-
-        from radarhound import chunking as chunking_mod
-        from radarhound.review import run_review
-
-        repo = self._make_repo_two_commits()
+    def _prepare(self, repo, source_kwargs):
         old = Path.cwd()
         os.chdir(repo)
         try:
@@ -990,11 +1064,24 @@ class ResumeSourceDocVerdictsTest(unittest.TestCase):
         source = _payload(
             "20260102-000000-%s" % head_sha[:7], head=head_sha,
             range_from=range_from, base_sha=range_from,
-            doc_verdicts={"docs/x.md": "decision"},
-            chunks=[{"files": ["a.py"], "diff_lines": 1}],
-            questions=[_question(1, "failed")])
+            **source_kwargs)
         (reviews_dir / (source["id"] + ".json")).write_text(
             json.dumps(source), encoding="utf-8")
+
+    def test_resume_passes_source_doc_verdicts_to_make_chunks(self):
+        from unittest import mock
+
+        from radarhound import chunking as chunking_mod
+        from radarhound.engines.fake import FakeEngine
+        from radarhound.review import run_review
+
+        repo = self._make_repo_two_commits()
+        self._prepare(repo, {
+            "doc_verdicts": {
+                "docs/x.md": {"kind": "decision", "score": 3}},
+            "chunks": [{"files": ["a.py"], "diff_lines": 1}],
+            "questions": [_question(1, "failed")],
+        })
 
         def respond(task, workdir, tools, model, effort):
             return '{"done": true, "files_read": 0}\n'
@@ -1009,7 +1096,31 @@ class ResumeSourceDocVerdictsTest(unittest.TestCase):
                                       responses=respond)})
         self.assertIsNone(info["json"])
         self.assertEqual(mocked.call_args[0][3],
-                         {"docs/x.md": "decision"})
+                         {"docs/x.md": {"kind": "decision", "score": 3}})
+
+    def test_resume_with_decision_doc_in_source_chunks_is_not_refused(self):
+        from radarhound.engines.fake import FakeEngine
+        from radarhound.review import run_review
+
+        repo = self._make_repo_two_commits(with_doc=True)
+        self._prepare(repo, {
+            "doc_verdicts": {
+                "docs/x.md": {"kind": "decision", "score": 3}},
+            "chunks": [{"files": ["a.py"], "diff_lines": 1},
+                       {"files": ["docs/x.md"], "diff_lines": 1}],
+            "questions": [_question(1, "failed")],
+        })
+
+        def respond(task, workdir, tools, model, effort):
+            return '{"done": true, "files_read": 0}\n'
+
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(io.StringIO()):
+            info = run_review(repo=repo, dry_run=True, resume=True,
+                              engines={"fake": FakeEngine(
+                                  responses=respond)})
+        self.assertIsNone(info["json"])
+        self.assertIn("chunks: 2", buf.getvalue())
 
 
 class ResumeRangeFromMovedTest(unittest.TestCase):
