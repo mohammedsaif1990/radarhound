@@ -37,14 +37,6 @@ REFUSE = (
 HERE = '"$(git rev-parse --show-toplevel)"'
 
 
-def is_source_tree(pkg_root):
-    """True when ``pkg_root`` is a source checkout, not an installed
-    package: it holds ``pyproject.toml`` and is not under site-packages."""
-    path = Path(pkg_root)
-    return ((path / "pyproject.toml").is_file()
-            and "site-packages" not in path.parts)
-
-
 def user_commands_dir():
     return Path.home() / ".claude" / "commands"
 
@@ -58,15 +50,8 @@ def is_user_dir(out_dir):
 
 
 def _cmd(root_str, exe, pkg_root, *parts):
-    """One command line. ``root_str`` is a quoted ``cd`` target.
-
-    An installed package runs as ``"<python>" -m radarhound.cli`` with
-    the interpreter of the install that wrote the files; only a source
-    checkout needs PYTHONPATH (#87)."""
-    inner = " ".join(['"%s" -m radarhound.cli' % exe] + list(parts))
-    if is_source_tree(pkg_root):
-        inner = 'PYTHONPATH="%s" %s' % (pkg_root, inner)
-    return "cd %s && %s" % (root_str, inner)
+    """One command line: commands call `rh` on PATH and fail with an install hint when it is missing (#267)."""
+    return 'command -v rh >/dev/null 2>&1 || { echo "radarhound: rh is not on PATH; install it with: uv tool install radarhound"; exit 127; }; cd %s && %s' % (root_str, " ".join(["rh"] + list(parts)))
 
 
 def _body(cmd_line, what):
@@ -297,19 +282,8 @@ def install(root, out_dir, prefix="rh", pkg_root=None, user=None,
         user = is_user_dir(out)
     out.mkdir(parents=True, exist_ok=True)
     cfg = config_mod.load(root)
-    exe = sys.executable
-    if pkg_root is None:
-        pkg_root = str(Path(__file__).resolve().parent.parent)
-    if warn and is_source_tree(pkg_root):
-        print(
-            "radarhound: warning: these commands run the source checkout "
-            "at %s, not an installed release; to run the release, install "
-            "it (uv tool install radarhound) and run rh slash install from "
-            "that install" % pkg_root,
-            file=sys.stderr,
-        )
     where = HERE
-    defs = _definitions(cfg, where, exe, pkg_root, user=user)
+    defs = _definitions(cfg, where, None, None, user=user)
     written = []
     skipped = []
     for defn in defs:

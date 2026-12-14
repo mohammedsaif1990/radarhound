@@ -43,6 +43,10 @@ change behaviour.
 - Generated slash commands installed into a project now run in the
   repository they are typed in, not in the clone the install ran in, so
   a copied command can no longer review another project's clone (#265).
+- Generated slash commands call the `rh` entry point on PATH instead of
+  a baked interpreter and PYTHONPATH, so they keep working when the
+  install changes; when `rh` is missing they say how to install it
+  instead of a Python import error (#267).
 
 ## [0.1.20] - 2026-12-11
 
