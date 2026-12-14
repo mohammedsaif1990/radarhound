@@ -47,6 +47,10 @@ change behaviour.
   a baked interpreter and PYTHONPATH, so they keep working when the
   install changes; when `rh` is missing they say how to install it
   instead of a Python import error (#267).
+- The generated review command now says a review usually takes 5 to
+  20 minutes for a small branch and stops at the time budget, instead
+  of "can take up to" the budget, which read as the expected time
+  (#258).
 
 ## [0.1.20] - 2026-12-11
 
@@ -266,7 +270,7 @@ change behaviour.
   holds only its own commits, and their fetches cannot stop for a
   password, passphrase or credential dialog (#180).
 
-## [0.1.13] - 2026-12-08
+## [0.1.13] - 2026-12-07
 
 ### Fixed
 
@@ -323,7 +327,7 @@ change behaviour.
   now names the prose documents it did not review, and a new report
   section lists paths cited on a changed document's added lines that do
   not exist at head, for every document, without a model call (#148).
-- A profile failure in `rh init` could show the home folder in an
+- `rh init`'s profile failure could show the home folder in an
   error's path; it is now written `~`, however the path is spelled. A
   slash refresh whose `slash.json` names no folder no longer installs into
   the current directory; it says to run `rh slash install` (#146).
@@ -411,7 +415,7 @@ change behaviour.
 - A review no longer prints "sibling guard N: no sites found": finding no
   other place that needs the same check is the normal outcome. A failed
   search says in plain words what was not looked for (#120).
-- `rh learn` failures now say why the way review failures do: a failed
+- `rh learn` failures now say why the review failures do: a failed
   distill batch and a failed GitLab matcher call give the engine's last
   error line with keys and the home folder masked, `exit N` or `timed out`,
   and an error in `calls.jsonl`; the matcher also points at `rh canary`
@@ -464,7 +468,7 @@ change behaviour.
   shown as pre-existing and covered by one verdict. Groups are now split by
   origin, the grouping model sees each finding's origin, and two different
   defects in one function are no longer one group (#94).
-- `rh review --pr N --post --scope latest` said "nothing new in the latest
+- `rh review --pr N --post` said "nothing new in the latest
   commits" when there were new commits and simply no findings, and posted
   nothing, so the PR showed no sign the push was checked. A clean push now
   gets a short "No findings" comment of its own; `post_quiet_reviews =
@@ -578,7 +582,7 @@ change behaviour.
   `path:line`, or `none`; any other answer is ignored), shown on the
   `Call:` line. When the change does not touch the finding's file, and the
   cause is "none" or in another untouched file, the finding counts as
-  pre-existing and the `Call:` line says why. A
+  pre-existing and the `Call:` line says so. A
   worsened finding's reason names what already failed before the change
   (#41).
 - A byte that is not UTF-8 in the output of git, `gh`, `glab` or a canary
@@ -599,7 +603,7 @@ change behaviour.
 - "Record your verdicts" lists findings in the same order as the report
   body, and each line starts with the severity (`Major`, `Minor (tests)`,
   `Major (pre-existing)`). A group's line is followed by one
-  `#   covers <fingerprint>` line per similar finding, so one of them can
+  `#   covers <fingerprint>` per similar finding, so one of them can
   still get its own verdict. Before, the list could come in another order
   with titles only, and a verdict landed on the wrong finding (#62).
 - A verdict is recorded once. `rh feedback` on a finding its group's
@@ -681,7 +685,7 @@ change behaviour.
   writing. Worktree commands now run one at a time per repository, and that
   error is tried again.
 
-## [0.1.3] - 2026-12-03
+## [0.1.3] - 2026-12-02
 
 ### Added
 
