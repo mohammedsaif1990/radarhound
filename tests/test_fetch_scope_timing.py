@@ -251,6 +251,7 @@ class ScopeBranchTest(unittest.TestCase):
         _write_config_canary(self.repo)
 
     def _two_commits_detached(self):
+        _git(self.repo, "checkout", "-q", "-b", "feat-x")
         _commit(self.repo, "a.py", "print('a')\n")
         sha_a = _git(self.repo, "rev-parse", "HEAD").strip()
         _commit(self.repo, "b.py", "print('b')\n")
@@ -312,6 +313,7 @@ class ScopeBranchTest(unittest.TestCase):
 
     def test_latest_after_a_rebase_reviews_the_whole_range(self):
         from radarhound.review import run_review
+        _git(self.repo, "checkout", "-q", "-b", "feat-rb")
         _commit(self.repo, "a.py", "print('a')\n")
         with redirect_stderr(io.StringIO()):
             run_review(repo=self.repo, base="main", head="HEAD",

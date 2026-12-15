@@ -3798,8 +3798,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             payload["engine_notes"] = list(_early_engine_notes)
         json_path, md_path = output_mod.write_review(
             reviews_dir, review_id, payload, chunks, scope)
-        state[state_key] = scope.head_sha
-        _write_state(state_file, state)
+        if scope.files:
+            state[state_key] = scope.head_sha
+            _write_state(state_file, state)
         _repeat_engine_notes(_early_engine_notes)
         print(decision.reason)
         print(str(md_path))
