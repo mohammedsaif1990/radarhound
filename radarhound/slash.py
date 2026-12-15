@@ -32,8 +32,8 @@ REFUSE = (
 )
 
 
-#: ``cd`` target of user-level commands: the repository the command is
-#: typed in, never the one the install ran in (#87).
+#: ``cd`` target of every generated command: the repository the command
+#: is typed in, never the one the install ran in (#87).
 HERE = '"$(git rev-parse --show-toplevel)"'
 
 
@@ -308,7 +308,7 @@ def install(root, out_dir, prefix="rh", pkg_root=None, user=None,
             "that install" % pkg_root,
             file=sys.stderr,
         )
-    where = HERE if user else '"%s"' % root
+    where = HERE
     defs = _definitions(cfg, where, exe, pkg_root, user=user)
     written = []
     skipped = []

@@ -313,6 +313,18 @@ class SlashTest(unittest.TestCase):
         self.assertFalse(
             (self.shadow / ".radarhound" / "slash.json").exists())
 
+    def test_project_level_commands_run_in_the_repo_they_are_typed_in(self):
+        _write_config(self.shadow, 'report_mode = "scout"\nmax_minutes = 45\n')
+        with _chdir(self.shadow):
+            code, _out, _err = _run_cli(
+                ["slash", "install", "--dir", str(self.cmds)])
+        self.assertEqual(code, 0)
+        text = self._all_text()
+        self.assertIn('cd "$(git rev-parse --show-toplevel)" && ', text)
+        self.assertNotIn(str(self.shadow), text)
+        self.assertTrue(
+            (self.shadow / ".radarhound" / "slash.json").exists())
+
     def test_no_flag_installs_into_the_repos_commands_folder(self):
         # #136: no flag was refused; it now uses <repo>/.claude/commands.
         _write_config(self.shadow, 'report_mode = "hound"\n')
@@ -359,8 +371,8 @@ class SlashTest(unittest.TestCase):
 
     def test_a_refresh_with_a_blank_prefix_uses_rh(self):
         _write_config(self.shadow, 'report_mode = "hound"\n')
-        (self.shadow / ".radarhound" / "slash.json").write_text(
-            json.dumps({"dir": str(self.cmds), "prefix": " "}),
+        (self.shadow / ".radarhound" / "slash.json").write_text(json.dumps(
+            {"dir": str(self.cmds), "prefix": " "}),
             encoding="utf-8")
         with _chdir(self.shadow):
             slash_mod.refresh(self.shadow)

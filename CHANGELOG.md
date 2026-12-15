@@ -40,6 +40,9 @@ change behaviour.
   affected (title and location, up to three). When the doc classifier
   fails on one engine and runs on another, the note says why the first
   one failed (#249, #251).
+- Generated slash commands installed into a project now run in the
+  repository they are typed in, not in the clone the install ran in, so
+  a copied command can no longer review another project's clone (#265).
 
 ## [0.1.20] - 2026-12-11
 
@@ -613,7 +616,7 @@ change behaviour.
 
 - A `classifier_engine` without a passing `rh canary` entry no longer ends
   the review at once. The classifier runs on the first hunt engine that
-  passed its canary, and an `Engine note:` line says so; when none passed,
+  passed its canary, and an `Engine note:` line says why; when none passed,
   nothing is skipped on the classifier's advice (#24).
 - When a step runs on another engine than the config names (for example an
   `ask_engine` that never passed `rh canary`), the note is said again as the
