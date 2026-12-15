@@ -15,6 +15,8 @@ from pathlib import Path
 from radarhound import budget as budget_mod
 from radarhound import config as config_mod
 from radarhound import output as output_mod
+from radarhound import resume as resume_mod
+from radarhound import sleepwatch
 from radarhound.chunking import Chunk
 from radarhound.passes import hunt as hunt_mod
 from radarhound.passes import questions as qmod
@@ -716,6 +718,72 @@ class EngineCallTimeoutTest(unittest.TestCase):
                 "radarhound.sleepwatch.current",
                 return_value=None):
             self.assertEqual(engine._call_timeout(), 1500)
+
+
+class AttachBudgetTest(unittest.TestCase):
+    def test_attach_sets_the_budget_on_the_running_watch(self):
+        from unittest import mock
+
+        watch = sleepwatch.SleepWatch()
+        b = budget_mod.Budget(40, 30, started=time.monotonic())
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=watch):
+            self.assertTrue(sleepwatch.attach_budget(b))
+        self.assertIs(watch.budget, b)
+
+    def test_attach_without_a_watch_does_nothing(self):
+        from unittest import mock
+
+        b = budget_mod.Budget(40, 30, started=time.monotonic())
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=None):
+            self.assertFalse(sleepwatch.attach_budget(b))
+
+
+class ResumedOverrunMergeTest(unittest.TestCase):
+    def test_resumed_overrun_replaces_the_source_value(self):
+        import pathlib
+
+        path = pathlib.Path(__file__).resolve().parent.parent \
+            / "radarhound" / "review.py"
+        text = path.read_text(encoding="utf-8")
+        start = text.index("resumed_partial = {")
+        marker = '"budget_hit": budget.hit or budget.check(),'
+        found = text.index(marker, start)
+        line_end = text.index("\n", found)
+        next_end = text.index("\n", line_end + 1)
+        cut = text[start:next_end]
+        self.assertIn('"budget_overrun_minutes"', cut)
+
+    def test_a_zero_resumed_overrun_replaces_a_source_overrun(self):
+        source = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "budget_overrun_minutes": 7.8,
+        }
+        resumed = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "budget_overrun_minutes": 0.0,
+        }
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("budget_overrun_minutes"), 0.0)
 
 
 if __name__ == "__main__":

@@ -2776,6 +2776,11 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         fail_streak_limit=getattr(cfg, "engine_fail_streak", 6),
         slept=None, clock=None, last_wake=None,
         overrun_grace_minutes=getattr(cfg, "overrun_grace_minutes", 5.0))
+    try:
+        from . import sleepwatch as sleepwatch_mod
+        sleepwatch_mod.attach_budget(budget)
+    except Exception:
+        pass
     state_key = _state_key_for(root, mr_branch, branch_arg, head_ref,
                                scope.head_sha)
 
@@ -3018,6 +3023,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "call_budget": call_budget,
         "minute_budget": minute_budget,
         "budget_hit": budget.hit or budget.check(),
+        "budget_overrun_minutes": round(budget.overrun_minutes(), 1),
         "findings": list(new_shown),
         "refuted": list(refuted or []),
         "suppressed": list(folded.get("suppressed") or []),

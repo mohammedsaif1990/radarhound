@@ -36,6 +36,18 @@ def current():
     return _ACTIVE
 
 
+def attach_budget(budget):
+    """Attach ``budget`` to the running watch so engine calls cap to it."""
+    watch = current()
+    if watch is None:
+        return False
+    try:
+        watch.budget = budget
+    except Exception:
+        return False
+    return True
+
+
 def steady_clock():
     """A clock in seconds that counts sleep and ignores time changes.
 
