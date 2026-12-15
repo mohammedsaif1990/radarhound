@@ -540,7 +540,8 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   minutes_per_question=None,
                   max_minutes_ceiling=None, classifier_status=None,
                   history_dropped=0, report_mode="hound",
-                  mode_hidden=None, structure_pins=0, tokens=None):
+                  mode_hidden=None, structure_pins=0, tokens=None,
+                  budget_overrun_minutes=None):
     """Build the ``reviews/<id>.json`` payload dict.
 
     ``branch`` is the B1a ``scope.state_key()`` of the head (B2: used by
@@ -635,6 +636,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "minutes_per_question": minutes_per_question,
         "max_minutes_ceiling": max_minutes_ceiling,
         "tokens": tokens,
+        "budget_overrun_minutes": budget_overrun_minutes,
     }
     try:
         _repeat_heads = [
@@ -1124,6 +1126,26 @@ def render_markdown(payload, chunks, scope):
         lines.append("Verify skipped: %d of %d findings were not checked "
                      "(%s)" % (len(_verify_skipped), _verify_total,
                                _verify_why))
+    try:
+        _overrun = payload.get("budget_overrun_minutes")
+    except Exception:
+        _overrun = None
+    try:
+        _overrun_is_number = (
+            isinstance(_overrun, (int, float))
+            and not isinstance(_overrun, bool)
+            and float(_overrun) >= 0.1)
+    except Exception:
+        _overrun_is_number = False
+    if _overrun_is_number:
+        try:
+            lines.append(
+                "Over budget by %.1f min: calls already running when "
+                "the time budget ended were allowed to finish (up to "
+                "the grace set by overrun_grace_minutes)"
+                % float(_overrun))
+        except Exception:
+            pass
     try:
         call_budget = payload.get("call_budget")
     except Exception:

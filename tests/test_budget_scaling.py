@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -14,6 +15,8 @@ from pathlib import Path
 from radarhound import budget as budget_mod
 from radarhound import config as config_mod
 from radarhound import output as output_mod
+from radarhound import resume as resume_mod
+from radarhound import sleepwatch
 from radarhound.chunking import Chunk
 from radarhound.passes import hunt as hunt_mod
 from radarhound.passes import questions as qmod
@@ -225,6 +228,16 @@ class ConfigB15Test(unittest.TestCase):
         self.assertEqual(data["minutes_per_question"], 2.0)
         self.assertEqual(config_mod.render_toml({}), config_mod.DEFAULT_TOML)
 
+    def test_overrun_grace_minutes_key(self):
+        import tomllib
+        self.assertEqual(
+            config_mod.default_config().overrun_grace_minutes, 5.0)
+        self.assertEqual(
+            config_mod._KNOWN_TYPES["overrun_grace_minutes"], "float")
+        data = tomllib.loads(config_mod.DEFAULT_TOML)
+        self.assertEqual(data["overrun_grace_minutes"], 5.0)
+        self.assertEqual(config_mod.render_toml({}), config_mod.DEFAULT_TOML)
+
 
 class QuestionsScaleBudgetTest(unittest.TestCase):
     def test_run_questions_scales_the_budget_by_kept_questions(self):
@@ -372,6 +385,20 @@ class IncompleteWarningTest(unittest.TestCase):
         payload["findings"] = [{"unsure_why": "low confidence"}]
         text = output_mod.render_markdown(payload, chunks, scope)
         self.assertNotIn("Verify skipped:", text)
+
+    def test_header_says_how_far_over_budget_the_run_went(self):
+        payload, chunks, scope = self._questions_payload()
+        payload["budget_overrun_minutes"] = 7.8
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertTrue(
+            any(line.startswith("Over budget by 7.8 min:")
+                for line in text.splitlines()))
+        payload["budget_overrun_minutes"] = 0.0
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertNotIn("Over budget", text)
+        del payload["budget_overrun_minutes"]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertNotIn("Over budget", text)
 
     def test_sweep_mode_uses_hunt_chunks(self):
         payload, chunks, scope = _payload(
@@ -623,6 +650,140 @@ class ReviewInfoB15Test(unittest.TestCase):
             "or git error",
             text,
         )
+
+
+class CallTimeoutTest(unittest.TestCase):
+    def test_caps_a_call_near_the_end_of_the_budget(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 29 * 60,
+            overrun_grace_minutes=5.0)
+        value = budget.call_timeout_s(1500)
+        self.assertGreaterEqual(value, 330)
+        self.assertLessEqual(value, 361)
+
+    def test_fresh_budget_keeps_the_default(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic())
+        self.assertEqual(budget.call_timeout_s(1500), 1500)
+
+    def test_past_the_limit_gets_only_the_grace(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 40 * 60)
+        value = budget.call_timeout_s(1500)
+        self.assertGreaterEqual(value, 299)
+        self.assertLessEqual(value, 301)
+
+    def test_grace_zero_turns_the_cap_off(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 40 * 60,
+            overrun_grace_minutes=0)
+        self.assertEqual(budget.call_timeout_s(1500), 1500)
+
+    def test_overrun_minutes(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 37.8 * 60)
+        value = budget.overrun_minutes()
+        self.assertGreater(value, 7.7)
+        self.assertLess(value, 7.9)
+        fresh = budget_mod.Budget(40, 30, started=time.monotonic())
+        self.assertEqual(fresh.overrun_minutes(), 0.0)
+
+
+class EngineCallTimeoutTest(unittest.TestCase):
+    def _engine(self):
+        from radarhound.engines.template import TemplateEngine
+
+        return TemplateEngine(
+            "x", {"command": ["python"], "args": []}, timeout_s=1500)
+
+    def test_call_timeout_is_capped_by_the_review_budget(self):
+        from unittest import mock
+
+        import radarhound.sleepwatch as sleepwatch_mod
+
+        engine = self._engine()
+        watch = sleepwatch_mod.SleepWatch()
+        watch.budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 29 * 60)
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=watch):
+            self.assertLessEqual(engine._call_timeout(), 361)
+
+    def test_call_timeout_without_a_watch_is_the_engine_timeout(self):
+        from unittest import mock
+
+        engine = self._engine()
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=None):
+            self.assertEqual(engine._call_timeout(), 1500)
+
+
+class AttachBudgetTest(unittest.TestCase):
+    def test_attach_sets_the_budget_on_the_running_watch(self):
+        from unittest import mock
+
+        watch = sleepwatch.SleepWatch()
+        b = budget_mod.Budget(40, 30, started=time.monotonic())
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=watch):
+            self.assertTrue(sleepwatch.attach_budget(b))
+        self.assertIs(watch.budget, b)
+
+    def test_attach_without_a_watch_does_nothing(self):
+        from unittest import mock
+
+        b = budget_mod.Budget(40, 30, started=time.monotonic())
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=None):
+            self.assertFalse(sleepwatch.attach_budget(b))
+
+
+class ResumedOverrunMergeTest(unittest.TestCase):
+    def test_resumed_overrun_replaces_the_source_value(self):
+        import pathlib
+
+        path = pathlib.Path(__file__).resolve().parent.parent \
+            / "radarhound" / "review.py"
+        text = path.read_text(encoding="utf-8")
+        start = text.index("resumed_partial = {")
+        marker = '"budget_hit": budget.hit or budget.check(),'
+        found = text.index(marker, start)
+        line_end = text.index("\n", found)
+        next_end = text.index("\n", line_end + 1)
+        cut = text[start:next_end]
+        self.assertIn('"budget_overrun_minutes"', cut)
+
+    def test_a_zero_resumed_overrun_replaces_a_source_overrun(self):
+        source = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "budget_overrun_minutes": 7.8,
+        }
+        resumed = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "budget_overrun_minutes": 0.0,
+        }
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("budget_overrun_minutes"), 0.0)
 
 
 if __name__ == "__main__":

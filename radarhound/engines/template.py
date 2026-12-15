@@ -619,6 +619,23 @@ class TemplateEngine:
         again.usage = _add_usage(result.usage, again.usage)
         return again
 
+    def _call_timeout(self):
+        """Per-call timeout capped by the review's time budget."""
+        try:
+            watch = _sleep_watch()
+        except Exception:
+            return self.timeout_s
+        try:
+            budget = getattr(watch, "budget", None)
+        except Exception:
+            return self.timeout_s
+        if budget is None:
+            return self.timeout_s
+        try:
+            return budget.call_timeout_s(self.timeout_s)
+        except Exception:
+            return self.timeout_s
+
     def _run_once(self, task, workdir, tools, model=None, effort=None,
                   task_name=None):
         """Run the engine once on ``task`` in ``workdir``."""
@@ -692,7 +709,7 @@ class TemplateEngine:
         try:
             try:
                 stdout, stderr = proc.communicate(
-                    input=stdin_data, timeout=self.timeout_s)
+                    input=stdin_data, timeout=self._call_timeout())
                 rc = proc.returncode
             except subprocess.TimeoutExpired:
                 self._kill_tree(proc)

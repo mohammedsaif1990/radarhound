@@ -94,7 +94,7 @@ class Budget:
 
     def __init__(self, max_calls, max_minutes, started=None,
                  fail_streak_limit=0, slept=None, clock=None,
-                 last_wake=None):
+                 last_wake=None, overrun_grace_minutes=5.0):
         try:
             self.max_calls = int(max_calls)
         except (TypeError, ValueError):
@@ -107,6 +107,19 @@ class Budget:
             self.fail_streak_limit = int(fail_streak_limit)
         except (TypeError, ValueError):
             self.fail_streak_limit = 0
+        try:
+            grace = float(overrun_grace_minutes)
+            if isinstance(overrun_grace_minutes, bool):
+                raise ValueError("bad grace")
+            if not (grace >= 0.0):
+                raise ValueError("bad grace")
+            if grace != grace:
+                raise ValueError("bad grace")
+            if grace == float("inf") or grace == float("-inf"):
+                raise ValueError("bad grace")
+        except Exception:
+            grace = 5.0
+        self.overrun_grace_minutes = grace
         self.started = time.monotonic() if started is None else started
         # #222: seconds the computer slept so far (a callable); that time
         # is not charged to max_minutes, a sleeping machine is not a slow
@@ -186,6 +199,48 @@ class Budget:
                    + (clock_now - self._clock_at_init)
                    - (self._slept_seen - self._slept_at_init))
         return max(0.0, elapsed) / 60.0
+
+    def call_timeout_s(self, default_s):
+        """Cap an in-flight call at the time left plus the grace."""
+        try:
+            grace = float(self.overrun_grace_minutes)
+            if isinstance(self.overrun_grace_minutes, bool):
+                raise ValueError("bad grace")
+        except Exception:
+            return default_s
+        if grace == 0.0:
+            return default_s
+        try:
+            if isinstance(default_s, bool):
+                return default_s
+            default = float(default_s)
+        except Exception:
+            return default_s
+        if not (default > 0.0):
+            return default_s
+        try:
+            remaining = max(
+                0.0, float(self.max_minutes) - self.elapsed_minutes())
+        except Exception:
+            return default_s
+        try:
+            cap = max(60.0, (remaining + grace) * 60.0)
+        except Exception:
+            return default_s
+        try:
+            if default <= cap:
+                return default_s
+            return cap
+        except Exception:
+            return default_s
+
+    def overrun_minutes(self):
+        """How far past ``max_minutes`` the run has gone (never below 0)."""
+        try:
+            return max(
+                0.0, self.elapsed_minutes() - float(self.max_minutes))
+        except Exception:
+            return 0.0
 
     def note_hit(self, reason):
         """Remember the first budget-stop reason."""
