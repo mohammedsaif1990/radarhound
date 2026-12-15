@@ -18,6 +18,9 @@ change behaviour.
   (default 2.0) for every probe question kept, up to
   `max_minutes_ceiling`, and the header says when verify was skipped
   because the budget ran out (#260).
+- `rh review` caps a running engine call at the time left in the
+  budget plus `overrun_grace_minutes` (default 5.0; 0 = off), and the
+  header says how far over the budget a run went (#261).
 
 ### Fixed
 

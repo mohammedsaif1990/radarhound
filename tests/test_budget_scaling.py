@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -225,6 +226,16 @@ class ConfigB15Test(unittest.TestCase):
         self.assertEqual(data["minutes_per_question"], 2.0)
         self.assertEqual(config_mod.render_toml({}), config_mod.DEFAULT_TOML)
 
+    def test_overrun_grace_minutes_key(self):
+        import tomllib
+        self.assertEqual(
+            config_mod.default_config().overrun_grace_minutes, 5.0)
+        self.assertEqual(
+            config_mod._KNOWN_TYPES["overrun_grace_minutes"], "float")
+        data = tomllib.loads(config_mod.DEFAULT_TOML)
+        self.assertEqual(data["overrun_grace_minutes"], 5.0)
+        self.assertEqual(config_mod.render_toml({}), config_mod.DEFAULT_TOML)
+
 
 class QuestionsScaleBudgetTest(unittest.TestCase):
     def test_run_questions_scales_the_budget_by_kept_questions(self):
@@ -372,6 +383,20 @@ class IncompleteWarningTest(unittest.TestCase):
         payload["findings"] = [{"unsure_why": "low confidence"}]
         text = output_mod.render_markdown(payload, chunks, scope)
         self.assertNotIn("Verify skipped:", text)
+
+    def test_header_says_how_far_over_budget_the_run_went(self):
+        payload, chunks, scope = self._questions_payload()
+        payload["budget_overrun_minutes"] = 7.8
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertTrue(
+            any(line.startswith("Over budget by 7.8 min:")
+                for line in text.splitlines()))
+        payload["budget_overrun_minutes"] = 0.0
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertNotIn("Over budget", text)
+        del payload["budget_overrun_minutes"]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertNotIn("Over budget", text)
 
     def test_sweep_mode_uses_hunt_chunks(self):
         payload, chunks, scope = _payload(
@@ -623,6 +648,74 @@ class ReviewInfoB15Test(unittest.TestCase):
             "or git error",
             text,
         )
+
+
+class CallTimeoutTest(unittest.TestCase):
+    def test_caps_a_call_near_the_end_of_the_budget(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 29 * 60,
+            overrun_grace_minutes=5.0)
+        value = budget.call_timeout_s(1500)
+        self.assertGreaterEqual(value, 330)
+        self.assertLessEqual(value, 361)
+
+    def test_fresh_budget_keeps_the_default(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic())
+        self.assertEqual(budget.call_timeout_s(1500), 1500)
+
+    def test_past_the_limit_gets_only_the_grace(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 40 * 60)
+        value = budget.call_timeout_s(1500)
+        self.assertGreaterEqual(value, 299)
+        self.assertLessEqual(value, 301)
+
+    def test_grace_zero_turns_the_cap_off(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 40 * 60,
+            overrun_grace_minutes=0)
+        self.assertEqual(budget.call_timeout_s(1500), 1500)
+
+    def test_overrun_minutes(self):
+        budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 37.8 * 60)
+        value = budget.overrun_minutes()
+        self.assertGreater(value, 7.7)
+        self.assertLess(value, 7.9)
+        fresh = budget_mod.Budget(40, 30, started=time.monotonic())
+        self.assertEqual(fresh.overrun_minutes(), 0.0)
+
+
+class EngineCallTimeoutTest(unittest.TestCase):
+    def _engine(self):
+        from radarhound.engines.template import TemplateEngine
+
+        return TemplateEngine(
+            "x", {"command": ["python"], "args": []}, timeout_s=1500)
+
+    def test_call_timeout_is_capped_by_the_review_budget(self):
+        from unittest import mock
+
+        import radarhound.sleepwatch as sleepwatch_mod
+
+        engine = self._engine()
+        watch = sleepwatch_mod.SleepWatch()
+        watch.budget = budget_mod.Budget(
+            40, 30, started=time.monotonic() - 29 * 60)
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=watch):
+            self.assertLessEqual(engine._call_timeout(), 361)
+
+    def test_call_timeout_without_a_watch_is_the_engine_timeout(self):
+        from unittest import mock
+
+        engine = self._engine()
+        with mock.patch(
+                "radarhound.sleepwatch.current",
+                return_value=None):
+            self.assertEqual(engine._call_timeout(), 1500)
 
 
 if __name__ == "__main__":

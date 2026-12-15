@@ -2774,7 +2774,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     budget = budget_mod.Budget(
         call_budget, minute_budget, started,
         fail_streak_limit=getattr(cfg, "engine_fail_streak", 6),
-        slept=None, clock=None, last_wake=None)
+        slept=None, clock=None, last_wake=None,
+        overrun_grace_minutes=getattr(cfg, "overrun_grace_minutes", 5.0))
     state_key = _state_key_for(root, mr_branch, branch_arg, head_ref,
                                scope.head_sha)
 
@@ -3685,7 +3686,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         slept=(sleep_watch.slept_seconds
                if sleep_watch is not None else None),
         clock=getattr(sleep_watch, "clock", None),
-        last_wake=getattr(sleep_watch, "last_wake", None))
+        last_wake=getattr(sleep_watch, "last_wake", None),
+        overrun_grace_minutes=getattr(cfg, "overrun_grace_minutes", 5.0))
     if sleep_watch is not None:
         # A call run again after a sleep is held to this budget (#244).
         try:
@@ -4095,6 +4097,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         pre_existing=("on" if _pre_existing_on else "off"),
         pre_existing_config=getattr(cfg, "pre_existing", "mr"),
         call_budget=call_budget, minute_budget=budget.max_minutes,
+        budget_overrun_minutes=round(budget.overrun_minutes(), 1),
         classifier_status=_classifier_status,
         history_dropped=history_dropped,
         structure_pins=structure_pins,
@@ -4617,7 +4620,8 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
     calls = []
     _eval_call, _eval_minute = _effective_budgets(cfg, scope)
     budget = budget_mod.Budget(
-        _eval_call, _eval_minute, started)
+        _eval_call, _eval_minute, started,
+        overrun_grace_minutes=getattr(cfg, "overrun_grace_minutes", 5.0))
     entries = canary_mod.read_canary(root)
     usable_hunt, _tried = _resolve_hunt_engines(cfg, entries)
     if not usable_hunt:
@@ -4819,6 +4823,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
         pre_existing=("on" if _pre_eval_on else "off"),
         pre_existing_config=getattr(cfg, "pre_existing", "mr"),
         call_budget=_eval_call, minute_budget=budget.max_minutes,
+        budget_overrun_minutes=round(budget.overrun_minutes(), 1),
         classifier_status=_eval_classifier_status,
         history_dropped=history_dropped,
         **_budget_payload_kwargs(cfg),
