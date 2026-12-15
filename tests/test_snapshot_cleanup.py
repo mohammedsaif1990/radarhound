@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from radarhound import gitutil
 from radarhound.snapshot import Snapshot
@@ -49,12 +50,16 @@ class SnapshotCleanupTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(self.repo), True)
 
     def test_failed_enter_leaves_no_temp_dirs(self):
-        before = _temp_leftovers()
-        with self.assertRaises(gitutil.GitError):
-            with Snapshot(self.repo, head="nonexistent-ref-xyz"):
-                pass
-        after = _temp_leftovers()
-        self.assertEqual(before, after)
+        root = tempfile.mkdtemp(prefix="rh-test-snapclean-root-")
+        self.addCleanup(shutil.rmtree, root, True)
+        with mock.patch.object(tempfile, "tempdir", root):
+            before = _temp_leftovers()
+            with self.assertRaises(gitutil.GitError):
+                with Snapshot(self.repo, head="nonexistent-ref-xyz"):
+                    pass
+            after = _temp_leftovers()
+            self.assertEqual(before, after)
+            self.assertEqual(before, set())
 
 
 if __name__ == "__main__":

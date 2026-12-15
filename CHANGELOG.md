@@ -64,6 +64,8 @@ change behaviour.
 - A review of an empty range (no changed files) is no longer stored
   as the branch's last review, so the retry of the same branch after
   fetching it is not refused as "no new commits" (#262).
+- The snapshot cleanup test no longer fails when another process creates or
+  removes temp dirs while it runs.
 
 ## [0.1.20] - 2026-12-11
 
