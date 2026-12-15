@@ -580,7 +580,8 @@ def merge_payload(source, resumed, new_review_id, running_version,
         source.get("grouping"), resumed.get("grouping"))
     for key in ("call_budget", "minute_budget", "call_budget_base",
                 "minute_budget_base", "calls_per_file", "minutes_per_file",
-                "max_calls_ceiling", "max_minutes_ceiling"):
+                "minutes_per_question", "max_calls_ceiling",
+                "max_minutes_ceiling"):
         if resumed.get(key) is not None:
             merged[key] = resumed.get(key)
     merged["budget_hit"] = (resumed.get("budget_hit")

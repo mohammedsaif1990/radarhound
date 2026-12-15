@@ -14,6 +14,10 @@ change behaviour.
   merges the counts, budget header and lists into one review. It refuses
   when a newer review of the range finished, when the hunt was skipped or
   failed, or when the chunks changed.
+- `rh review` raises the time budget by `minutes_per_question`
+  (default 2.0) for every probe question kept, up to
+  `max_minutes_ceiling`, and the header says when verify was skipped
+  because the budget ran out (#260).
 
 ### Fixed
 

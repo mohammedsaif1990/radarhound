@@ -44,6 +44,7 @@ class Config:
     calls_per_file: int = 4
     max_calls_ceiling: int = 1500
     minutes_per_file: float = 0.5
+    minutes_per_question: float = 2.0
     max_minutes_ceiling: int = 240
     engine_fail_streak: int = 6
     hunt_engines: list = field(default_factory=list)
@@ -155,6 +156,7 @@ def default_config():
         calls_per_file=4,
         max_calls_ceiling=1500,
         minutes_per_file=0.5,
+        minutes_per_question=2.0,
         max_minutes_ceiling=240,
         engine_fail_streak=6,
         hunt_engines=["claude"],
@@ -327,6 +329,7 @@ max_minutes = 30                # wall-clock budget per review in minutes
 calls_per_file = 4              # extra engine calls per changed file (0 = off)
 max_calls_ceiling = 1500        # hard cap for the scaled call budget
 minutes_per_file = 0.5          # extra wall-clock minutes per changed file (0 = off)
+minutes_per_question = 2.0        # extra wall-clock minutes per probe question kept (0 = off)
 max_minutes_ceiling = 240       # hard cap for the scaled time budget
 engine_fail_streak = 6          # consecutive failed engine calls that stop scheduling (0 = off)
 hunt_engines = ["claude"]  # hunt engines in order, first passing canary wins
@@ -439,6 +442,7 @@ _KNOWN_TYPES = {
     "calls_per_file": "int",
     "max_calls_ceiling": "int",
     "minutes_per_file": "float",
+    "minutes_per_question": "float",
     "max_minutes_ceiling": "int",
     "engine_fail_streak": "int",
     "hunt_engines": "strlist",
