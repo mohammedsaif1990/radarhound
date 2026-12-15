@@ -260,7 +260,9 @@ class SlashTest(unittest.TestCase):
                 ["slash", "install", "--dir", str(self.cmds)])
             self.assertEqual(code, 0)
         text = (self.cmds / "rh-review.md").read_text(encoding="utf-8")
-        self.assertIn("radarhound.cli review $ARGUMENTS", text)
+        self.assertIn("rh review $ARGUMENTS", text)
+        self.assertIn("rh is not on PATH", text)
+        self.assertNotIn("-m radarhound.cli", text)
         self.assertIn("up to 45 minutes", text)
         self.assertIn("in the background", text)
         self.assertIn("Read that file", text)
@@ -393,16 +395,18 @@ class SlashTest(unittest.TestCase):
                                   "--dir", str(self.cmds)])
         self.assertEqual(raised.exception.code, 2)
 
-    def test_an_installed_release_runs_without_pythonpath(self):
+    def test_commands_call_rh_on_path_without_pythonpath(self):
         installed = _workdir("rh-test-b30-site-")
         self.addCleanup(shutil.rmtree, str(installed), True)
+        expected = 'command -v rh >/dev/null 2>&1 || { echo "radarhound: rh is not on PATH; install it with: uv tool install radarhound"; exit 127; }; cd "/repo" && rh stats'
         line = slash_mod._cmd('"/repo"', "/py/python", str(installed), "stats")
-        self.assertEqual(line, 'cd "/repo" && "/py/python" -m radarhound.cli stats')
+        self.assertEqual(line, expected)
         (installed / "pyproject.toml").write_text("", encoding="utf-8")
         line = slash_mod._cmd('"/repo"', "/py/python", str(installed), "stats")
-        self.assertIn('PYTHONPATH="%s"' % installed, line)
+        self.assertEqual(line, expected)
+        self.assertNotIn("PYTHONPATH", line)
 
-    def test_a_source_checkout_install_warns(self):
+    def test_installing_from_a_source_checkout_does_not_warn(self):
         source = _workdir("rh-test-b30-src-")
         self.addCleanup(shutil.rmtree, str(source), True)
         (source / "pyproject.toml").write_text("", encoding="utf-8")
@@ -411,8 +415,8 @@ class SlashTest(unittest.TestCase):
         with contextlib.redirect_stderr(err), \
                 contextlib.redirect_stdout(io.StringIO()):
             slash_mod.install(self.shadow, self.cmds, pkg_root=str(source))
-        self.assertIn("source checkout at %s" % source, err.getvalue())
-        self.assertIn("uv tool install radarhound", err.getvalue())
+        self.assertNotIn("source checkout", err.getvalue())
+        self.assertNotIn("PYTHONPATH", self._all_text())
 
     def test_refresh_uses_the_running_package_not_a_stored_path(self):
         _write_config(self.shadow, "")
@@ -476,22 +480,6 @@ class SlashTest(unittest.TestCase):
         self.assertIn("$(git rev-parse --show-toplevel)", self._all_text())
         self.assertFalse(
             (self.shadow / ".radarhound" / "slash.json").exists())
-
-    def test_refresh_does_not_repeat_the_source_checkout_warning(self):
-        source = _workdir("rh-test-b30-src-")
-        self.addCleanup(shutil.rmtree, str(source), True)
-        (source / "pyproject.toml").write_text("", encoding="utf-8")
-        _write_config(self.shadow, "")
-        (self.shadow / ".radarhound" / "slash.json").write_text(json.dumps(
-            {"dir": str(self.cmds), "prefix": "rh"}), encoding="utf-8")
-        old = slash_mod.is_source_tree
-        slash_mod.is_source_tree = lambda _root: True
-        self.addCleanup(setattr, slash_mod, "is_source_tree", old)
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err), \
-                contextlib.redirect_stdout(io.StringIO()):
-            self.assertTrue(slash_mod.refresh(self.shadow)["refreshed"])
-        self.assertNotIn("source checkout", err.getvalue())
 
 
 class VersionTest(unittest.TestCase):
