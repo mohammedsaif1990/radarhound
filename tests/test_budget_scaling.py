@@ -139,6 +139,31 @@ class EffectiveMinutesTest(unittest.TestCase):
             budget_mod.effective_max_minutes(30, 0.5, None, 240), 30)
 
 
+class ScaleMinutesForQuestionsTest(unittest.TestCase):
+    def test_adds_per_question_minutes_to_the_base(self):
+        budget = budget_mod.Budget(40, 30)
+        self.assertEqual(
+            budget.scale_minutes_for_questions(2.0, 15, 240), 60.0)
+        self.assertEqual(budget.max_minutes, 60.0)
+
+    def test_ceiling_caps_but_never_lowers(self):
+        budget = budget_mod.Budget(40, 30)
+        self.assertEqual(
+            budget.scale_minutes_for_questions(2.0, 500, 240), 240)
+        self.assertEqual(budget.max_minutes, 240)
+        rich = budget_mod.Budget(40, 300)
+        self.assertEqual(
+            rich.scale_minutes_for_questions(2.0, 500, 240), 300)
+        self.assertEqual(rich.max_minutes, 300)
+
+    def test_off_or_bad_inputs_change_nothing(self):
+        for args in ((0, 99, 240), (2.0, 0, 240), ("x", 5, 240)):
+            budget = budget_mod.Budget(40, 30)
+            self.assertEqual(
+                budget.scale_minutes_for_questions(*args), 30)
+            self.assertEqual(budget.max_minutes, 30)
+
+
 class ConfigB15Test(unittest.TestCase):
     def test_defaults(self):
         cfg = config_mod.default_config()
@@ -190,6 +215,86 @@ class ConfigB15Test(unittest.TestCase):
         self.assertEqual(data["max_minutes_ceiling"], 240)
         self.assertEqual(config_mod.render_toml({}), config_mod.DEFAULT_TOML)
 
+    def test_minutes_per_question_key(self):
+        import tomllib
+        self.assertEqual(
+            config_mod.default_config().minutes_per_question, 2.0)
+        self.assertEqual(
+            config_mod._KNOWN_TYPES["minutes_per_question"], "float")
+        data = tomllib.loads(config_mod.DEFAULT_TOML)
+        self.assertEqual(data["minutes_per_question"], 2.0)
+        self.assertEqual(config_mod.render_toml({}), config_mod.DEFAULT_TOML)
+
+
+class QuestionsScaleBudgetTest(unittest.TestCase):
+    def test_run_questions_scales_the_budget_by_kept_questions(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from radarhound.engines import EngineResult
+
+        tmp = Path(tempfile.mkdtemp(prefix="rh-test-b260-t3-")).resolve()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        cfg = config_mod.default_config()
+        cfg.probe_group_max = 1
+        cfg.questions_per_mr = 8
+        cfg.questions_per_chunk = 6
+        cfg.questions_per_file = 3
+        scope = Scope(
+            base_sha="b" * 40, head_sha="h" * 40, range_from="b" * 40,
+            files=[ChangedFile(path="a.py", added=5, deleted=0,
+                               status="M")],
+        )
+
+        def _ask_line(line, num):
+            return json.dumps({
+                "q": "claim %d" % num,
+                "file": "a.py",
+                "line": line,
+                "risk": 3,
+                "lens": "",
+                "look_at": [],
+            })
+
+        def _respond(task, workdir, tools, model, effort):
+            if "You are the first reader" in task:
+                lines = [_ask_line(10 + i * 20, i) for i in range(3)]
+                lines.append(json.dumps({"done": True}))
+                return "\n".join(lines)
+            return "\n".join([
+                json.dumps({"no_defect": True, "why": "guarded",
+                            "evidence": ["a.py:1"]}),
+                json.dumps({"done": True, "files_read": 1}),
+            ])
+
+        class E:
+            name = "fake"
+            spec = {}
+
+            def run(self, task, workdir, tools, model=None, effort=None,
+                    task_name="task.md"):
+                return EngineResult(
+                    text=_respond(task, workdir, tools, model, effort),
+                    seconds=0.01, rc=0, stderr_tail="")
+
+        chunks = [Chunk(files=["a.py"], diff_lines=5)]
+        with mock.patch.object(
+                budget_mod.Budget, "scale_minutes_for_questions",
+                autospec=True) as scaled:
+            _findings, _records, questions, _probes = qmod.run_questions(
+                chunks, {"a.py": "diff"}, scope, E(), "fake", cfg, tmp,
+                budget_mod.Budget(40, 30), tmp / "c.jsonl", "r1",
+                root=None)
+        kept = [item for item in questions if item.get("kept")]
+        self.assertTrue(kept)
+        self.assertEqual(scaled.call_count, 1)
+        args = scaled.call_args[0]
+        self.assertEqual(args[1], cfg.minutes_per_question)
+        self.assertEqual(args[2], len(kept))
+        self.assertEqual(args[3], cfg.max_minutes_ceiling)
+
 
 class EffectiveBudgetsHelperTest(unittest.TestCase):
     def test_scales_by_scope_files(self):
@@ -234,6 +339,39 @@ class IncompleteWarningTest(unittest.TestCase):
             "Time budget: 74.5 min (30 base, 0.5/file, ceiling 240)",
             text,
         )
+
+    def test_time_budget_line_shows_per_question_rate(self):
+        payload, chunks, scope = self._questions_payload()
+        payload["minutes_per_question"] = 2.0
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertIn(
+            "Time budget: 74.5 min "
+            "(30 base, 0.5/file, 2.0/question, ceiling 240)",
+            text,
+        )
+        plain, chunks, scope = self._questions_payload()
+        text = output_mod.render_markdown(plain, chunks, scope)
+        self.assertIn(
+            "Time budget: 74.5 min (30 base, 0.5/file, ceiling 240)",
+            text,
+        )
+
+    def test_header_says_verify_was_skipped_for_the_budget(self):
+        payload, chunks, scope = self._questions_payload()
+        payload["findings"] = [
+            {"unsure_why": "verify skipped: max_minutes reached (30)"},
+            {"unsure_why": "verify skipped: max_minutes reached (30)"},
+            {"unsure_why": "low confidence"},
+        ]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertIn(
+            "Verify skipped: 2 of 3 findings were not checked "
+            "(max_minutes reached (30))",
+            text,
+        )
+        payload["findings"] = [{"unsure_why": "low confidence"}]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertNotIn("Verify skipped:", text)
 
     def test_sweep_mode_uses_hunt_chunks(self):
         payload, chunks, scope = _payload(

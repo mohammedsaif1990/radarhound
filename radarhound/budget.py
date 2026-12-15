@@ -304,3 +304,52 @@ class Budget:
     def note_call(self):
         """Record one completed engine call."""
         self.calls_made += 1
+
+    def scale_minutes_for_questions(self, per_question, n_questions,
+                                    ceiling):
+        """Raise ``max_minutes`` by the kept questions (B260).
+
+        ``wanted = max_minutes + per_question * n_questions``
+        (additive: the questions add to the base, which already
+        covers the hunt); the result is capped at
+        ``max(ceiling, max_minutes)`` so the ceiling never lowers
+        the current value. Bad or non-positive ``per_question``
+        or ``n_questions`` changes nothing. Returns the current
+        ``max_minutes``.
+        """
+        try:
+            per = _base_number(per_question)
+        except Exception:
+            return self.max_minutes
+        try:
+            count = _base_number(n_questions)
+        except Exception:
+            return self.max_minutes
+        try:
+            cap = _base_number(ceiling)
+        except Exception:
+            return self.max_minutes
+        if per is None or cap is None or count is None:
+            return self.max_minutes
+        try:
+            if float(per) <= 0 or float(count) <= 0:
+                return self.max_minutes
+        except (TypeError, ValueError):
+            return self.max_minutes
+        try:
+            current = float(self.max_minutes)
+        except (TypeError, ValueError):
+            return self.max_minutes
+        try:
+            wanted = current + float(per) * float(count)
+        except (TypeError, ValueError):
+            return self.max_minutes
+        try:
+            limit = max(float(cap), current)
+        except (TypeError, ValueError):
+            return self.max_minutes
+        try:
+            self.max_minutes = min(wanted, limit)
+        except (TypeError, ValueError):
+            pass
+        return self.max_minutes

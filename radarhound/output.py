@@ -537,6 +537,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   minute_budget=None, call_budget_base=None,
                   calls_per_file=None, max_calls_ceiling=None,
                   minute_budget_base=None, minutes_per_file=None,
+                  minutes_per_question=None,
                   max_minutes_ceiling=None, classifier_status=None,
                   history_dropped=0, report_mode="hound",
                   mode_hidden=None, structure_pins=0, tokens=None):
@@ -631,6 +632,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "max_calls_ceiling": max_calls_ceiling,
         "minute_budget_base": minute_budget_base,
         "minutes_per_file": minutes_per_file,
+        "minutes_per_question": minutes_per_question,
         "max_minutes_ceiling": max_minutes_ceiling,
         "tokens": tokens,
     }
@@ -1089,6 +1091,40 @@ def render_markdown(payload, chunks, scope):
     if payload.get("budget_hit"):
         lines.append("Budget hit: %s" % payload["budget_hit"])
     try:
+        _verify_findings = list(payload.get("findings") or [])
+    except Exception:
+        _verify_findings = []
+    try:
+        _verify_skipped = [
+            item for item in _verify_findings
+            if isinstance(item, dict)
+            and str(item.get("unsure_why") or "").startswith(
+                "verify skipped")]
+    except Exception:
+        _verify_skipped = []
+    if _verify_skipped:
+        try:
+            _verify_total = len(_verify_findings)
+        except Exception:
+            _verify_total = 0
+        try:
+            _verify_raw = str(
+                _verify_skipped[0].get("unsure_why") or "")
+        except Exception:
+            _verify_raw = ""
+        try:
+            if _verify_raw.startswith("verify skipped:"):
+                _verify_why = _verify_raw[len("verify skipped:"):].strip()
+            elif _verify_raw.startswith("verify skipped"):
+                _verify_why = _verify_raw[len("verify skipped"):].strip()
+            else:
+                _verify_why = _verify_raw
+        except Exception:
+            _verify_why = ""
+        lines.append("Verify skipped: %d of %d findings were not checked "
+                     "(%s)" % (len(_verify_skipped), _verify_total,
+                               _verify_why))
+    try:
         call_budget = payload.get("call_budget")
     except Exception:
         call_budget = None
@@ -1109,12 +1145,28 @@ def render_markdown(payload, chunks, scope):
     except Exception:
         minute_budget = None
     if minute_budget is not None:
-        lines.append("Time budget: %s min (%s base, %s/file, ceiling %s)" % (
-            minute_budget,
-            payload.get("minute_budget_base", minute_budget),
-            payload.get("minutes_per_file", "?"),
-            payload.get("max_minutes_ceiling", "?"),
-        ))
+        try:
+            _minutes_per_question = payload.get("minutes_per_question")
+        except Exception:
+            _minutes_per_question = None
+        if _minutes_per_question is not None:
+            lines.append(
+                "Time budget: %s min (%s base, %s/file, %s/question, "
+                "ceiling %s)" % (
+                    minute_budget,
+                    payload.get("minute_budget_base", minute_budget),
+                    payload.get("minutes_per_file", "?"),
+                    _minutes_per_question,
+                    payload.get("max_minutes_ceiling", "?"),
+                ))
+        else:
+            lines.append(
+                "Time budget: %s min (%s base, %s/file, ceiling %s)" % (
+                    minute_budget,
+                    payload.get("minute_budget_base", minute_budget),
+                    payload.get("minutes_per_file", "?"),
+                    payload.get("max_minutes_ceiling", "?"),
+                ))
     try:
         _history_dropped = int(payload.get("history_dropped") or 0)
     except (TypeError, ValueError):

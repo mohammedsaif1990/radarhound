@@ -2209,6 +2209,12 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         dropped.append(entry)
     kept_set = {id(item) for item in kept}
     try:
+        budget.scale_minutes_for_questions(
+            getattr(cfg, "minutes_per_question", 0), len(kept),
+            getattr(cfg, "max_minutes_ceiling", 240))
+    except Exception:
+        pass
+    try:
         _group_max = _probe_group_max(cfg)
     except Exception:
         _group_max = 1
