@@ -61,6 +61,9 @@ change behaviour.
 - The "ask calls failed on <engine>" and "hunt calls failed on
   <engine>" notes now say how many calls failed, how long they took,
   the last error the engine gave and whether a retry may help (#263).
+- A review of an empty range (no changed files) is no longer stored
+  as the branch's last review, so the retry of the same branch after
+  fetching it is not refused as "no new commits" (#262).
 
 ## [0.1.20] - 2026-12-11
 
