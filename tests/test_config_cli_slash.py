@@ -263,7 +263,9 @@ class SlashTest(unittest.TestCase):
         self.assertIn("rh review $ARGUMENTS", text)
         self.assertIn("rh is not on PATH", text)
         self.assertNotIn("-m radarhound.cli", text)
-        self.assertIn("up to 45 minutes", text)
+        self.assertIn("usually takes 5 to 20 minutes", text)
+        self.assertIn("it stops at 45 minutes", text)
+        self.assertNotIn("can take up to", text)
         self.assertIn("in the background", text)
         self.assertIn("Read that file", text)
         self.assertIn("shell metacharacter", text)
@@ -311,6 +313,7 @@ class SlashTest(unittest.TestCase):
         self.assertIn('description: "report mode (hound or scout)"', mode_text)
         self.assertNotIn("now scout", text)
         self.assertNotIn("45 minutes", text)
+        self.assertIn("it stops at the project's max_minutes", text)
         # No project records it, so no project's config change rewrites it.
         self.assertFalse(
             (self.shadow / ".radarhound" / "slash.json").exists())

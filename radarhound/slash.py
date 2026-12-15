@@ -82,9 +82,10 @@ def _review_body(cmd_line, limit):
         "",
         "Run exactly this command with $ARGUMENTS as typed. " + REFUSE,
         "",
-        "A review can take up to %s. Run the command in the "
-        "background and wait for it to finish; never start it a second "
-        "time while one is running." % (limit,),
+        "A review usually takes 5 to 20 minutes for a small branch "
+        "and longer for a large one; it stops at %s. Run the command "
+        "in the background and wait for it to finish; never start it "
+        "a second time while one is running." % (limit,),
         "",
         "With --dry-run nothing is written: report what it printed and stop.",
         "On a non-zero exit code, report what it printed and stop "
@@ -148,7 +149,7 @@ def _definitions(cfg, root_str, exe, pkg_root, user=False):
             "description": now("hunt mode (now %s)" % (cfg.hunt_mode,),
                                "hunt mode (sweep or questions)"),
             "body": _body(_cmd(root_str, exe, pkg_root, "config", "set", "hunt_mode"),
-                          "Set the radarhound hunt mode"),
+                          "Set the hunt mode"),
         },
         {
             "name": "pre",
@@ -158,7 +159,7 @@ def _definitions(cfg, root_str, exe, pkg_root, user=False):
                                "pre-existing defects (always, mr or never)"),
             "body": _body(_cmd(root_str, exe, pkg_root, "config", "set",
                                "pre_existing"),
-                          "Set how radarhound reports pre-existing defects"),
+                          "Set how radarhound handles pre-existing defects"),
         },
         {
             "name": "scope",
@@ -255,9 +256,10 @@ def _is_generated(text):
     if not lines or lines[0].strip() != "---":
         return MARKER in text
     for i in range(1, len(lines)):
-        if lines[i].strip() == "---":
-            rest = [line for line in lines[i + 1:] if line.strip() != ""]
-            return bool(rest) and rest[0].strip() == MARKER
+        if lines[i].strip() != "---":
+            continue
+        rest = [line for line in lines[i + 1:] if line.strip() != ""]
+        return bool(rest) and rest[0].strip() == MARKER
     return False
 
 
@@ -368,3 +370,4 @@ def refresh(root):
     summary = install(root, stored, prefix=prefix, warn=False)
     summary["refreshed"] = True
     return summary
+
