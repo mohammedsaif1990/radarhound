@@ -66,6 +66,8 @@ change behaviour.
   fetching it is not refused as "no new commits" (#262).
 - The snapshot cleanup test no longer fails when another process creates or
   removes temp dirs while it runs.
+- rh config set retries the final file replace briefly when Windows reports
+  the config file as locked, instead of failing with a permission error.
 
 ## [0.1.20] - 2026-12-11
 

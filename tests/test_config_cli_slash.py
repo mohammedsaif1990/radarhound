@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from radarhound import cli as cli_mod
 from radarhound import config as config_mod
@@ -162,6 +163,58 @@ class SetValueTest(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             config_mod.set_value(self.tmp, "report_mode", "scout")
         self.assertIn("rh init", str(raised.exception))
+
+    def test_replace_locked_once_then_succeeds(self):
+        _write_config(self.tmp, self._fixture())
+        real = os.replace
+        calls = []
+
+        def _side(src, dst):
+            if not calls:
+                calls.append(1)
+                raise PermissionError("locked")
+            return real(src, dst)
+
+        with mock.patch.object(
+                config_mod.os, "replace",
+                side_effect=_side) as replace_mock:
+            with mock.patch.object(config_mod.time, "sleep") as sleep_mock:
+                config_mod.set_value(self.tmp, "report_mode", "scout")
+        self.assertEqual(replace_mock.call_count, 2)
+        self.assertEqual(sleep_mock.call_count, 1)
+        lines = (self.tmp / ".radarhound" / "config.toml").read_text(
+            encoding="utf-8").splitlines()
+        self.assertTrue(
+            any(line.startswith('report_mode = "scout"') for line in lines))
+
+
+class ReplaceRetryTest(unittest.TestCase):
+    def test_retries_permission_error_then_succeeds(self):
+        with mock.patch.object(
+                config_mod.os, "replace",
+                side_effect=[PermissionError(), PermissionError(), None]
+                ) as replace_mock:
+            with mock.patch.object(
+                    config_mod.time, "sleep") as sleep_mock:
+                config_mod._replace_retry("a", "b")
+        self.assertEqual(replace_mock.call_count, 3)
+        self.assertEqual(sleep_mock.call_count, 2)
+
+    def test_permission_error_raises_after_attempts(self):
+        with mock.patch.object(
+                config_mod.os, "replace",
+                side_effect=PermissionError("locked")) as replace_mock:
+            with self.assertRaises(PermissionError):
+                config_mod._replace_retry("a", "b", attempts=3)
+        self.assertEqual(replace_mock.call_count, 3)
+
+    def test_other_os_error_raises_at_once(self):
+        with mock.patch.object(
+                config_mod.os, "replace",
+                side_effect=FileNotFoundError("gone")) as replace_mock:
+            with self.assertRaises(FileNotFoundError):
+                config_mod._replace_retry("a", "b", attempts=3)
+        self.assertEqual(replace_mock.call_count, 1)
 
 
 class DescribeTest(unittest.TestCase):

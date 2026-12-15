@@ -13,6 +13,7 @@ import fnmatch
 import os
 import sys
 import tempfile
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1084,6 +1085,25 @@ def parse_value(key, raw):
     return value
 
 
+def _replace_retry(src, dst, attempts=5, delay=0.05):
+    """Move ``src`` to ``dst``, retrying briefly on a Windows file lock.
+
+    Calls ``os.replace``; on ``PermissionError`` sleeps ``delay`` seconds
+    and tries again, up to ``attempts`` calls in total. The last
+    ``PermissionError`` propagates unchanged; any other error propagates
+    at once without a retry. ``attempts`` below 1 still makes one call.
+    """
+    total = max(1, attempts)
+    for i in range(total):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == total - 1:
+                raise
+            time.sleep(delay)
+
+
 def set_value(root, key, value):
     """Edit ``<root>/.radarhound/config.toml`` in place; return its Path.
 
@@ -1092,7 +1112,8 @@ def set_value(root, key, value):
     ``# comment``; when no such line exists, inserts
     ``key = <value>  # <help>`` just before the first ``[table]`` header
     or at the end. The write is atomic (temp file in the same dir plus
-    ``os.replace``); when the post-write ``load`` fails, the old bytes are
+    ``os.replace``, retried briefly on a Windows file lock); when the
+    post-write ``load`` fails, the old bytes are
     restored and a ``ValueError`` is raised.
     """
     root = Path(root) if root is not None else Path.cwd()
@@ -1152,7 +1173,7 @@ def set_value(root, key, value):
                 mode="wb", dir=str(path.parent), delete=False) as handle:
             handle.write(new_text.encode("utf-8"))
             tmp_name = handle.name
-        os.replace(tmp_name, path)
+        _replace_retry(tmp_name, path)
         tmp_name = None
     finally:
         if tmp_name is not None:
