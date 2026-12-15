@@ -2400,6 +2400,74 @@ def _stage_engines(calls_file, review_id, stage):
     return names
 
 
+def _stage_failure_text(calls_file, review_id, stage, engine):
+    """How the failed ``stage`` calls of ``engine`` failed, or ""."""
+    try:
+        text = Path(calls_file).read_text(encoding="utf-8")
+    except (OSError, TypeError, ValueError):
+        return ""
+    failed_count = 0
+    total_seconds = 0.0
+    last_error = ""
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if (not isinstance(entry, dict)
+                or entry.get("review_id") != review_id
+                or entry.get("stage") != stage
+                or str(entry.get("engine") or "") != engine):
+            continue
+        try:
+            failed = int(entry.get("rc", 0) or 0) != 0
+            if "answer_chars" in entry and not int(
+                    entry.get("answer_chars") or 0):
+                failed = True
+            if entry.get("parsed") is False:
+                failed = True
+        except (TypeError, ValueError):
+            failed = True
+        if not failed:
+            continue
+        failed_count += 1
+        try:
+            total_seconds += float(entry.get("seconds", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            pass
+        raw_error = entry.get("error")
+        if raw_error:
+            collapsed = " ".join(str(raw_error).split())
+            if collapsed:
+                last_error = collapsed[:120]
+    if not failed_count:
+        return ""
+    minutes = "%.1f" % (total_seconds / 60.0)
+    plural = "" if failed_count == 1 else "s"
+    lowered = last_error.lower()
+    if any(hint in lowered for hint in (
+            "auth", "login", "credential", "api key", "unauthorized",
+            "forbidden", "quota", "billing", "credit")):
+        retry = "fix that before retrying"
+    else:
+        retry = "a retry may help"
+    if last_error:
+        return "%d failed call%s, %s min, last error: %s; %s" % (
+            failed_count, plural, minutes, last_error, retry)
+    return "%d failed call%s, %s min; %s" % (
+        failed_count, plural, minutes, retry)
+
+
+def _failed_stage_note(prefix, engine, failure, tail):
+    """Render an "<prefix> calls failed on <engine>" engine note."""
+    if failure:
+        return "%s calls failed on %s (%s); %s" % (
+            prefix, engine, failure, tail)
+    return "%s calls failed on %s; %s" % (prefix, engine, tail)
+
+
 def _time_by_pass_rows(calls_file, review_id):
     """Group ``calls.jsonl`` entries for ``review_id`` (B11, item 4).
 
@@ -4118,8 +4186,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         _ask_others = [name for name in _ask_used if name != ask_name]
         if _ask_others:
             _engine_notes.append(
-                "ask calls failed on %s; %s wrote those questions"
-                % (ask_name, ", ".join(_ask_others)))
+                _failed_stage_note(
+                    "ask", ask_name,
+                    _stage_failure_text(
+                        calls_file, review_id, "ask", ask_name),
+                    "%s wrote those questions" % ", ".join(_ask_others)))
     # The same for the hunt step (the probes, in questions mode): after
     # two failures in a row the next hunt engine takes over.
     _hunt_used = _stage_engines(
@@ -4130,8 +4201,13 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         _hunt_others = [name for name in _hunt_used if name != hunt_name]
         if _hunt_others:
             _engine_notes.append(
-                "hunt calls failed on %s; %s answered those"
-                % (hunt_name, ", ".join(_hunt_others)))
+                _failed_stage_note(
+                    "hunt", hunt_name,
+                    _stage_failure_text(
+                        calls_file, review_id,
+                        "probe" if _effective_hunt_mode == "questions" else "hunt",
+                        hunt_name),
+                    "%s answered those" % ", ".join(_hunt_others)))
     # #207: say so once for the run, not only on each finding; #251:
     # name the findings and what the verifier wanted, from the findings
     # the report lists (not those dropped or moved out after verify).

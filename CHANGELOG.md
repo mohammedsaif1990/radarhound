@@ -51,6 +51,9 @@ change behaviour.
   20 minutes for a small branch and stops at the time budget, instead
   of "can take up to" the budget, which read as the expected time
   (#258).
+- The "ask calls failed on <engine>" and "hunt calls failed on
+  <engine>" notes now say how many calls failed, how long they took,
+  the last error the engine gave and whether a retry may help (#263).
 
 ## [0.1.20] - 2026-12-11
 
@@ -701,7 +704,8 @@ change behaviour.
   .git/worktrees/wt/commondir`.
 - The report header names the engines that really answered, taken from the
   call log: `hunt=` for the hunt step and, in questions mode, `ask=` for the
-  ask step (`ask=none` when no ask call succeeded). When `ask_engine` or `triage_engine` could not be used, or calls
+  ask step (`ask=none` when no ask call succeeded). When `ask_engine` or
+  `triage_engine` could not be used, or calls
   moved to the next engine after failures, an `Engine note:` line says why
   and names the `rh canary` call that fixes it. Before, only the terminal
   said so.
@@ -800,3 +804,4 @@ change behaviour.
 [0.1.2]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/mohammedsaif1990/radarhound/releases/tag/v0.1.0
+
