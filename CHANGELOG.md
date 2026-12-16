@@ -31,8 +31,9 @@ change behaviour.
 - A resumed review and a normal run of an empty range no longer store
   the head as the branch's last review.
 - The failed-call report no longer prints "nan min" for a bad duration,
-  and its fix-that-first hint matches whole words, so an error such as
-  "author mismatch" no longer gets it.
+  and its fix-that-first hint matches only at the start of a word, so an
+  error such as "author mismatch" no longer gets it while "OAuth token
+  has expired" still does.
 - A finding on code the change added is no longer filed under
   Pre-existing just because the verifier pointed at the same mistake in an
   untouched line elsewhere in the old code. That old line now keeps a
