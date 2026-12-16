@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- rh config set says another program holds the config file open, and
+  exits 1, instead of printing a traceback when the file stays locked
+  after the retries.
 - The skill file rh setup writes calls rh on PATH instead of the Python
   interpreter of the install that wrote it, says how to install rh when it
   is missing, and gives a typical review duration beside the ceiling.
