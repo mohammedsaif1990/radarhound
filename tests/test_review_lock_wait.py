@@ -3,10 +3,14 @@
 import inspect
 import io
 import json
+import os
+import shutil
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import review as review_mod
 
@@ -107,6 +111,102 @@ class ReviewLockWaitTest(unittest.TestCase):
         changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("`--wait` waits for it instead", readme)
         self.assertIn("(#280)", changes)
+
+    def test_an_old_lock_ends_the_wait_at_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text(
+                json.dumps({"pid": 999999999, "started": 1000.0,
+                            "argv": []}) + "\n",
+                encoding="utf-8")
+            calls = []
+
+            def sleep(s):
+                calls.append(s)
+                if len(calls) == 3:
+                    raise AssertionError("slept")
+
+            review_mod._wait_for_review_lock(
+                lock_path, 600, sleep=sleep,
+                clock=lambda: 5000.0, err=io.StringIO())
+            self.assertEqual(len(calls), 0)
+            self.assertTrue(lock_path.exists())
+
+    def test_a_lock_without_started_still_waits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text(
+                json.dumps({"pid": 999999999, "argv": []}) + "\n",
+                encoding="utf-8")
+            values = iter([0.0, 0.0, 11.0, 11.0])
+            calls = []
+            review_mod._wait_for_review_lock(
+                lock_path, 10,
+                sleep=lambda s: calls.append(s),
+                clock=lambda: next(values),
+                err=io.StringIO())
+            self.assertEqual(len(calls), 1)
+
+    def test_a_lost_race_waits_again(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        (root / ".radarhound").mkdir()
+        lock_path = root / ".radarhound" / "review.lock"
+        lock_path.write_text(
+            json.dumps({"pid": os.getpid(),
+                        "host": review_mod._lock_host(),
+                        "started": time.time(), "argv": []}) + "\n",
+            encoding="utf-8")
+        waits = []
+
+        def fake_wait(path, limit_s):
+            waits.append(path)
+            if len(waits) == 2:
+                path.unlink()
+
+        with mock.patch.object(review_mod, "_preload_modules",
+                               lambda: None):
+            with mock.patch.object(review_mod, "_wait_for_review_lock",
+                                   side_effect=fake_wait):
+                with mock.patch.object(review_mod, "_run_review_impl",
+                                       return_value={"id": "x"}):
+                    with mock.patch("radarhound.project.find_root",
+                                     return_value=root):
+                        with redirect_stderr(io.StringIO()) as err:
+                            info = review_mod.run_review(
+                                repo=tmp, base="main", head="feat",
+                                no_fetch=True, wait_lock=True)
+        self.assertEqual(info, {"id": "x"})
+        self.assertEqual(len(waits), 2)
+        self.assertNotIn("another review is running in this repo",
+                         err.getvalue())
+
+    def test_without_wait_a_held_lock_still_exits_3(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        (root / ".radarhound").mkdir()
+        lock_path = root / ".radarhound" / "review.lock"
+        lock_path.write_text(
+            json.dumps({"pid": os.getpid(),
+                        "host": review_mod._lock_host(),
+                        "started": time.time(), "argv": []}) + "\n",
+            encoding="utf-8")
+        with mock.patch.object(review_mod, "_preload_modules",
+                               lambda: None):
+            with mock.patch.object(review_mod, "_run_review_impl",
+                                   return_value={"id": "x"}):
+                with mock.patch("radarhound.project.find_root",
+                                 return_value=root):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as ctx:
+                            review_mod.run_review(
+                                repo=tmp, base="main", head="feat",
+                                no_fetch=True)
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertIn("rerun with --wait", err.getvalue())
 
 
 if __name__ == "__main__":

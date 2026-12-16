@@ -241,6 +241,13 @@ def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
         data, readable = _read_review_lock_info(lock_path)
         if readable and _lock_holder_dead(data):
             return None
+        if readable:
+            try:
+                _started = float((data or {}).get("started", 0) or 0)
+            except (TypeError, ValueError):
+                _started = 0.0
+            if _started and clock() - _started > limit_s:
+                return None
         if clock() - start >= limit_s:
             return None
         if first:
@@ -4707,6 +4714,17 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             except OSError:
                 acquired = False
         if not acquired:
+            if wait_lock:
+                return run_review(
+                    repo=repo, base=base, head=head, full=full,
+                    dry_run=dry_run, engines=engines,
+                    memory_dir=memory_dir, mr=mr, post=post, client=client,
+                    title=title, description_file=description_file,
+                    context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
+                    branch=branch, scope_choice=scope_choice,
+                    pre_existing=pre_existing, report_mode=report_mode,
+                    again=again, pr=pr, force=force, resume=resume,
+                    wait_lock=True)
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
