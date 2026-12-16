@@ -143,6 +143,63 @@ class StaleBaseMirrorTest(unittest.TestCase):
         self.assertNotIn("branch -f", hint)
         self.assertNotIn("--ff-only", hint)
 
+    def test_unfetched_base_note_shapes(self):
+        _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "feat = 1\n")
+        from radarhound.review import _unfetched_base_note
+        self.assertIn(
+            "base spare/main was not fetched: spare is not a configured remote",
+            _unfetched_base_note(self.repo, "spare/main"))
+        self.assertIsNone(_unfetched_base_note(self.repo, "origin/main"))
+        self.assertIsNone(_unfetched_base_note(self.repo, "main"))
+        self.assertIsNone(_unfetched_base_note(self.repo, "spare/nope"))
+        self.assertIsNone(
+            _unfetched_base_note(self.repo, "refs/remotes/spare/main"))
+
+    def test_unfetched_base_is_named_on_stderr(self):
+        _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "feat = 1\n")
+        info, err = self._run(base="spare/main", head="feat")
+        self.assertEqual([item.path for item in info["scope"].files], ["f.py"])
+        self.assertIn(
+            "radarhound: base spare/main was not fetched: spare is not "
+            "a configured remote", err)
+
+    def test_no_fetch_and_a_real_remote_print_no_note(self):
+        _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "feat = 1\n")
+        _info, err = self._run(
+            base="spare/main", head="feat", no_fetch=True)
+        self.assertNotIn("was not fetched", err)
+        _info, err = self._run(base="origin/main", head="feat")
+        self.assertNotIn("was not fetched", err)
+
+    def test_unfetched_base_reaches_the_report(self):
+        _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "feat = 1\n")
+        _chdir_init(self.repo)
+        _write_config_canary(self.repo)
+        from radarhound.review import run_review
+        with redirect_stderr(io.StringIO()):
+            info = run_review(repo=self.repo, base="spare/main", head="feat",
+                              engines=_empty_engines())
+        self.assertIn("base spare/main was not fetched",
+                      str(_payload_of(info).get("scope_note")))
+
+    def test_changelog_names_the_unfetched_base(self):
+        _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "feat = 1\n")
+        text = (Path(__file__).resolve().parent.parent
+                / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "is now named on stderr and in the report as possibly behind "
+            "its source", " ".join(text.split()))
+
 
 if __name__ == "__main__":
     unittest.main()

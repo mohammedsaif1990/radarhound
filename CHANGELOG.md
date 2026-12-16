@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- A --base ref under refs/remotes whose remote is not configured, so no
+  fetch can refresh it, is now named on stderr and in the report as
+  possibly behind its source, instead of being reviewed silently (#292).
 - `review --head <commit>` with a commit the clone does not have says
   the commit is not in this clone and to fetch or push it, instead of
   git's raw "ambiguous argument" error (#283).
