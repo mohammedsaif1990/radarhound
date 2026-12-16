@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- Under merge_policy = clean, an unsure Minor no longer hides a carried
+  or still-open Major with the same file, line and title from the
+  next-step line (#293).
 - A refused review, for example one whose local base is behind, now
   says that no report was written, so an older report is not read as
   its result (#296).

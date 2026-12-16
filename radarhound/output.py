@@ -112,7 +112,8 @@ def next_step_line(payload):
         if payload.get("merge_policy") != "clean":
             return None
         status = payload.get("status")
-        seen = set()
+        seen_serious = set()
+        seen_unsure = set()
         n_crit = 0
         n_unsure = 0
         for name in ("findings", "mode_hidden", "carried", "still_open"):
@@ -128,12 +129,11 @@ def next_step_line(payload):
                     continue
                 key = str((item.get("file"), item.get("line_start"),
                            item.get("title")))
-                if key in seen:
-                    continue
-                seen.add(key)
-                if serious:
+                if serious and key not in seen_serious:
+                    seen_serious.add(key)
                     n_crit += 1
-                if unsure:
+                if unsure and key not in seen_unsure:
+                    seen_unsure.add(key)
                     n_unsure += 1
         if status == "reviewed" and n_crit == 0 and n_unsure == 0:
             if payload.get("incremental"):

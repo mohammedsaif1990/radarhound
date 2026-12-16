@@ -250,6 +250,32 @@ class NextStepLineTest(unittest.TestCase):
         self.assertEqual(
             lines, ["Next: owner step needed: 1 Critical or Major finding."])
 
+    def test_unsure_minor_does_not_hide_same_key_carried_major(self):
+        payload, _ = _payload(
+            [_finding(severity="Minor", verdict="UNSURE", unsure=True)])
+        payload["merge_policy"] = "clean"
+        payload["carried"] = [_finding(severity="Major")]
+        self.assertEqual(
+            _next_lines(_render(payload)),
+            ["Next: owner step needed: 1 Critical or Major finding."])
+
+    def test_unsure_minor_does_not_hide_same_key_still_open_major(self):
+        payload, _ = _payload(
+            [_finding(severity="Minor", verdict="UNSURE", unsure=True)])
+        payload["merge_policy"] = "clean"
+        payload["still_open"] = [_finding(severity="Major")]
+        self.assertEqual(
+            _next_lines(_render(payload)),
+            ["Next: owner step needed: 1 Critical or Major finding."])
+
+    def test_changelog_mentions_same_key_unsure_minor(self):
+        root = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+        text = root.read_text(encoding="utf-8")
+        self.assertIn(
+            "an unsure Minor no longer hides a carried or still-open Major",
+            " ".join(text.split()))
+
 
 if __name__ == "__main__":
     unittest.main()
+
