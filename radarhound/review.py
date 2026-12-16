@@ -2067,6 +2067,17 @@ def _refuse_branch_not_checked_out(root, branch, head):
             parents = []
         if any(sha in candidates for sha in parents):
             return
+        if not parents:
+            # A shallow clone hides the head's parents (a CI merge
+            # ref fetched at depth 1): they cannot be checked here.
+            try:
+                shallow = gitutil.run(
+                    ["rev-parse", "--is-shallow-repository"],
+                    cwd=str(root)).strip()
+            except gitutil.GitError:
+                shallow = ""
+            if shallow == "true":
+                return
         remote = _branch_remote(root, name, remotes)
         if remote is not None:
             how = "pass --head %s/%s (fetched first)" % (remote, name)
