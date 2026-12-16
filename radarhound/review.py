@@ -2008,7 +2008,9 @@ def _refuse_branch_not_checked_out(root, branch, head):
     ``--branch`` only sets the state key; the head is still the
     checkout. Read as "review this branch", it reviewed the wrong commits
     (an empty range when the named branch was not fetched) and wrote a
-    clean-looking report. A detached checkout (CI) keeps the key as given.
+    clean-looking report. A detached checkout keeps the key when the named
+    branch is unknown here or its tip is the checkout (CI); otherwise it
+    is refused too (#298).
     ``refs/heads/<name>`` and ``<remote>/<name>`` name the branch
     ``<name>``; the key itself is left as given.
     """
@@ -2024,9 +2026,7 @@ def _refuse_branch_not_checked_out(root, branch, head):
         current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
                               cwd=str(root)).strip()
     except gitutil.GitError:
-        return
-    if not current:
-        return
+        current = ""
     try:
         remotes = gitutil.run(["remote"], cwd=str(root)).split()
     except gitutil.GitError:
@@ -2036,6 +2036,43 @@ def _refuse_branch_not_checked_out(root, branch, head):
         name = name[len("refs/heads/"):]
     elif "/" in name and name.split("/", 1)[0] in remotes:
         name = name.split("/", 1)[1]
+    if not current:
+        try:
+            head_sha = gitutil.run(["rev-parse", "--verify", "-q", "HEAD"],
+                                   cwd=str(root)).strip()
+        except gitutil.GitError:
+            return
+        branch_sha = None
+        refs = ["refs/heads/%s" % name]
+        refs.extend("refs/remotes/%s/%s" % (remote, name)
+                    for remote in remotes)
+        for ref in refs:
+            try:
+                resolved = gitutil.run(
+                    ["rev-parse", "--verify", "-q", ref + "^{commit}"],
+                    cwd=str(root)).strip()
+            except gitutil.GitError:
+                continue
+            if not resolved:
+                continue
+            branch_sha = resolved
+            break
+        if not branch_sha or branch_sha == head_sha:
+            return
+        remote = _branch_remote(root, name, remotes)
+        if remote is not None:
+            how = "pass --head %s/%s (fetched first)" % (remote, name)
+        else:
+            how = "pass --head <remote>/%s (fetched first)" % name
+        print(
+            "radarhound: --branch %s only names the state key; the checkout "
+            "is detached at %s, not at %s, so the checkout is what would "
+            "be reviewed. To review %s %s, or pass --head HEAD to review "
+            "the checkout under that key"
+            % (branch, head_sha[:12], name, name, how),
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     if name == current:
         return
     remote = _branch_remote(root, name, remotes)

@@ -181,6 +181,39 @@ class BranchKeyTest(unittest.TestCase):
         _git(self.clone, "checkout", "-q", "--detach")
         review_mod._refuse_branch_not_checked_out(self.clone, "feature", None)
 
+    def test_a_detached_checkout_refuses_a_known_branch_at_another_commit(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach")
+        msg = self._refuse("feature", None)
+        self.assertIn("the checkout is detached at", msg)
+        self.assertIn("not at feature", msg)
+        self.assertIn("--head origin/feature", msg)
+
+    def test_a_detached_checkout_at_the_branch_tip_keeps_the_key(self):
+        _git(self.clone, "checkout", "-q", "--detach")
+        review_mod._refuse_branch_not_checked_out(self.clone, "main", None)
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "origin/feature")
+        review_mod._refuse_branch_not_checked_out(self.clone, "feature", None)
+
+    def test_run_review_refuses_a_detached_known_branch(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach")
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            review_mod.run_review(repo=self.clone, branch="feature",
+                                  dry_run=True)
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("only names the state key", err.getvalue())
+
+    def test_changelog_names_the_detached_refusal(self):
+        text = (Path(__file__).resolve().parent.parent
+                / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "In a detached checkout, review --branch X without --head "
+            "is refused",
+            " ".join(text.split()))
+
     def test_run_review_refuses_before_any_engine_call(self):
         err = io.StringIO()
         with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
