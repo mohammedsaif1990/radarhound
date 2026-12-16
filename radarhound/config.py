@@ -93,6 +93,7 @@ class Config:
     related_hits_per_symbol: int = 6
     related_max_hits: int = 60
     report_mode: str = "hound"
+    merge_policy: str = "ask"
     hunt_mode: str = "questions"
     questions_per_mr: int = 15
     questions_per_chunk: int = 6
@@ -206,6 +207,7 @@ def default_config():
         related_hits_per_symbol=6,
         related_max_hits=60,
         report_mode="hound",
+        merge_policy="ask",
         hunt_mode="questions",
         questions_per_mr=15,
         questions_per_chunk=6,
@@ -378,6 +380,7 @@ related_symbols = 14          # max ranked R3/R4/R5 symbols per chunk
 related_hits_per_symbol = 6   # max hits kept per ranked symbol
 related_max_hits = 60         # symbols with more head hits are skipped
 report_mode = "hound"  # "hound": every real finding, test and doc notes; "scout": material only
+merge_policy = "ask"  # "ask": the owner approves every merge; "clean": a clean review needs no owner step
 hunt_mode = "questions"       # "sweep" | "questions": questions mode asks then probes
 questions_per_mr = 15         # claims kept for probing (by triage or by risk) per review
 questions_per_chunk = 6       # min claims asked per chunk
@@ -492,6 +495,7 @@ _KNOWN_TYPES = {
     "related_hits_per_symbol": "int",
     "related_max_hits": "int",
     "report_mode": "str",
+    "merge_policy": "str",
     "hunt_mode": "str",
     "questions_per_mr": "int",
     "questions_per_chunk": "int",
@@ -525,6 +529,7 @@ CHOICES = {
     "router": ("docs", "a", "b"),
     "review_docs": ("auto", "all", "none"),
     "report_mode": ("hound", "scout"),
+    "merge_policy": ("ask", "clean"),
     "pre_existing": ("always", "mr", "never"),
     "hunt_mode": ("sweep", "questions"),
 }
@@ -874,6 +879,15 @@ def load(root=None):
             "got %r"
             % (", ".join("'%s'" % c for c in CHOICES["report_mode"]),
                cfg.report_mode),
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    if cfg.merge_policy not in CHOICES["merge_policy"]:
+        print(
+            "radarhound: config key 'merge_policy' must be one of %s, "
+            "got %r"
+            % (", ".join("'%s'" % c for c in CHOICES["merge_policy"]),
+               cfg.merge_policy),
             file=sys.stderr,
         )
         raise SystemExit(2)

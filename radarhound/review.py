@@ -2630,6 +2630,7 @@ def _budget_payload_kwargs(cfg):
         "minutes_per_file": getattr(cfg, "minutes_per_file", 0.5),
         "minutes_per_question": getattr(cfg, "minutes_per_question", 2.0),
         "max_minutes_ceiling": getattr(cfg, "max_minutes_ceiling", 240),
+        "merge_policy": getattr(cfg, "merge_policy", "ask"),
     }
 
 

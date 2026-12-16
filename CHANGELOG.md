@@ -21,6 +21,10 @@ change behaviour.
 - `rh review` caps a running engine call at the time left in the
   budget plus `overrun_grace_minutes` (default 5.0; 0 = off), and the
   header says how far over the budget a run went (#261).
+- The review header says whether the owner needs to approve the merge
+  after a clean review, when the new config key merge_policy is "clean",
+  and it does not call a review clean when an earlier open Major, a
+  hidden unsure finding or an incremental range is involved (#264).
 
 ### Fixed
 
