@@ -798,6 +798,7 @@ class EvalQuestionsB7Test(unittest.TestCase):
             return None, None
         return asked_any, asked_kept
 
+
     def test_key_asked_kept(self):
         denom = [{"file": "a.py", "line": 100, "sev": "Major"}]
         questions = [
@@ -928,6 +929,30 @@ class EvalQuestionsB7Test(unittest.TestCase):
         self.assertEqual(per["hunt_mode"], "questions")
         self.assertEqual(per["key_asked_kept"], 1)
         self.assertEqual(per["key_asked_any"], 1)
+
+
+class UnreadWhyB270Test(unittest.TestCase):
+    def test_why_with_unread_edges(self):
+        from radarhound.passes import hunt as hunt_pass
+
+        f = hunt_pass._why_with_unread
+        self.assertEqual(
+            f({"unread": ["a", "b", "c"]}, "ok"),
+            "ok (could not read a, b, c)")
+        self.assertEqual(
+            f({"unread": ["a", "b", "c", "d"]}, "ok"),
+            "ok (could not read a, b, c and 1 more)")
+        self.assertEqual(
+            f({"unread": ["  a   b  "]}, None), "could not read a b")
+        self.assertEqual(f({"unread": ["", "  "]}, "ok"), "ok")
+        self.assertEqual(f("not a dict", "ok"), "ok")
+
+    def test_repair_loops_keep_unread(self):
+        text = (Path(__file__).resolve().parent.parent / "radarhound"
+                / "passes" / "hunt.py").read_text(encoding="utf-8")
+        self.assertIn("_rw_s = _why_with_unread(_ro, _rw_s)", text)
+        self.assertIn(
+            "repair_why = _why_with_unread(_ro, repair_why)", text)
 
 
 if __name__ == "__main__":
