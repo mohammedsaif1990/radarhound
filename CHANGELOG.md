@@ -30,6 +30,8 @@ change behaviour.
 
 - In a detached checkout, review --branch X without --head is refused
   when X is at another commit, instead of reviewing the checkout and
+  reporting an empty clean range; a CI merge checkout of X, or a
+  checkout at X's remote copy, still keeps the key (#298).
   reporting an empty clean range (#298).
 - Time budget edge cases (#288): a NaN minutes_per_question or ceiling
   no longer makes the budget NaN, a bad overrun_grace_minutes warns

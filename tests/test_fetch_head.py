@@ -213,6 +213,8 @@ class BranchKeyTest(unittest.TestCase):
             "In a detached checkout, review --branch X without --head "
             "is refused",
             " ".join(text.split()))
+        self.assertIn("a CI merge checkout of X",
+                      " ".join(text.split()))
 
     def test_run_review_refuses_before_any_engine_call(self):
         err = io.StringIO()
@@ -276,6 +278,32 @@ class BranchKeyTest(unittest.TestCase):
         with mock.patch.object(gitutil, "run", run):
             review_mod._refuse_branch_not_checked_out(
                 self.clone, "feature", None)
+
+    def test_a_stale_local_branch_does_not_refuse_its_remote_copy(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "branch", "feature", "main")
+        _git(self.clone, "checkout", "-q", "--detach", "origin/feature")
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "origin/feature", None)
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "feature", None)
+
+    def test_a_ci_merge_checkout_of_the_branch_keeps_the_key(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
+        _git(self.clone, "merge", "-q", "--no-ff", "--no-edit",
+             "origin/feature")
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "feature", None)
+
+    def test_a_merge_of_another_branch_is_still_refused(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "-b", "other")
+        _commit(self.clone, "c.txt", "c\n")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
+        _git(self.clone, "merge", "-q", "--no-ff", "--no-edit", "other")
+        msg = self._refuse("feature", None)
+        self.assertIn("the checkout is detached at", msg)
 
 
 if __name__ == "__main__":

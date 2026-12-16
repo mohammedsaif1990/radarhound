@@ -2042,7 +2042,7 @@ def _refuse_branch_not_checked_out(root, branch, head):
                                    cwd=str(root)).strip()
         except gitutil.GitError:
             return
-        branch_sha = None
+        candidates = []
         refs = ["refs/heads/%s" % name]
         refs.extend("refs/remotes/%s/%s" % (remote, name)
                     for remote in remotes)
@@ -2055,9 +2055,17 @@ def _refuse_branch_not_checked_out(root, branch, head):
                 continue
             if not resolved:
                 continue
-            branch_sha = resolved
-            break
-        if not branch_sha or branch_sha == head_sha:
+            candidates.append(resolved)
+        branch_sha = candidates[0] if candidates else None
+        if not branch_sha or head_sha in candidates:
+            return
+        try:
+            parents = gitutil.run(
+                ["rev-list", "--parents", "-n", "1", head_sha],
+                cwd=str(root)).split()[2:]
+        except gitutil.GitError:
+            parents = []
+        if any(sha in candidates for sha in parents):
             return
         remote = _branch_remote(root, name, remotes)
         if remote is not None:
