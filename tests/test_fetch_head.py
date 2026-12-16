@@ -181,6 +181,41 @@ class BranchKeyTest(unittest.TestCase):
         _git(self.clone, "checkout", "-q", "--detach")
         review_mod._refuse_branch_not_checked_out(self.clone, "feature", None)
 
+    def test_a_detached_checkout_refuses_a_known_branch_at_another_commit(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach")
+        msg = self._refuse("feature", None)
+        self.assertIn("the checkout is detached at", msg)
+        self.assertIn("not at feature", msg)
+        self.assertIn("--head origin/feature", msg)
+
+    def test_a_detached_checkout_at_the_branch_tip_keeps_the_key(self):
+        _git(self.clone, "checkout", "-q", "--detach")
+        review_mod._refuse_branch_not_checked_out(self.clone, "main", None)
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "origin/feature")
+        review_mod._refuse_branch_not_checked_out(self.clone, "feature", None)
+
+    def test_run_review_refuses_a_detached_known_branch(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach")
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            review_mod.run_review(repo=self.clone, branch="feature",
+                                  dry_run=True)
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("only names the state key", err.getvalue())
+
+    def test_changelog_names_the_detached_refusal(self):
+        text = (Path(__file__).resolve().parent.parent
+                / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "In a detached checkout, review --branch X without --head "
+            "is refused",
+            " ".join(text.split()))
+        self.assertIn("a CI merge checkout of X",
+                      " ".join(text.split()))
+
     def test_run_review_refuses_before_any_engine_call(self):
         err = io.StringIO()
         with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
@@ -243,6 +278,67 @@ class BranchKeyTest(unittest.TestCase):
         with mock.patch.object(gitutil, "run", run):
             review_mod._refuse_branch_not_checked_out(
                 self.clone, "feature", None)
+
+    def test_a_stale_local_branch_does_not_refuse_its_remote_copy(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "branch", "feature", "main")
+        _git(self.clone, "checkout", "-q", "--detach", "origin/feature")
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "origin/feature", None)
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "feature", None)
+
+    def test_a_ci_merge_checkout_of_the_branch_keeps_the_key(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
+        _git(self.clone, "merge", "-q", "--no-ff", "--no-edit",
+             "origin/feature")
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "feature", None)
+
+    def test_a_merge_of_another_branch_is_still_refused(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "-b", "other")
+        _commit(self.clone, "c.txt", "c\n")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
+        _git(self.clone, "merge", "-q", "--no-ff", "--no-edit", "other")
+        msg = self._refuse("feature", None)
+        self.assertIn("the checkout is detached at", msg)
+
+    def test_a_shallow_ci_merge_checkout_keeps_the_key(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
+        _git(self.clone, "merge", "-q", "--no-ff", "--no-edit",
+             "origin/feature")
+        merge = _git(self.clone, "rev-parse", "HEAD").strip()
+        (Path(self.clone) / ".git" / "shallow").write_bytes(
+            (merge + "\n").encode("ascii"))
+        self.assertEqual(
+            _git(self.clone, "rev-parse",
+                 "--is-shallow-repository").strip(), "true")
+        self.assertEqual(
+            _git(self.clone, "rev-list", "--parents", "-n", "1",
+                 merge).split(), [merge])
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "feature", None)
+
+    def test_a_full_clone_plain_commit_is_still_refused_when_not_shallow(self):
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
+        _commit(self.clone, "d.txt", "d\n")
+        self.assertEqual(
+            _git(self.clone, "rev-parse",
+                 "--is-shallow-repository").strip(), "false")
+        msg = self._refuse("feature", None)
+        self.assertIn("the checkout is detached at", msg)
+
+    def test_changelog_names_the_shallow_checkout(self):
+        text = (Path(__file__).resolve().parent.parent
+                / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "or a shallow checkout whose parents git cannot show, "
+            "still keeps the key (#298)",
+            " ".join(text.split()))
 
 
 if __name__ == "__main__":

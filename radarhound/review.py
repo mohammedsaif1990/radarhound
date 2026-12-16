@@ -2008,7 +2008,9 @@ def _refuse_branch_not_checked_out(root, branch, head):
     ``--branch`` only sets the state key; the head is still the
     checkout. Read as "review this branch", it reviewed the wrong commits
     (an empty range when the named branch was not fetched) and wrote a
-    clean-looking report. A detached checkout (CI) keeps the key as given.
+    clean-looking report. A detached checkout keeps the key when the named
+    branch is unknown here or its tip is the checkout (CI); otherwise it
+    is refused too (#298).
     ``refs/heads/<name>`` and ``<remote>/<name>`` name the branch
     ``<name>``; the key itself is left as given.
     """
@@ -2024,9 +2026,7 @@ def _refuse_branch_not_checked_out(root, branch, head):
         current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
                               cwd=str(root)).strip()
     except gitutil.GitError:
-        return
-    if not current:
-        return
+        current = ""
     try:
         remotes = gitutil.run(["remote"], cwd=str(root)).split()
     except gitutil.GitError:
@@ -2036,6 +2036,62 @@ def _refuse_branch_not_checked_out(root, branch, head):
         name = name[len("refs/heads/"):]
     elif "/" in name and name.split("/", 1)[0] in remotes:
         name = name.split("/", 1)[1]
+    if not current:
+        try:
+            head_sha = gitutil.run(["rev-parse", "--verify", "-q", "HEAD"],
+                                   cwd=str(root)).strip()
+        except gitutil.GitError:
+            return
+        candidates = []
+        refs = ["refs/heads/%s" % name]
+        refs.extend("refs/remotes/%s/%s" % (remote, name)
+                    for remote in remotes)
+        for ref in refs:
+            try:
+                resolved = gitutil.run(
+                    ["rev-parse", "--verify", "-q", ref + "^{commit}"],
+                    cwd=str(root)).strip()
+            except gitutil.GitError:
+                continue
+            if not resolved:
+                continue
+            candidates.append(resolved)
+        branch_sha = candidates[0] if candidates else None
+        if not branch_sha or head_sha in candidates:
+            return
+        try:
+            parents = gitutil.run(
+                ["rev-list", "--parents", "-n", "1", head_sha],
+                cwd=str(root)).split()[2:]
+        except gitutil.GitError:
+            parents = []
+        if any(sha in candidates for sha in parents):
+            return
+        if not parents:
+            # A shallow clone hides the head's parents (a CI merge
+            # ref fetched at depth 1): they cannot be checked here.
+            try:
+                shallow = gitutil.run(
+                    ["rev-parse", "--is-shallow-repository"],
+                    cwd=str(root)).strip()
+            except gitutil.GitError:
+                shallow = ""
+            if shallow == "true":
+                return
+        remote = _branch_remote(root, name, remotes)
+        if remote is not None:
+            how = "pass --head %s/%s (fetched first)" % (remote, name)
+        else:
+            how = "pass --head <remote>/%s (fetched first)" % name
+        print(
+            "radarhound: --branch %s only names the state key; the checkout "
+            "is detached at %s, not at %s, so the checkout is what would "
+            "be reviewed. To review %s %s, or pass --head HEAD to review "
+            "the checkout under that key"
+            % (branch, head_sha[:12], name, name, how),
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     if name == current:
         return
     remote = _branch_remote(root, name, remotes)
