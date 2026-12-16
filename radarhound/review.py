@@ -1974,6 +1974,29 @@ def _ensure_head_fresh(root, head):
     return True
 
 
+def _refuse_missing_commit(root, head):
+    """Exit 2 with a plain message when ``--head`` is a commit id the
+    clone does not have (#283), instead of git's "ambiguous argument"
+    text. Names, refs and ``None`` are left to the other checks."""
+    from . import gitutil
+
+    if head is None:
+        return
+    name = str(head)
+    if not re.match(r"^[0-9a-fA-F]{7,40}$", name):
+        return
+    try:
+        gitutil.run(["rev-parse", "--verify", "-q", "%s^{commit}" % name],
+                    cwd=str(root))
+        return
+    except gitutil.GitError:
+        pass
+    print("radarhound: commit %s is not in this clone; run git fetch "
+          "here, or push the branch first, then run the review again"
+          % name, file=sys.stderr)
+    raise SystemExit(2)
+
+
 def _branch_remote(root, name, remotes):
     """The remote a ``--head`` hint for branch ``name`` should name: the
     branch's configured upstream remote, else a remote that already has a
@@ -3503,6 +3526,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             _ref_notes.append("--head %s reviewed as %s (no local branch)"
                               % (_asked_head, head))
         _refuse_branch_not_checked_out(root, branch, head)
+        _refuse_missing_commit(root, head)
         if not no_fetch:
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).
