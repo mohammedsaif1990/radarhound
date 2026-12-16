@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- The skill file rh setup writes calls rh on PATH instead of the Python
+  interpreter of the install that wrote it, says how to install rh when it
+  is missing, and gives a typical review duration beside the ceiling.
 - A resumed review and a normal run of an empty range no longer store
   the head as the branch's last review.
 - A finding on code the change added is no longer filed under

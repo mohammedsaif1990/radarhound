@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -65,10 +64,8 @@ def _captured():
 
 
 def rh_command():
-    """The command a skill should run: ``rh`` when it is on PATH."""
-    if shutil.which("rh"):
-        return "rh"
-    return "%s -m radarhound.cli" % shlex.quote(sys.executable.replace("\\", "/"))
+    """The command a skill runs: always ``rh`` on PATH, never a baked interpreter (#276)."""
+    return "rh"
 
 
 def detect_agents():
