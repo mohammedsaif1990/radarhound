@@ -98,6 +98,36 @@ def findings_breakdown(payload):
     return "Findings: %d in all: %s" % (len(items), ", ".join(parts))
 
 
+def next_step_line(payload):
+    """The merge next-step header line for a ``merge_policy`` review."""
+    try:
+        if payload.get("merge_policy") != "clean":
+            return None
+        status = payload.get("status")
+        items = [item for item in (payload.get("findings") or [])
+                 if isinstance(item, dict)]
+        n_crit = sum(1 for item in items
+                     if _shown_severity(item) in ("Critical", "Major"))
+        n_unsure = sum(1 for item in items if _is_unsure(item))
+        if status == "reviewed" and n_crit == 0 and n_unsure == 0:
+            return ("Next: clean review under merge_policy = clean, so the "
+                    "merge needs no owner step. It still stops for a schema "
+                    "or migration change, a database write, a deploy, an "
+                    "unresolved Major finding in a high-risk area, and a "
+                    "test failure not proven to exist before the change.")
+        if status != "reviewed":
+            reason = "the review is incomplete"
+        elif n_crit > 0:
+            reason = "%d Critical or Major finding%s" % (
+                n_crit, "" if n_crit == 1 else "s")
+        else:
+            reason = "%d unsure finding%s" % (
+                n_unsure, "" if n_unsure == 1 else "s")
+        return "Next: owner step needed: %s." % reason
+    except Exception:
+        return None
+
+
 def carried_note(finding):
     """Why a carried finding is listed and what it means (#119)."""
     parts = ["carried from %s" % (
@@ -541,7 +571,8 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   max_minutes_ceiling=None, classifier_status=None,
                   history_dropped=0, report_mode="hound",
                   mode_hidden=None, structure_pins=0, tokens=None,
-                  budget_overrun_minutes=None):
+                  budget_overrun_minutes=None,
+                  merge_policy="ask"):
     """Build the ``reviews/<id>.json`` payload dict.
 
     ``branch`` is the B1a ``scope.state_key()`` of the head (B2: used by
@@ -627,6 +658,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "history_dropped": int(history_dropped or 0),
         "structure_pins": int(structure_pins or 0),
         "report_mode": str(report_mode or "hound"),
+        "merge_policy": str(merge_policy or "ask"),
         "mode_hidden": list(mode_hidden or []),
         "call_budget_base": call_budget_base,
         "calls_per_file": calls_per_file,
@@ -1059,6 +1091,9 @@ def render_markdown(payload, chunks, scope):
     _breakdown = findings_breakdown(payload)
     if _breakdown:
         lines.append(_breakdown)
+    _next = next_step_line(payload)
+    if _next:
+        lines.append(_next)
     lines.append("Reason: %s" % payload["decision"]["reason"])
     if payload.get("status") == "incomplete":
         try:
