@@ -4621,8 +4621,9 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
     (root / ".radarhound").mkdir(parents=True, exist_ok=True)
     lock_path = root / ".radarhound" / "review.lock"
     limit_s = _review_lock_limit_s(cfg)
+    _wait_end = None
     if wait_lock:
-        _wait_for_review_lock(lock_path, limit_s)
+        _wait_end = _wait_for_review_lock(lock_path, limit_s)
     payload = {"pid": os.getpid(), "host": _lock_host(),
                "started": time.time(),
                "argv": list(sys.argv[1:]),
@@ -4715,7 +4716,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             except OSError:
                 acquired = False
         if not acquired:
-            if wait_lock:
+            if wait_lock and _wait_end != "limit":
                 return run_review(
                     repo=repo, base=base, head=head, full=full,
                     dry_run=dry_run, engines=engines,
