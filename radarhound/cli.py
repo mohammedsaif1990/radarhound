@@ -78,8 +78,8 @@ def build_parser():
         help="state key for this run (read and write), overriding the head branch name; it does not choose what is reviewed (use --head); must match the checked-out branch unless --head is given; ignored with --mr (the MR source branch is already the key)",
     )
     review.add_argument(
-        "--scope", default=None, choices=("mr", "latest"),
-        help="mr: review the whole MR range; latest: review only what changed since the last review under this key (the whole range when there is none, or its commit is no longer in the branch)",
+        "--scope", default=None, choices=("mr", "latest", "commit"),
+        help="mr: review the whole MR range; latest: review only what changed since the last review under this key (the whole range when there is none, or its commit is no longer in the branch); commit: review only the head commit, against its first parent",
     )
     review.add_argument(
         "--pre-existing", default=None, choices=("on", "off"),
@@ -445,10 +445,15 @@ def _main(argv):
             from .resume import validate_resume_args as _validate_resume
 
             _validate_resume(args)
+            _base = args.base
+            _full = args.full
+            _scope = getattr(args, "scope", None)
+            if _scope == "commit":
+                _base, _full, _scope = _commit_scope_args(args)
             info = run_review(
-                base=args.base,
+                base=_base,
                 head=args.head,
-                full=args.full,
+                full=_full,
                 dry_run=args.dry_run,
                 memory_dir=memory_dir,
                 mr=args.mr,
@@ -459,7 +464,7 @@ def _main(argv):
                 hunt_mode=getattr(args, "hunt_mode", None),
                 no_fetch=getattr(args, "no_fetch", False),
                 branch=getattr(args, "branch", None),
-                scope_choice=getattr(args, "scope", None),
+                scope_choice=_scope,
                 pre_existing=getattr(args, "pre_existing", None),
                 report_mode=getattr(args, "report_mode", None),
                 again=args.again,
@@ -546,6 +551,40 @@ def _main(argv):
     if args.cmd == "page":
         return _main_page(args)
     return 2
+
+
+def _commit_scope_args(args):
+    """``--scope commit`` (#286): the base, full and scope_choice
+    values that review only the head commit, against its first parent.
+
+    Exits 2 with --base, --mr or --pr (they choose another range) and
+    when the head commit has no parent or does not resolve.
+    """
+    from . import gitutil
+
+    for flag, value in (("--base", args.base), ("--mr", args.mr),
+                        ("--pr", getattr(args, "pr", None))):
+        if value is not None:
+            print("radarhound: --scope commit cannot be used with %s"
+                  % flag, file=sys.stderr)
+            raise SystemExit(2)
+    root = _repo_root()
+    head = args.head if args.head is not None else "HEAD"
+    try:
+        head_sha = gitutil.run(
+            ["rev-parse", "--verify", "-q", "%s^{commit}" % head],
+            cwd=str(root)).strip()
+        parent = gitutil.run(
+            ["rev-parse", "--verify", "-q", "%s^1^{commit}" % head_sha],
+            cwd=str(root)).strip()
+    except gitutil.GitError:
+        print("radarhound: --scope commit needs a head commit with a "
+              "parent; %s has none or does not resolve" % head,
+              file=sys.stderr)
+        raise SystemExit(2)
+    print("radarhound: --scope commit reviews %s against its parent %s"
+          % (head_sha[:7], parent[:7]), file=sys.stderr)
+    return parent, True, None
 
 
 def _repo_root():
