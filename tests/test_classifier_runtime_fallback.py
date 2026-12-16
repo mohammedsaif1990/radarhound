@@ -52,6 +52,29 @@ class ClassifyOnAnotherEngineTest(unittest.TestCase):
         self.assertLess(note.index("credit balance too low"),
                         note.index("classified on good instead"))
 
+    def test_a_raised_first_call_points_to_the_call_log(self):
+        self.bad = _StubEngine(name="bad", fail=True)
+        self.engines["bad"] = self.bad
+        self._run({"bad", "good"})
+        self.assertIn(
+            "classifier bad failed (the call raised before the engine "
+            "answered; its error is in .radarhound/calls.jsonl); "
+            "classified on good instead",
+            doctype_mod.LAST_NOTE)
+        self.assertNotIn("(error)", doctype_mod.LAST_NOTE)
+        self.assertNotIn("model down", doctype_mod.LAST_NOTE)
+
+    def test_a_real_cause_is_kept_without_the_raised_wording(self):
+        self._run({"bad", "good"})
+        self.assertNotIn("the call raised", doctype_mod.LAST_NOTE)
+        self.assertIn("credit balance too low", doctype_mod.LAST_NOTE)
+
+    def test_changelog_names_the_raised_call_note(self):
+        text = (Path(__file__).resolve().parent.parent
+                / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("points to .radarhound/calls.jsonl instead of a bare",
+                      " ".join(text.split()))
+
     def test_a_skipped_classifier_says_why_in_the_fallback_note(self):
         with mock.patch.object(doctype_mod, "recent_classifier_failures",
                                return_value=3):

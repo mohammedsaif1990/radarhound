@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- When the first classifier call raised and another engine classified
+  instead, the report note says the call raised and points to
+  .radarhound/calls.jsonl instead of a bare "error" (#297).
 - Under merge_policy = clean, an unsure Minor no longer hides a carried
   or still-open Major with the same file, line and title from the
   next-step line (#293).
