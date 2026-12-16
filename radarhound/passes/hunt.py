@@ -311,6 +311,39 @@ def _answer_complete(text, stage):
     return False
 
 
+def _why_with_unread(obj, why):
+    """The no_defect why plus the files the probe could not read (#270)."""
+    try:
+        unread = obj.get("unread")
+    except Exception:
+        return why
+    if not isinstance(unread, list):
+        return why
+    names = []
+    for p in unread:
+        try:
+            if not str(p or "").strip():
+                continue
+        except Exception:
+            continue
+        try:
+            text = " ".join(str(p).split())
+        except Exception:
+            continue
+        if not text:
+            continue
+        names.append(text)
+    if not names:
+        return why
+    if len(names) > 3:
+        text = ", ".join(names[:3]) + " and %d more" % (len(names) - 3)
+    else:
+        text = ", ".join(names)
+    if why:
+        return "%s (could not read %s)" % (why, text)
+    return "could not read %s" % text
+
+
 def _coerce_claim(obj, claim_count):
     """Return the object's claim number in ``1..k`` or None."""
     try:
@@ -1015,6 +1048,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                             _why_s = None
                                     else:
                                         _why_s = None
+                                    _why_s = _why_with_unread(_o, _why_s)
                                     if _cn not in _no_defect_map:
                                         _no_defect_map[_cn] = _why_s
                                     if _no_defect_why is None:
@@ -1038,6 +1072,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                         _no_defect_why = _why
                                     elif _why is not None:
                                         _no_defect_why = str(_why)
+                                    _no_defect_why = _why_with_unread(_o, _no_defect_why)
                                     break
                         except Exception:
                             pass

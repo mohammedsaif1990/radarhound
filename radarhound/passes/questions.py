@@ -692,8 +692,10 @@ def build_probe_task(question, chunk_files, chunk_diff, changed_files,
     lines.append("")
     lines.append(
         'If the claim is false, output only {"no_defect": true, '
-        '"why": "<one sentence>", "evidence": ["path:line", ...]} '
-        "and the done line.")
+        '"why": "<one sentence>", "evidence": ["path:line", ...], '
+        '"unread": ["path", ...]} '
+        "and the done line."
+        ' In "unread" name every file you needed but could not read (outside the repository, access denied); write "unread": [] when you read all you needed.')
     lines.append("")
     return "\n".join(lines)
 
@@ -780,7 +782,9 @@ def build_group_probe_task(questions, chunk_files, chunk_diff, changed_files,
     lines.append(
         'Every finding line also has "claim" (the claim number it answers). '
         'For a false claim output {"claim": N, "no_defect": true, '
-        '"why": "<one sentence>", "evidence": ["path:line", ...]}. '
+        '"why": "<one sentence>", "evidence": ["path:line", ...], '
+        '"unread": ["path", ...]}. '
+        'In "unread" name every file you needed but could not read (outside the repository, access denied); write "unread": [] when you read all you needed. '
         "End with the done line.")
     lines.append("")
     return "\n".join(lines)

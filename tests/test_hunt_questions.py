@@ -451,6 +451,64 @@ class ProbeStageB7Test(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual(chunks[0].hunt.get("no_defect_why"), "guarded")
 
+    def test_why_with_unread_names_up_to_three(self):
+        from radarhound.passes import hunt as hunt_mod
+
+        self.assertEqual(
+            hunt_mod._why_with_unread(
+                {"unread": ["../sib/a.sh"]}, "guarded"),
+            "guarded (could not read ../sib/a.sh)")
+        self.assertEqual(
+            hunt_mod._why_with_unread(
+                {"unread": ["a", "b", "c", "d", "e"]}, None),
+            "could not read a, b, c and 2 more")
+        self.assertEqual(
+            hunt_mod._why_with_unread({"unread": [" ", ""]}, "x"), "x")
+        self.assertEqual(
+            hunt_mod._why_with_unread({"unread": "a"}, "x"), "x")
+        self.assertEqual(hunt_mod._why_with_unread({}, "x"), "x")
+
+    def test_probe_no_defect_names_unread(self):
+        from radarhound.passes import hunt as hunt_mod
+
+        scope = _scope_for(["a.py"])
+        cfg = _cfg()
+        chunks = [Chunk(files=["a.py"], diff_lines=5)]
+        q = {"q": "retry re-sends", "file": "a.py", "line": 10,
+             "risk": 5, "lens": "", "look_at": []}
+        answer = "\n".join([
+            json.dumps({"no_defect": True, "why": "guarded",
+                        "evidence": ["a.py:3"],
+                        "unread": ["../sibling/run.sh"]}),
+            json.dumps({"done": True, "files_read": 1}),
+        ])
+        engine = _RcEngine([(answer, 0)])
+        findings, _recs = hunt_mod.run_hunt(
+            chunks, {"a.py": "d"}, scope, engine, "fake", cfg,
+            self.tmp, budget_mod.Budget(40, 30), self.tmp / "c.jsonl",
+            "r1", root=None, stage="probe", probe_questions=[q],
+            raw_dir=str(self.tmp / "raw-probe"))
+        self.assertEqual(
+            chunks[0].hunt.get("no_defect_why"),
+            "guarded (could not read ../sibling/run.sh)")
+        self.assertEqual(chunks[0].hunt["status"], "ok")
+
+    def test_probe_tasks_ask_for_unread(self):
+        from radarhound.passes import questions as questions_mod
+
+        text = Path(questions_mod.__file__).read_text(encoding="utf-8")
+        self.assertIn('"unread": ["path", ...]} ', text)
+        self.assertIn('"unread": ["path", ...]}. ', text)
+        self.assertEqual(
+            text.count(
+                'write "unread": [] when you read all you needed.'), 2)
+        changelog = (
+            Path(__file__).resolve().parent.parent
+            / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "the report's Questions checked line shows them (#270)",
+            changelog)
+
     def test_three_findings_truncated_to_two_by_run_questions(self):
         from radarhound.passes import questions as qmod
 
