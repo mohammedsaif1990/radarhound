@@ -351,7 +351,7 @@ class CheckoutBehindTest(unittest.TestCase):
         err = io.StringIO()
         with redirect_stderr(err):
             note = review_mod._warn_if_checkout_behind(self.clone)
-        self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head origin/main)")
+        self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head refs/remotes/origin/main)")
         self.assertIn("radarhound: the checkout main is 1 commit behind origin/main", err.getvalue())
 
     def test_the_upstream_fetch_is_quiet_and_bounded(self):
@@ -370,7 +370,30 @@ class CheckoutBehindTest(unittest.TestCase):
         _commit(self.upstream, "c.txt", "c\n")
         with redirect_stderr(io.StringIO()):
             note = review_mod._warn_if_checkout_behind(self.clone)
-        self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head origin/main)")
+        self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head refs/remotes/origin/main)")
+
+    def test_the_advised_head_names_the_upstream_not_a_local_branch(self):
+        _git(self.clone, "branch", "origin/main")
+        _commit(self.upstream, "c.txt", "c\n")
+        with redirect_stderr(io.StringIO()):
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        advised = note.rsplit("--head ", 1)[1].rstrip(")")
+        tip = _git(self.upstream, "rev-parse", "HEAD").strip()
+        got = _git(self.clone, "rev-parse", "--verify", advised + "^{commit}")
+        self.assertEqual(got.strip(), tip)
+
+    def test_a_non_heads_or_local_upstream_gives_no_fetch_and_no_note(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        _git(self.clone, "config", "branch.main.merge", "refs/tags/xmain")
+        self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
+        _git(self.clone, "config", "branch.main.merge", "refs/heads/main")
+        _git(self.clone, "config", "branch.main.remote", ".")
+        with mock.patch("radarhound.gitutil.run", wraps=gitutil.run) as run:
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        self.assertIsNone(note)
+        fetches = [c for c in run.call_args_list
+                   if c.args and c.args[0] and c.args[0][0] == "fetch"]
+        self.assertEqual(fetches, [])
 
     def test_an_up_to_date_or_detached_checkout_gives_no_note(self):
         self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))

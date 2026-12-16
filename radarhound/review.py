@@ -2116,7 +2116,7 @@ def _warn_if_checkout_behind(root):
     if behind == 0:
         return None
     note = ("the checkout %s is %d commit%s behind %s; reviewed the "
-            "checkout as it is (run git pull, or pass --head %s)"
+            "checkout as it is (run git pull, or pass --head refs/remotes/%s)"
             % (current, behind, "" if behind == 1 else "s", upstream,
                upstream))
     print("radarhound: %s" % note, file=sys.stderr)
