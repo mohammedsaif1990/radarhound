@@ -1128,7 +1128,9 @@ def set_value(root, key, value):
     or at the end. The write is atomic (temp file in the same dir plus
     ``os.replace``, retried briefly on a Windows file lock); when the
     post-write ``load`` fails, the old bytes are
-    restored and a ``ValueError`` is raised.
+    restored and a ``ValueError`` is raised. Two writers running at once
+    can still lose one update: each reads the file, then replaces it,
+    and the later replace wins.
     """
     root = Path(root) if root is not None else Path.cwd()
     path = root / ".radarhound" / "config.toml"

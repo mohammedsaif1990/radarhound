@@ -187,6 +187,27 @@ class SetValueTest(unittest.TestCase):
         self.assertTrue(
             any(line.startswith('report_mode = "scout"') for line in lines))
 
+    def test_gives_up_with_original_error_and_file_unchanged(self):
+        _write_config(self.tmp, self._fixture())
+        before = (self.tmp / ".radarhound" / "config.toml").read_bytes()
+        err = PermissionError("locked")
+        with mock.patch.object(
+                config_mod.os, "replace", side_effect=err):
+            with mock.patch.object(config_mod.time, "sleep"):
+                with self.assertRaises(PermissionError) as ctx:
+                    config_mod.set_value(self.tmp, "report_mode", "scout")
+        self.assertIs(ctx.exception, err)
+        self.assertEqual(
+            (self.tmp / ".radarhound" / "config.toml").read_bytes(), before)
+        self.assertEqual(
+            sorted(p.name for p in (self.tmp / ".radarhound").iterdir()),
+            ["config.toml"])
+
+    def test_docstring_notes_concurrent_loss(self):
+        self.assertIn(
+            "Two writers running at once can still lose one update",
+            " ".join(config_mod.set_value.__doc__.split()))
+
 
 class ReplaceRetryTest(unittest.TestCase):
     def test_retries_permission_error_then_succeeds(self):
@@ -215,6 +236,17 @@ class ReplaceRetryTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 config_mod._replace_retry("a", "b", attempts=3)
         self.assertEqual(replace_mock.call_count, 1)
+
+    def test_attempts_below_one_still_calls_once(self):
+        with mock.patch.object(
+                config_mod.os, "replace",
+                side_effect=PermissionError("locked")) as replace_mock:
+            with mock.patch.object(
+                    config_mod.time, "sleep") as sleep_mock:
+                with self.assertRaises(PermissionError):
+                    config_mod._replace_retry("a", "b", attempts=0)
+        self.assertEqual(replace_mock.call_count, 1)
+        self.assertEqual(sleep_mock.call_count, 0)
 
 
 class DescribeTest(unittest.TestCase):
@@ -273,6 +305,23 @@ class CliConfigTest(unittest.TestCase):
             rows = json.loads(out)
             by_key = {row["key"]: row for row in rows}
             self.assertEqual(by_key["report_mode"]["value"], "scout")
+
+    def test_locked_file_says_so(self):
+        _write_config(self.tmp, 'report_mode = "hound"  # mode help\n')
+        with _chdir(self.tmp):
+            with mock.patch.object(
+                    config_mod, "set_value",
+                    side_effect=PermissionError("locked")):
+                code, _out, err = _run_cli(
+                    ["config", "set", "report_mode", "scout"])
+        self.assertEqual(code, 1)
+        self.assertIn("another program holds it open", err)
+
+    def test_changelog_notes_locked_file(self):
+        text = (Path(__file__).resolve().parent.parent
+                / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("another program holds the config file open",
+                      " ".join(text.split()))
 
 
 class SlashTest(unittest.TestCase):

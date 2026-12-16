@@ -931,6 +931,11 @@ def _main_config(args):
         except ValueError as exc:
             print("radarhound: %s" % exc, file=sys.stderr)
             return 2
+        except PermissionError:
+            print("radarhound: cannot write .radarhound/config.toml: "
+                  "another program holds it open; close it and run the "
+                  "command again", file=sys.stderr)
+            return 1
         print("%s: %s -> %s (file)"
               % (key, config_mod._fmt_value(old_value),
                  config_mod._fmt_value(new_value)))
