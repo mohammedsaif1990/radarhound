@@ -238,6 +238,7 @@ def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
     start = clock()
     first = True
     while lock_path.exists():
+        now = clock()
         data, readable = _read_review_lock_info(lock_path)
         if readable and _lock_holder_dead(data):
             return None
@@ -246,9 +247,9 @@ def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
                 _started = float((data or {}).get("started", 0) or 0)
             except (TypeError, ValueError):
                 _started = 0.0
-            if _started and clock() - _started > limit_s:
+            if _started and now - _started > limit_s:
                 return None
-        if clock() - start >= limit_s:
+        if now - start >= limit_s:
             return None
         if first:
             if readable:
