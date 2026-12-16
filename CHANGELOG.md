@@ -28,6 +28,11 @@ change behaviour.
 
 ### Fixed
 
+- Time budget edge cases (#288): a NaN minutes_per_question or ceiling
+  no longer makes the budget NaN, a bad overrun_grace_minutes warns
+  once before falling back to 5.0, a resumed review keeps the larger
+  time budget and no longer charges sleep to it, and in scout mode the
+  verify-skipped count includes hidden findings.
 - When the first classifier call raised and another engine classified
   instead, the report note says the call raised and points to
   .radarhound/calls.jsonl instead of a bare "error" (#297).
