@@ -250,7 +250,7 @@ def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
             if _started and now - _started > limit_s:
                 return None
         if now - start >= limit_s:
-            return None
+            return "limit"
         if first:
             if readable:
                 print("radarhound: waiting for the review running in this "
