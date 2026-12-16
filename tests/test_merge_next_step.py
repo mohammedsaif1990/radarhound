@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from radarhound import config as config_mod
 from radarhound import output as output_mod
+from radarhound import review as review_mod
 from tests.test_backlog_tracked import _payload
 
 
@@ -93,6 +94,12 @@ class MergePolicyPayloadTest(unittest.TestCase):
             {"hunt": "?", "verify": "?"}, 1.0)
         self.assertEqual(plain["merge_policy"], "ask")
 
+    def test_cfg_merge_policy_reaches_payload_kwargs(self):
+        cfg = config_mod.default_config()
+        cfg.merge_policy = "clean"
+        self.assertEqual(
+            review_mod._budget_payload_kwargs(cfg)["merge_policy"], "clean")
+
 
 class NextStepLineTest(unittest.TestCase):
     def test_no_next_line_under_ask(self):
@@ -148,6 +155,57 @@ class NextStepLineTest(unittest.TestCase):
         text = root.read_text(encoding="utf-8")
         self.assertIn("merge_policy", text)
         self.assertIn("#264", text)
+
+    def test_pre_existing_major_does_not_block(self):
+        payload, _ = _payload(
+            [_finding(severity="Major", origin="pre-existing")])
+        payload["merge_policy"] = "clean"
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("Next: clean review"))
+
+    def test_hidden_unsure_blocks(self):
+        payload, _ = _payload([])
+        payload["merge_policy"] = "clean"
+        payload["mode_hidden"] = [_finding(severity="Minor", unsure=True)]
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(
+            lines, ["Next: owner step needed: 1 unsure finding."])
+
+    def test_carried_major_blocks(self):
+        payload, _ = _payload([])
+        payload["merge_policy"] = "clean"
+        payload["carried"] = [_finding(severity="Major")]
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(
+            lines, ["Next: owner step needed: 1 Critical or Major finding."])
+
+    def test_same_finding_in_two_lists_counts_once(self):
+        finding = _finding(severity="Major")
+        payload, _ = _payload([finding])
+        payload["merge_policy"] = "clean"
+        payload["still_open"] = [finding]
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(
+            lines, ["Next: owner step needed: 1 Critical or Major finding."])
+
+    def test_incremental_review_is_not_clean(self):
+        payload, _ = _payload([])
+        payload["merge_policy"] = "clean"
+        payload["incremental"] = True
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(lines, ["Next: owner step needed: only the range "
+                                "since the last review was checked."])
+
+    def test_changelog_mentions_hidden_unsure(self):
+        root = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+        text = root.read_text(encoding="utf-8")
+        self.assertIn("hidden unsure finding", text)
 
 
 if __name__ == "__main__":
