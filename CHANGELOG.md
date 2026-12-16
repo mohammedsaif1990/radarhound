@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- A refused review, for example one whose local base is behind, now
+  says that no report was written, so an older report is not read as
+  its result (#296).
 - rh config set says another program holds the config file open, and
   exits 1, instead of printing a traceback when the file stays locked
   after the retries.

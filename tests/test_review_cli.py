@@ -9,7 +9,9 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
+from radarhound import gitutil
 from radarhound.cli import main
 
 
@@ -164,6 +166,50 @@ class ReviewCliTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 3)
         self.assertIn("rh canary", err.getvalue())
 
+    def test_a_refused_review_says_no_report_was_written(self):
+        err = io.StringIO()
+        with redirect_stderr(err), mock.patch(
+            "radarhound.review.run_review", side_effect=SystemExit(2)
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                main(["review"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn(
+            "radarhound: no report was written by this run", err.getvalue()
+        )
+
+    def test_a_git_error_keeps_its_message_and_no_extra_line(self):
+        err = io.StringIO()
+        with redirect_stderr(err), mock.patch(
+            "radarhound.review.run_review",
+            side_effect=gitutil.GitError("boom"),
+        ):
+            code = main(["review"])
+        self.assertEqual(code, 2)
+        self.assertIn("radarhound: git error: boom", err.getvalue())
+        self.assertNotIn("no report was written", err.getvalue())
+
+    def test_a_zero_system_exit_adds_no_line(self):
+        err = io.StringIO()
+        with redirect_stderr(err), mock.patch(
+            "radarhound.review.run_review", side_effect=SystemExit(0)
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                main(["review"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertNotIn("no report was written", err.getvalue())
+
+    def test_changelog_names_the_no_report_line(self):
+        text = (
+            Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "A refused review, for example one whose local base is behind, "
+            "now says that no report was written",
+            " ".join(text.split()),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
+
