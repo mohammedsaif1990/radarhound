@@ -12,13 +12,17 @@ read-only snapshot of the head commit, and writes a report to
 
     {rh}
 
+If `command -v rh` finds nothing, stop and tell the user rh is not
+on PATH and to install it with `uv tool install radarhound`.
+
 If `.radarhound/` does not exist in the repository, stop and tell the user to
 run `rh setup` in a terminal; it asks questions this session cannot answer.
 
 ## 1. Review
 
-Run `{rh} review` with any flags the user asked for. A review can take up to
-{max_minutes} minutes: run it in the background and wait for it to finish.
+Run `{rh} review` with any flags the user asked for. A review usually takes 5
+to 20 minutes for a small branch and longer for a large one; it stops at
+{max_minutes} minutes. Run it in the background and wait for it to finish.
 Never start a second review while one is running.
 
 Useful flags:

@@ -213,5 +213,29 @@ class SetupTest(unittest.TestCase):
         self.assertIn("not a git repository", stream.getvalue())
 
 
+class SkillTextTest(unittest.TestCase):
+    def test_skill_calls_rh_even_when_rh_is_missing(self):
+        with mock.patch("radarhound.setup.shutil.which", return_value=None):
+            text = setup_mod.skill_text(45)
+        self.assertNotIn("radarhound.cli", text)
+        self.assertIn("    rh\n", text)
+        self.assertIn("`rh review`", text)
+
+    def test_skill_says_how_to_install_rh(self):
+        text = " ".join(setup_mod.skill_text(45).split())
+        self.assertIn("uv tool install radarhound", text)
+        self.assertIn("command -v rh", text)
+
+    def test_skill_gives_typical_duration_and_ceiling(self):
+        text = " ".join(setup_mod.skill_text(45).split())
+        self.assertIn("usually takes 5 to 20 minutes", text)
+        self.assertIn("it stops at 45 minutes", text)
+        self.assertNotIn("can take up to", text)
+
+    def test_changelog_names_the_skill_fix(self):
+        text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("The skill file rh setup writes calls rh on PATH", " ".join(text.split()))
+
+
 if __name__ == "__main__":
     unittest.main()
