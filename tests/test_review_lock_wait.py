@@ -1,0 +1,113 @@
+"""Round 1: rh review --wait waits behind the running review."""
+
+import inspect
+import io
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from radarhound import review as review_mod
+
+
+class ReviewLockWaitTest(unittest.TestCase):
+    def test_no_lock_returns_at_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            calls = []
+            err = io.StringIO()
+            review_mod._wait_for_review_lock(
+                lock_path, 600,
+                sleep=lambda s: calls.append(s),
+                clock=lambda: 0.0,
+                err=err)
+            self.assertEqual(calls, [])
+            self.assertEqual(err.getvalue(), "")
+
+    def test_waits_until_the_lock_is_gone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text(
+                json.dumps({"pid": 999999999, "started": time.time(),
+                            "argv": [], "target": "--pr 76"}) + "\n",
+                encoding="utf-8")
+            calls = []
+            err = io.StringIO()
+
+            def sleep(s):
+                calls.append(s)
+                if len(calls) == 2:
+                    lock_path.unlink()
+
+            review_mod._wait_for_review_lock(
+                lock_path, 600, sleep=sleep,
+                clock=lambda: 0.0, err=err)
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(lock_path.exists())
+            lines = err.getvalue().splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertIn(
+                "radarhound: waiting for the review running in this repo "
+                "(pid 999999999; review --pr 76)",
+                lines[0])
+
+    def test_gives_up_after_the_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text(
+                json.dumps({"pid": 999999999, "started": time.time(),
+                            "argv": ["review"]}) + "\n",
+                encoding="utf-8")
+            values = iter([0.0, 5.0, 11.0, 11.0])
+            calls = []
+            err = io.StringIO()
+            review_mod._wait_for_review_lock(
+                lock_path, 10,
+                sleep=lambda s: calls.append(s),
+                clock=lambda: next(values),
+                err=err)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(lock_path.exists())
+
+    def test_dead_holder_stops_the_wait(self):
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text(
+                json.dumps({"pid": 999999999,
+                            "host": review_mod._lock_host(),
+                            "started": time.time(),
+                            "argv": []}) + "\n",
+                encoding="utf-8")
+            calls = []
+            err = io.StringIO()
+            with mock.patch.object(review_mod, "_pid_running",
+                                   return_value=False):
+                review_mod._wait_for_review_lock(
+                    lock_path, 600,
+                    sleep=lambda s: calls.append(s),
+                    clock=lambda: 0.0,
+                    err=err)
+            self.assertEqual(calls, [])
+
+    def test_cli_wait_flag_reaches_run_review_and_message_names_it(self):
+        review_text = Path(review_mod.__file__).read_text(encoding="utf-8")
+        self.assertIn('"--wait to start when it ends"', review_text)
+        cli_text = (Path(review_mod.__file__).parent / "cli.py").read_text(
+            encoding="utf-8")
+        self.assertIn('wait_lock=getattr(args, "wait", False),', cli_text)
+        params = inspect.signature(review_mod.run_review).parameters
+        self.assertIn("wait_lock", params)
+        self.assertEqual(params["wait_lock"].default, False)
+
+    def test_docs_name_the_flag(self):
+        root = Path(__file__).resolve().parent.parent
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("`--wait` waits for it instead", readme)
+        self.assertIn("(#280)", changes)
+
+
+if __name__ == "__main__":
+    unittest.main()
