@@ -2072,6 +2072,49 @@ def _refuse_missing_commit(root, head):
     raise SystemExit(2)
 
 
+def _warn_if_checkout_behind(root):
+    """Fetch the checked-out branch's upstream and warn when the checkout is behind it (#295); it does not change what is reviewed."""
+    from . import gitutil
+
+    try:
+        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"], cwd=str(root)).strip()
+    except gitutil.GitError:
+        return None
+    if not current:
+        return None
+    try:
+        upstream = gitutil.run(["rev-parse", "--abbrev-ref", "%s@{upstream}" % current], cwd=str(root)).strip()
+    except gitutil.GitError:
+        return None
+    if "/" not in upstream:
+        return None
+    try:
+        remotes = gitutil.run(["remote"], cwd=str(root)).split()
+    except gitutil.GitError:
+        return None
+    up_remote, up_branch = upstream.split("/", 1)
+    if up_remote not in remotes:
+        return None
+    args = _fetch_args(root, up_remote, up_branch)
+    if args is None:
+        return None
+    try:
+        gitutil.run(args, cwd=str(root))
+    except gitutil.GitError:
+        return None
+    try:
+        behind = int(gitutil.run(["rev-list", "--count", "HEAD..%s" % upstream], cwd=str(root)).strip() or 0)
+    except gitutil.GitError:
+        return None
+    except ValueError:
+        return None
+    if behind == 0:
+        return None
+    note = "the checkout %s is %d commit%s behind %s; reviewed the checkout as it is (run git pull, or pass --head %s)" % (current, behind, "" if behind == 1 else "s", upstream, upstream)
+    print("radarhound: %s" % note, file=sys.stderr)
+    return note
+
+
 def _branch_remote(root, name, remotes):
     """The remote a ``--head`` hint for branch ``name`` should name: the
     branch's configured upstream remote, else a remote that already has a
@@ -3642,12 +3685,23 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).
             _head_fetched = _ensure_head_fresh(root, head)
+<<<<<<< HEAD
             _upstream_base = None
             if _scope_choice_str != "commit":
                 _upstream_base = _ensure_base_fresh(
                     root, _base_for_fetch, False,
                     head=head if head is not None else "HEAD",
                     follow_upstream=base is None)
+=======
+            if head is None:
+                _behind_note = _warn_if_checkout_behind(root)
+                if _behind_note:
+                    _ref_notes.append(_behind_note)
+            _upstream_base = _ensure_base_fresh(
+                root, _base_for_fetch, False,
+                head=head if head is not None else "HEAD",
+                follow_upstream=base is None)
+>>>>>>> a68e2f9 (fix(review): warn when the checkout is behind its upstream (#295))
             if _upstream_base is not None:
                 _ref_notes.append(
                     "base %s is behind %s with no commits of its own; "
