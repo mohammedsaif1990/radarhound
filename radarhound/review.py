@@ -1720,6 +1720,41 @@ def _no_branch_exit(ref):
     raise SystemExit(2)
 
 
+def _unfetched_base_note(root, base):
+    """The note for a base no fetch can refresh (#292), or None.
+
+    ``<name>/<branch>`` where ``<name>`` is no configured remote but
+    ``refs/remotes/<name>/<branch>`` exists was copied in by hand or by
+    another tool: ``_ensure_base_fresh`` cannot fetch it, so it may be
+    behind its source with no other sign.
+    """
+    from . import gitutil
+
+    base = str(base or "")
+    if "/" not in base or base.startswith("refs/"):
+        return None
+    name = base.split("/", 1)[0]
+    try:
+        remotes = gitutil.run(["remote"], cwd=str(root)).split()
+    except gitutil.GitError:
+        return None
+    if name in remotes:
+        return None
+    for ref, wanted in (("refs/heads/" + base, False),
+                        ("refs/remotes/" + base, True)):
+        try:
+            gitutil.run(["rev-parse", "--verify", "-q",
+                         ref + "^{commit}"], cwd=str(root))
+            found = True
+        except gitutil.GitError:
+            found = False
+        if found != wanted:
+            return None
+    return ("base %s was not fetched: %s is not a configured remote, "
+            "so it may be behind its source; update that ref, or pass "
+            "--no-fetch to review it as it is" % (base, name))
+
+
 def _ensure_base_fresh(root, base, no_fetch, head=None,
                        follow_upstream=False):
     """Fetch the base first (B11).
@@ -3541,6 +3576,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                     "reviewed against %s" % (
                         _base_for_fetch, _upstream_base, _upstream_base))
                 base = _base_for_fetch = _upstream_base
+            _unfetched = _unfetched_base_note(root, _base_for_fetch)
+            if _unfetched is not None:
+                print("radarhound: %s" % _unfetched, file=sys.stderr)
+                _ref_notes.append(_unfetched)
             if _head_fetched:
                 _refuse_empty_head(root, _base_for_fetch, head)
         head_ref = head if head is not None else "HEAD"
