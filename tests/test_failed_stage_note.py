@@ -109,6 +109,45 @@ class StageFailureTextTest(unittest.TestCase):
             text = review_mod._stage_failure_text(path, "r1", "ask", "e1")
             self.assertTrue(text.endswith("; fix that before retrying"))
 
+    def test_sign_in_hint_variants_get_fix_hint(self):
+        errors = [
+            "OAuth token has expired",
+            "authentication_error",
+            "insufficient_quota",
+            "Insufficient credits",
+            "429 quotas exceeded",
+            "Error: not authenticated",
+            "authorization failed",
+            "not authorized",
+        ]
+        for error in errors:
+            with self.subTest(error=error):
+                with tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "calls.jsonl"
+                    _write_calls(path, [
+                        {"review_id": "r1", "stage": "ask", "engine": "e1",
+                         "rc": 1, "seconds": 60,
+                         "error": error},
+                    ])
+                    text = review_mod._stage_failure_text(
+                        path, "r1", "ask", "e1")
+                    self.assertTrue(
+                        text.endswith("; fix that before retrying"))
+
+    def test_near_miss_errors_get_retry(self):
+        for error in ["author mismatch", "creditor lookup failed"]:
+            with self.subTest(error=error):
+                with tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "calls.jsonl"
+                    _write_calls(path, [
+                        {"review_id": "r1", "stage": "ask", "engine": "e1",
+                         "rc": 1, "seconds": 60,
+                         "error": error},
+                    ])
+                    text = review_mod._stage_failure_text(
+                        path, "r1", "ask", "e1")
+                    self.assertTrue(text.endswith("; a retry may help"))
+
 
 class NoteTest(unittest.TestCase):
 

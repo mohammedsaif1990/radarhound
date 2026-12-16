@@ -2401,8 +2401,8 @@ def _stage_engines(calls_file, review_id, stage):
 
 
 _SIGN_IN_HINT = re.compile(
-    r"\b(?:auth(?:entication|orization|orized)?|login|credentials?|"
-    r"api key|unauthorized|forbidden|quota|billing|credit)\b")
+    r"(?<![a-z])(?:o?auth(?!or(?![iz]))|login|credential|api key|"
+    r"unauthori|forbidden|quota|billing|credit(?!or))")
 
 
 def _stage_failure_text(calls_file, review_id, stage, engine):
