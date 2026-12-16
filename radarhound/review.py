@@ -2400,6 +2400,11 @@ def _stage_engines(calls_file, review_id, stage):
     return names
 
 
+_SIGN_IN_HINT = re.compile(
+    r"(?<![a-z])(?:o?auth(?!or(?![iz]))|login|credential|api key|"
+    r"unauthori|forbidden|quota|billing|credit(?!or))")
+
+
 def _stage_failure_text(calls_file, review_id, stage, engine):
     """How the failed ``stage`` calls of ``engine`` failed, or ""."""
     try:
@@ -2434,7 +2439,9 @@ def _stage_failure_text(calls_file, review_id, stage, engine):
             continue
         failed_count += 1
         try:
-            total_seconds += float(entry.get("seconds", 0.0) or 0.0)
+            value = float(entry.get("seconds", 0.0) or 0.0)
+            if math.isfinite(value):
+                total_seconds += value
         except (TypeError, ValueError):
             pass
         raw_error = entry.get("error")
@@ -2447,9 +2454,7 @@ def _stage_failure_text(calls_file, review_id, stage, engine):
     minutes = "%.1f" % (total_seconds / 60.0)
     plural = "" if failed_count == 1 else "s"
     lowered = last_error.lower()
-    if any(hint in lowered for hint in (
-            "auth", "login", "credential", "api key", "unauthorized",
-            "forbidden", "quota", "billing", "credit")):
+    if _SIGN_IN_HINT.search(lowered):
         retry = "fix that before retrying"
     else:
         retry = "a retry may help"
