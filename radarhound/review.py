@@ -3161,8 +3161,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, merged, chunks, scope)
     if resume_mod.should_advance_state(merged):
-        state[state_key] = scope.head_sha
-        _write_state(state_file, state)
+        _remember_head(state, state_file, state_key, scope)
     posted_url, post_error = None, None
     if post and pr_number is not None and merged.get("status") \
             == "reviewed":
@@ -3218,6 +3217,13 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "probe_failures": list(probe_failures),
         "probe_skipped": list(probe_skipped),
     }
+
+
+def _remember_head(state, state_file, state_key, scope):
+    if not scope.files:
+        return
+    state[state_key] = scope.head_sha
+    _write_state(state_file, state)
 
 
 def _run_review_impl(repo=None, base=None, head=None, full=False,
@@ -4246,8 +4252,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, payload, chunks, scope)
 
-    state[state_key] = scope.head_sha
-    _write_state(state_file, state)
+    _remember_head(state, state_file, state_key, scope)
 
     posted_url = None
     post_error = None

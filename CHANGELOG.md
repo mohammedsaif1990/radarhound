@@ -28,6 +28,8 @@ change behaviour.
 
 ### Fixed
 
+- A resumed review and a normal run of an empty range no longer store
+  the head as the branch's last review.
 - A finding on code the change added is no longer filed under
   Pre-existing just because the verifier pointed at the same mistake in an
   untouched line elsewhere in the old code. That old line now keeps a
