@@ -664,6 +664,20 @@ class ProbeRepairB9b1Test(unittest.TestCase):
         self.assertTrue(
             (self.tmp / "raw" / "probe-repair-1.txt").exists())
 
+    def test_repair_no_defect_keeps_unread(self):
+        answer = "\n".join([
+            json.dumps({"no_defect": True, "why": "guarded",
+                        "evidence": ["a.py:3"],
+                        "unread": ["../sibling/run.sh"]}),
+            json.dumps({"done": True, "files_read": 1}),
+        ])
+        findings, meta, engine = self._run(answer)
+        self.assertEqual(meta["status"], "ok")
+        self.assertTrue(meta.get("repaired"))
+        self.assertEqual(findings, [])
+        self.assertEqual(meta.get("no_defect_why"),
+                         "guarded (could not read ../sibling/run.sh)")
+
     def test_repair_prose_stays_unparsed(self):
         _findings, meta, engine = self._run("more prose, still no json")
         self.assertEqual(meta["status"], "unparsed")

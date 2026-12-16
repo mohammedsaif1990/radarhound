@@ -1212,6 +1212,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                                     _rw_s = None
                                             else:
                                                 _rw_s = None
+                                            _rw_s = _why_with_unread(_ro, _rw_s)
                                             if _rcn not in repair_map:
                                                 repair_map[_rcn] = _rw_s
                                             if repair_why is None:
@@ -1237,6 +1238,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                                 repair_why = _rw
                                             elif _rw is not None:
                                                 repair_why = str(_rw)
+                                            repair_why = _why_with_unread(_ro, repair_why)
                                             break
                                 except Exception:
                                     pass
