@@ -74,6 +74,41 @@ class StageFailureTextTest(unittest.TestCase):
             self.assertIn("1 failed call, ", text)
             self.assertNotIn("1 failed calls", text)
 
+    def test_nan_seconds_skipped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "calls.jsonl"
+            _write_calls(path, [
+                {"review_id": "r1", "stage": "ask", "engine": "e1",
+                 "rc": 1, "seconds": float("nan")},
+                {"review_id": "r1", "stage": "ask", "engine": "e1",
+                 "rc": 1, "seconds": 60},
+            ])
+            text = review_mod._stage_failure_text(path, "r1", "ask", "e1")
+            self.assertTrue(text.startswith("2 failed calls, 1.0 min"))
+            self.assertNotIn("nan", text)
+
+    def test_author_mismatch_gets_retry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "calls.jsonl"
+            _write_calls(path, [
+                {"review_id": "r1", "stage": "ask", "engine": "e1",
+                 "rc": 1, "seconds": 60,
+                 "error": "author mismatch in creditor lookup"},
+            ])
+            text = review_mod._stage_failure_text(path, "r1", "ask", "e1")
+            self.assertTrue(text.endswith("; a retry may help"))
+
+    def test_forbidden_gets_fix_hint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "calls.jsonl"
+            _write_calls(path, [
+                {"review_id": "r1", "stage": "ask", "engine": "e1",
+                 "rc": 1, "seconds": 60,
+                 "error": "403 Forbidden"},
+            ])
+            text = review_mod._stage_failure_text(path, "r1", "ask", "e1")
+            self.assertTrue(text.endswith("; fix that before retrying"))
+
 
 class NoteTest(unittest.TestCase):
 
