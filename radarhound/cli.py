@@ -469,6 +469,11 @@ def _main(argv):
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)
             return 2
+        except SystemExit as exc:
+            if exc.code not in (0, None):
+                print("radarhound: no report was written by this run",
+                      file=sys.stderr)
+            raise
         if isinstance(info, dict) and info.get("json"):
             from pathlib import Path as _Path
 
