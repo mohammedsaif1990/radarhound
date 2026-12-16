@@ -46,6 +46,7 @@ class NothingNewTest(unittest.TestCase):
             run_review(repo=self.repo, base="main", head="feat",
                        engines=_empty_engines(), scope_choice="latest")
         self.assertIn("no new commits since the last review", err.getvalue())
+        self.assertNotIn("GitHub may not show the push yet", err.getvalue())
 
     def test_a_new_commit_is_reviewed(self):
         self._review()

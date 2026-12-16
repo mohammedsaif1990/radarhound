@@ -3599,13 +3599,20 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         # #203: nothing was committed since the last review of this
         # branch. Saying "skipped: 0 code lines" and exiting 0 read as a
         # clean pass; this is no review at all.
+        _lag_hint = ""
+        if pr is not None:
+            _lag_hint = ("; %s is the head GitHub reported for the pull "
+                         "request: if you pushed just now, GitHub may not "
+                         "show the push yet, so run again in a minute"
+                         % scope.head_sha[:7])
         _fail("no new commits since the last review of %s (head %s)%s: "
               "nothing to review; commit first, or pass --full to review "
-              "the whole range again"
+              "the whole range again%s"
               % (_state_key_for(root, mr_branch, branch, head_ref,
                                 scope.head_sha), scope.head_sha[:7],
                  " other than merging the base"
-                 if scope.range_from != scope.head_sha else ""),
+                 if scope.range_from != scope.head_sha else "",
+                 _lag_hint),
               code=EXIT_NOTHING_NEW)
 
     if not again and not dry_run and not resume:
