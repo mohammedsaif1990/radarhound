@@ -3351,6 +3351,30 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     }
 
 
+def _commit_parent(root, head_ref):
+    """``--scope commit`` (#286): the first parent of the head commit,
+    found after the head is resolved and fetched. Exits 2 when the
+    head has no parent or does not resolve.
+    """
+    from . import gitutil
+
+    try:
+        head_sha = gitutil.run(
+            ["rev-parse", "--verify", "-q", "%s^{commit}" % head_ref],
+            cwd=root).strip()
+        parent = gitutil.run(
+            ["rev-parse", "--verify", "-q", "%s^1^{commit}" % head_sha],
+            cwd=root).strip()
+    except gitutil.GitError:
+        print("radarhound: --scope commit needs a head commit with a "
+              "parent; %s has none or does not resolve" % head_ref,
+              file=sys.stderr)
+        raise SystemExit(2)
+    print("radarhound: --scope commit reviews %s against its parent %s"
+          % (head_sha[:7], parent[:7]), file=sys.stderr)
+    return parent
+
+
 def _remember_head(state, state_file, state_key, scope):
     if not scope.files:
         return
@@ -3566,10 +3590,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).
             _head_fetched = _ensure_head_fresh(root, head)
-            _upstream_base = _ensure_base_fresh(
-                root, _base_for_fetch, False,
-                head=head if head is not None else "HEAD",
-                follow_upstream=base is None)
+            _upstream_base = None
+            if _scope_choice_str != "commit":
+                _upstream_base = _ensure_base_fresh(
+                    root, _base_for_fetch, False,
+                    head=head if head is not None else "HEAD",
+                    follow_upstream=base is None)
             if _upstream_base is not None:
                 _ref_notes.append(
                     "base %s is behind %s with no commits of its own; "
@@ -3580,7 +3606,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             if _unfetched is not None:
                 print("radarhound: %s" % _unfetched, file=sys.stderr)
                 _ref_notes.append(_unfetched)
-            if _head_fetched:
+            if _head_fetched and _scope_choice_str != "commit":
                 _refuse_empty_head(root, _base_for_fetch, head)
         head_ref = head if head is not None else "HEAD"
         if branch is not None:
@@ -3621,6 +3647,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 _scope_note = _latest_whole(_key, _candidate, root)
                 _local_full = True
         elif _scope_choice_str == "mr":
+            _local_full = True
+        elif _scope_choice_str == "commit":
+            base = _commit_parent(root, head_ref)
             _local_full = True
         else:
             _local_full = full
@@ -3949,7 +3978,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             payload["engine_notes"] = list(_early_engine_notes)
         json_path, md_path = output_mod.write_review(
             reviews_dir, review_id, payload, chunks, scope)
-        if scope.files:
+        if scope.files and _scope_choice_str != "commit":
             state[state_key] = scope.head_sha
             _write_state(state_file, state)
         _repeat_engine_notes(_early_engine_notes)
@@ -4396,7 +4425,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, payload, chunks, scope)
 
-    _remember_head(state, state_file, state_key, scope)
+    if _scope_choice_str != "commit":
+        _remember_head(state, state_file, state_key, scope)
 
     posted_url = None
     post_error = None

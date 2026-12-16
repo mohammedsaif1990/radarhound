@@ -30,6 +30,8 @@ change behaviour.
 
 - rh review --scope commit reviews only the head commit, against its
   first parent, so a small follow-up on a new branch name no longer
+  reviews the whole parent range again; it does not move the branch's
+  last-reviewed head (#286).
   reviews the whole parent range again (#286).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as

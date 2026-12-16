@@ -1,14 +1,16 @@
 """--scope commit (#286): review only the head commit."""
 
 import io
+import json
 import os
 import shutil
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from tests.test_fetch_scope_timing import _commit, _git, _make_repo
+from radarhound import review as review_mod
+from tests.test_fetch_scope_timing import _chdir_init, _commit, _git, _make_repo
 
 
 class ScopeCommitTest(unittest.TestCase):
@@ -48,13 +50,10 @@ class ScopeCommitTest(unittest.TestCase):
             "review", "--scope", "commit", "--head", "feat")
         self.assertEqual(code, 0)
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.kwargs["base"], parent)
-        self.assertIs(run.call_args.kwargs["full"], True)
-        self.assertIsNone(run.call_args.kwargs["scope_choice"])
+        self.assertIsNone(run.call_args.kwargs["base"])
+        self.assertIs(run.call_args.kwargs["full"], False)
+        self.assertEqual(run.call_args.kwargs["scope_choice"], "commit")
         self.assertEqual(run.call_args.kwargs["head"], "feat")
-        self.assertIn(
-            "radarhound: --scope commit reviews %s against its parent %s"
-            % (head[:7], parent[:7]), err)
 
     def test_scope_commit_refuses_another_range(self):
         _commit(self.repo, "f.py", "f = 1\n")
@@ -66,18 +65,94 @@ class ScopeCommitTest(unittest.TestCase):
             self.assertIn(
                 "--scope commit cannot be used with %s" % argv[0], err)
 
-    def test_scope_commit_on_a_root_commit_exits_2(self):
-        code, run, err = self._cli("review", "--scope", "commit")
+    def test_scope_commit_refuses_a_blank_head(self):
+        _commit(self.repo, "f.py", "f = 1\n")
+        code, run, err = self._cli(
+            "review", "--scope", "commit", "--head", "")
         self.assertEqual(code, 2)
         self.assertEqual(run.call_count, 0)
         self.assertIn(
-            "radarhound: --scope commit needs a head commit with a parent",
-            err)
+            "radarhound: --scope commit needs a head; --head is blank", err)
+
+    def test_scope_commit_on_a_root_commit_exits_2(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod._commit_parent(str(self.repo), "HEAD")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn(
+            "radarhound: --scope commit needs a head commit with a "
+            "parent; HEAD has none or does not resolve",
+            err.getvalue())
+        _commit(self.repo, "f.py", "f = 1\n")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                review_mod._commit_parent(str(self.repo), "HEAD"),
+                _git(self.repo, "rev-parse", "HEAD~1").strip())
         code, run, err = self._cli("review", "--scope", "latest")
         self.assertEqual(run.call_count, 1)
         self.assertEqual(
             run.call_args.kwargs["scope_choice"], "latest")
         self.assertIsNone(run.call_args.kwargs["base"])
+
+    def test_parent_is_found_after_the_head_fetch(self):
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "f = 1\n")
+        old_head = _commit(self.repo, "g.py", "g = 1\n")
+        _chdir_init(self.repo)
+        fetched = []
+
+        def fake_fetch(root, head):
+            fetched.append(_commit(self.repo, "n.py", "n = 1\n"))
+            return False
+
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.object(
+                review_mod, "_ensure_head_fresh",
+                side_effect=fake_fetch), mock.patch.object(
+                review_mod, "_ensure_base_fresh",
+                return_value=None), redirect_stdout(out), redirect_stderr(err):
+            try:
+                review_mod.run_review(
+                    repo=self.repo, head="feat",
+                    scope_choice="commit", dry_run=True)
+            except SystemExit:
+                pass
+        self.assertEqual(len(fetched), 1)
+        self.assertIn(
+            "range: %s..%s (1 files)" % (old_head, fetched[0]),
+            out.getvalue())
+        self.assertIn(
+            "--scope commit reviews %s against its parent %s"
+            % (fetched[0][:7], old_head[:7]),
+            err.getvalue())
+
+    def test_a_commit_review_does_not_move_the_branch_state(self):
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "README.md", "hello\n")
+        head = _commit(self.repo, "README.md", "hello again\n")
+        _chdir_init(self.repo)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            try:
+                review_mod.run_review(
+                    repo=self.repo, head="feat",
+                    scope_choice="commit", no_fetch=True)
+            except SystemExit:
+                pass
+        path = self.repo / ".radarhound" / "state.json"
+        state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        self.assertNotIn(head, state.values())
+
+    def test_the_final_state_write_is_guarded(self):
+        text = (Path(__file__).resolve().parent.parent / "radarhound" / "review.py").read_text(encoding="utf-8")
+        self.assertIn(
+            '    if _scope_choice_str != "commit":\n'
+            "        _remember_head(state, state_file, state_key, scope)",
+            text)
+        self.assertIn(
+            '        if scope.files and _scope_choice_str != "commit":',
+            text)
 
     def test_docs_name_scope_commit(self):
         root = Path(__file__).resolve().parent.parent
@@ -88,6 +163,10 @@ class ScopeCommitTest(unittest.TestCase):
             "against its first parent",
             " ".join(changelog.split()))
         self.assertIn("rh review --scope commit", readme)
+        self.assertIn(
+            "reviews the whole parent range again; it does not move the branch's "
+            "last-reviewed head (#286)",
+            " ".join(changelog.split()))
 
 
 if __name__ == "__main__":

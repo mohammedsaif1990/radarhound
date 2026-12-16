@@ -449,7 +449,7 @@ def _main(argv):
             _full = args.full
             _scope = getattr(args, "scope", None)
             if _scope == "commit":
-                _base, _full, _scope = _commit_scope_args(args)
+                _commit_scope_args(args)
             info = run_review(
                 base=_base,
                 head=args.head,
@@ -554,37 +554,20 @@ def _main(argv):
 
 
 def _commit_scope_args(args):
-    """``--scope commit`` (#286): the base, full and scope_choice
-    values that review only the head commit, against its first parent.
-
-    Exits 2 with --base, --mr or --pr (they choose another range) and
-    when the head commit has no parent or does not resolve.
+    """``--scope commit`` (#286): refuse --base, --mr and --pr (they
+    choose another range) and a blank --head, with exit 2. run_review
+    finds the head commit and its first parent after its head fetch.
     """
-    from . import gitutil
-
     for flag, value in (("--base", args.base), ("--mr", args.mr),
                         ("--pr", getattr(args, "pr", None))):
         if value is not None:
             print("radarhound: --scope commit cannot be used with %s"
                   % flag, file=sys.stderr)
             raise SystemExit(2)
-    root = _repo_root()
-    head = args.head if args.head is not None else "HEAD"
-    try:
-        head_sha = gitutil.run(
-            ["rev-parse", "--verify", "-q", "%s^{commit}" % head],
-            cwd=str(root)).strip()
-        parent = gitutil.run(
-            ["rev-parse", "--verify", "-q", "%s^1^{commit}" % head_sha],
-            cwd=str(root)).strip()
-    except gitutil.GitError:
-        print("radarhound: --scope commit needs a head commit with a "
-              "parent; %s has none or does not resolve" % head,
+    if args.head is not None and not args.head.strip():
+        print("radarhound: --scope commit needs a head; --head is blank",
               file=sys.stderr)
         raise SystemExit(2)
-    print("radarhound: --scope commit reviews %s against its parent %s"
-          % (head_sha[:7], parent[:7]), file=sys.stderr)
-    return parent, True, None
 
 
 def _repo_root():
