@@ -3366,6 +3366,18 @@ def _commit_parent(root, head_ref):
             ["rev-parse", "--verify", "-q", "%s^1^{commit}" % head_sha],
             cwd=root).strip()
     except gitutil.GitError:
+        try:
+            shallow = gitutil.run(
+                ["rev-parse", "--is-shallow-repository"],
+                cwd=root).strip()
+        except gitutil.GitError:
+            shallow = ""
+        if shallow == "true":
+            print("radarhound: --scope commit needs the parent of %s, "
+                  "which this shallow clone does not hold; run "
+                  "git fetch --deepen=1 first" % head_ref,
+                  file=sys.stderr)
+            raise SystemExit(2)
         print("radarhound: --scope commit needs a head commit with a "
               "parent; %s has none or does not resolve" % head_ref,
               file=sys.stderr)
@@ -3602,7 +3614,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                     "reviewed against %s" % (
                         _base_for_fetch, _upstream_base, _upstream_base))
                 base = _base_for_fetch = _upstream_base
-            _unfetched = _unfetched_base_note(root, _base_for_fetch)
+            _unfetched = None
+            if _scope_choice_str != "commit":
+                _unfetched = _unfetched_base_note(root, _base_for_fetch)
             if _unfetched is not None:
                 print("radarhound: %s" % _unfetched, file=sys.stderr)
                 _ref_notes.append(_unfetched)
@@ -3752,7 +3766,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 print("radarhound: --post ignored: nothing new to post",
                       file=sys.stderr)
             try:
-                if state.get(_dup_state_key) != scope.head_sha:
+                if (_scope_choice_str != "commit"
+                        and state.get(_dup_state_key) != scope.head_sha):
                     state[_dup_state_key] = scope.head_sha
                     _write_state(state_file, state)
             except (OSError, ValueError):

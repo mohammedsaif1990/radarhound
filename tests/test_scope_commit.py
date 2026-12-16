@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -154,6 +155,50 @@ class ScopeCommitTest(unittest.TestCase):
             '        if scope.files and _scope_choice_str != "commit":',
             text)
 
+    def test_a_saved_commit_review_does_not_move_the_branch_state(self):
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        parent = _commit(self.repo, "f.py", "f = 1\n")
+        head = _commit(self.repo, "g.py", "g = 1\n")
+        _chdir_init(self.repo)
+        reviews = self.repo / ".radarhound" / "reviews"
+        reviews.mkdir(parents=True, exist_ok=True)
+        (reviews / "20990101-000000-saved.json").write_text(
+            json.dumps({"id": "20990101-000000-saved", "range": "%s..%s" % (parent, head), "status": "reviewed", "scope_choice": "commit"}),
+            encoding="utf-8")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            result = review_mod.run_review(repo=self.repo, head="feat", scope_choice="commit", no_fetch=True)
+        self.assertIs(result["already_reviewed"], True)
+        path = self.repo / ".radarhound" / "state.json"
+        state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        self.assertNotIn(head, state.values())
+
+    def test_commit_scope_skips_the_unfetched_base_note(self):
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "f = 1\n")
+        _chdir_init(self.repo)
+        err = io.StringIO()
+        with mock.patch.object(review_mod, "_ensure_head_fresh", return_value=False), mock.patch.object(review_mod, "_ensure_base_fresh", return_value=None), mock.patch.object(review_mod, "_unfetched_base_note", return_value="base main may be behind") as note, redirect_stdout(io.StringIO()), redirect_stderr(err):
+            try:
+                review_mod.run_review(repo=self.repo, head="feat", scope_choice="commit", dry_run=True)
+            except SystemExit:
+                pass
+        self.assertEqual(note.call_count, 0)
+        self.assertNotIn("base main may be behind", err.getvalue())
+
+    def test_shallow_clone_gets_a_deepen_hint(self):
+        _commit(self.repo, "f.py", "f = 1\n")
+        dest = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(dest), True)
+        clone = dest / "shallow"
+        _git(self.repo, "clone", "-q", "--depth", "1", self.repo.resolve().as_uri(), str(clone))
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod._commit_parent(str(clone), "HEAD")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("git fetch --deepen=1", err.getvalue())
+        self.assertNotIn("has none or does not resolve", err.getvalue())
+
     def test_docs_name_scope_commit(self):
         root = Path(__file__).resolve().parent.parent
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -165,7 +210,8 @@ class ScopeCommitTest(unittest.TestCase):
         self.assertIn("rh review --scope commit", readme)
         self.assertIn(
             "reviews the whole parent range again; it does not move the branch's "
-            "last-reviewed head (#286)",
+            "last-reviewed head, also when it finds a saved review of the same commit; "
+            "a shallow clone gets a git fetch --deepen=1 hint (#286)",
             " ".join(changelog.split()))
 
 
