@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- review --pr N that finds no new commits names the head GitHub
+  reported and says a push made just now may not show yet, instead of
+  only asking to commit first (#294).
 - In a detached checkout, review --branch X without --head is refused
   when X is at another commit, instead of reviewing the checkout and
   reporting an empty clean range; a CI merge checkout of X, or a

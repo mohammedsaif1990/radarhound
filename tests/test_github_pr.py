@@ -420,6 +420,30 @@ class PullRequestReviewTest(unittest.TestCase):
                            engines=_engines(False), **kwargs)
             self.assertEqual(raised.exception.code, 2, kwargs)
 
+    def test_nothing_new_on_a_pr_says_the_host_may_lag(self):
+        from radarhound.review import run_review
+
+        client = FakeGh(self._pr())
+        self._review(client)
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err), \
+                self.assertRaises(SystemExit) as raised:
+            run_review(repo=self.repo, pr=7, client=client,
+                       engines=_engines(True))
+        self.assertEqual(raised.exception.code, 4)
+        self.assertIn("no new commits since the last review",
+                      err.getvalue())
+        self.assertIn("%s is the head GitHub reported for the pull request"
+                      % self.head[:7], err.getvalue())
+        self.assertIn("if you pushed just now, GitHub may not show the push "
+                      "yet", err.getvalue())
+
+    def test_changelog_names_the_lag_hint(self):
+        text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+                ).read_text(encoding="utf-8")
+        self.assertIn("names the head GitHub reported and says a push made "
+                      "just now may not show yet", " ".join(text.split()))
+
 
 class RepoAndFetchTest(unittest.TestCase):
     def setUp(self):
@@ -569,3 +593,4 @@ class CommentBodyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
