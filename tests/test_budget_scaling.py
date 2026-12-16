@@ -786,5 +786,203 @@ class ResumedOverrunMergeTest(unittest.TestCase):
         self.assertEqual(merged.get("budget_overrun_minutes"), 0.0)
 
 
+class BudgetEdges288Test(unittest.TestCase):
+    def test_nan_inputs_change_nothing(self):
+        for args in ((float("nan"), 5, 240), (2.0, float("nan"), 240),
+                     (2.0, 5, float("nan")), (float("inf"), 5, 240)):
+            budget = budget_mod.Budget(40, 30)
+            self.assertEqual(
+                budget.scale_minutes_for_questions(*args), 30)
+            self.assertEqual(budget.max_minutes, 30)
+        self.assertEqual(
+            budget_mod.Budget(40, 30).scale_minutes_for_questions(
+                2.0, 5, float("inf")), 40.0)
+
+    def test_bad_grace_warns_once_and_uses_five(self):
+        budget_mod._GRACE_WARNED.clear()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            first = budget_mod.Budget(
+                40, 30, overrun_grace_minutes=-1.0)
+            second = budget_mod.Budget(
+                40, 30, overrun_grace_minutes=-1.0)
+        self.assertEqual(first.overrun_grace_minutes, 5.0)
+        self.assertEqual(second.overrun_grace_minutes, 5.0)
+        self.assertIn(
+            "radarhound: warning: overrun_grace_minutes "
+            "must be a number of 0 or more, got -1.0; "
+            "using 5.0", err.getvalue())
+        self.assertEqual(
+            err.getvalue().count("overrun_grace_minutes must be"), 1)
+
+    def test_valid_grace_prints_nothing(self):
+        budget_mod._GRACE_WARNED.clear()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            first = budget_mod.Budget(
+                40, 30, overrun_grace_minutes=0)
+            budget_mod.Budget(40, 30)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(first.overrun_grace_minutes, 0.0)
+
+    def test_merge_keeps_the_larger_minute_budget(self):
+        source = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 74.5,
+        }
+        resumed = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 44.5,
+        }
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 74.5)
+        source["minute_budget"] = 30
+        resumed["minute_budget"] = 60.0
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 60.0)
+
+    def test_resumed_partial_writes_the_scaled_minutes(self):
+        path = Path(__file__).resolve().parent.parent \
+            / "radarhound" / "review.py"
+        text = path.read_text(encoding="utf-8")
+        start = text.index("resumed_partial = {")
+        cut = text[start:text.index(
+            '"budget_hit": budget.hit or budget.check(),', start)]
+        self.assertIn('"minute_budget": budget.max_minutes,', cut)
+        self.assertNotIn('"minute_budget": minute_budget,', cut)
+
+    def test_resumed_budget_uses_the_sleep_watch(self):
+        path = Path(__file__).resolve().parent.parent \
+            / "radarhound" / "review.py"
+        text = path.read_text(encoding="utf-8")
+        start = text.index("def _run_resumed_review(")
+        cut = text[start:text.index("def _remember_head(", start)]
+        self.assertNotIn(
+            "slept=None, clock=None, last_wake=None,", cut)
+        self.assertIn(
+            "_resume_watch = sleepwatch_mod.current()", cut)
+        self.assertIn(
+            'clock=getattr(_resume_watch, "clock", None),', cut)
+
+    def test_scout_verify_skipped_counts_hidden_findings(self):
+        payload, chunks, scope = \
+            IncompleteWarningTest._questions_payload(self)
+        payload["report_mode"] = "scout"
+        payload["findings"] = [
+            {"unsure_why": "verify skipped: max_minutes reached (30)"}]
+        payload["mode_hidden"] = [
+            {"unsure_why": "verify skipped: max_minutes reached (30)"},
+            {"unsure_why": "low confidence"}]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertIn(
+            "Verify skipped: 2 of 3 findings were not checked "
+            "(max_minutes reached (30))", text)
+
+    def test_hound_verify_skipped_ignores_hidden_findings(self):
+        payload, chunks, scope = \
+            IncompleteWarningTest._questions_payload(self)
+        payload["report_mode"] = "hound"
+        payload["findings"] = [
+            {"unsure_why": "verify skipped: max_minutes reached (30)"}]
+        payload["mode_hidden"] = [
+            {"unsure_why": "verify skipped: max_minutes reached (30)"},
+            {"unsure_why": "low confidence"}]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertIn(
+            "Verify skipped: 1 of 1 findings were not checked "
+            "(max_minutes reached (30))", text)
+
+    def test_merge_keeps_the_resumed_budget_when_it_hit(self):
+        source = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 74.5,
+        }
+        resumed = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 44.5,
+        }
+        resumed["budget_hit"] = "max_minutes reached (44.5)"
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 44.5)
+        self.assertEqual(
+            merged.get("budget_hit"), "max_minutes reached (44.5)")
+
+    def test_merge_ignores_an_infinite_source_budget(self):
+        source = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 74.5,
+        }
+        resumed = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 44.5,
+        }
+        source["minute_budget"] = float("inf")
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 44.5)
+        source["minute_budget"] = float("nan")
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 44.5)
+
+    def test_changelog_names_the_288_fixes(self):
+        path = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(
+            "Time budget edge cases (#288): a NaN minutes_per_question "
+            "or ceiling no longer makes the budget NaN",
+            " ".join(text.split()))
+
+
 if __name__ == "__main__":
     unittest.main()

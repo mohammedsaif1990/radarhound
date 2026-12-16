@@ -2849,10 +2849,19 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     calls_file = root / ".radarhound" / "calls.jsonl"
     calls = []
     call_budget, minute_budget = _effective_budgets(cfg, scope)
+    _resume_watch = None
+    try:
+        from . import sleepwatch as sleepwatch_mod
+        _resume_watch = sleepwatch_mod.current()
+    except Exception:
+        _resume_watch = None
     budget = budget_mod.Budget(
         call_budget, minute_budget, started,
         fail_streak_limit=getattr(cfg, "engine_fail_streak", 6),
-        slept=None, clock=None, last_wake=None,
+        slept=(_resume_watch.slept_seconds
+               if _resume_watch is not None else None),
+        clock=getattr(_resume_watch, "clock", None),
+        last_wake=getattr(_resume_watch, "last_wake", None),
         overrun_grace_minutes=getattr(cfg, "overrun_grace_minutes", 5.0))
     try:
         from . import sleepwatch as sleepwatch_mod
@@ -3099,7 +3108,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "time_by_pass": _time_by_pass_rows(calls_file, review_id),
         "grouping": grouping,
         "call_budget": call_budget,
-        "minute_budget": minute_budget,
+        "minute_budget": budget.max_minutes,
         "budget_hit": budget.hit or budget.check(),
         "budget_overrun_minutes": round(budget.overrun_minutes(), 1),
         "findings": list(new_shown),

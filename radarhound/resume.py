@@ -8,6 +8,7 @@ the review lock through the questions-mode ``run_review`` path.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 UNANSWERED_STATUSES = ("skipped", "failed", "unparsed", None)
@@ -584,6 +585,16 @@ def merge_payload(source, resumed, new_review_id, running_version,
                 "max_minutes_ceiling", "budget_overrun_minutes"):
         if resumed.get(key) is not None:
             merged[key] = resumed.get(key)
+    _source_minutes = source.get("minute_budget")
+    _merged_minutes = merged.get("minute_budget")
+    if (isinstance(_source_minutes, (int, float))
+            and not isinstance(_source_minutes, bool)
+            and isinstance(_merged_minutes, (int, float))
+            and not isinstance(_merged_minutes, bool)
+            and math.isfinite(_source_minutes)
+            and resumed.get("budget_hit") is None
+            and _source_minutes > _merged_minutes):
+        merged["minute_budget"] = _source_minutes
     merged["budget_hit"] = (resumed.get("budget_hit")
                             if resumed.get("budget_hit") is not None
                             else source.get("budget_hit"))

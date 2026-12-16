@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import time
+import math
+import sys
 
 # #222: a failed call noted this long after a wake, on the monotonic
 # clock, is taken for the sleep's: calls in flight across a sleep fail
 # around the wake, several at once when they run in parallel.
 WAKE_GRACE_S = 600.0
+
+_GRACE_WARNED = set()
 
 
 def _base_number(value):
@@ -118,6 +122,17 @@ class Budget:
             if grace == float("inf") or grace == float("-inf"):
                 raise ValueError("bad grace")
         except Exception:
+            if overrun_grace_minutes is not None:
+                _key = repr(overrun_grace_minutes)
+                if _key not in _GRACE_WARNED:
+                    _GRACE_WARNED.add(_key)
+                    try:
+                        sys.stderr.write(
+                            "radarhound: warning: overrun_grace_minutes "
+                            "must be a number of 0 or more, got %s; "
+                            "using 5.0\n" % _key)
+                    except Exception:
+                        pass
             grace = 5.0
         self.overrun_grace_minutes = grace
         self.started = time.monotonic() if started is None else started
@@ -390,6 +405,13 @@ class Budget:
             if float(per) <= 0 or float(count) <= 0:
                 return self.max_minutes
         except (TypeError, ValueError):
+            return self.max_minutes
+        try:
+            if (not math.isfinite(float(per))
+                    or not math.isfinite(float(count))
+                    or math.isnan(float(cap))):
+                return self.max_minutes
+        except (TypeError, ValueError, OverflowError):
             return self.max_minutes
         try:
             current = float(self.max_minutes)
