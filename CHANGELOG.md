@@ -28,6 +28,9 @@ change behaviour.
 
 ### Fixed
 
+- `review --head <commit>` with a commit the clone does not have says
+  the commit is not in this clone and to fetch or push it, instead of
+  git's raw "ambiguous argument" error (#283).
 - review --pr N that finds no new commits names the head GitHub
   reported and says a push made just now may not show yet, instead of
   only asking to commit first (#294).
