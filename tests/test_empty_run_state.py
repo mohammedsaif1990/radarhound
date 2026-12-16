@@ -9,9 +9,12 @@ import os
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+
+from radarhound import review as review_mod
 
 
 class EmptyRunStateTest(unittest.TestCase):
@@ -77,6 +80,44 @@ class EmptyRunStateTest(unittest.TestCase):
         self._run(repo, "HEAD~1", "HEAD")
         head_sha = self._git(repo, "rev-parse", "HEAD").strip()
         self.assertIn(head_sha, self._state(repo).values())
+
+
+class RememberHeadTest(unittest.TestCase):
+    def _state_path(self):
+        tmpdir = tempfile.mkdtemp(prefix="rh-test-remember-head-")
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        return Path(tmpdir) / "state.json"
+
+    def test_empty_range_writes_nothing(self):
+        scope = types.SimpleNamespace(files=[], head_sha="abc")
+        state = {}
+        path = self._state_path()
+        review_mod._remember_head(state, path, "k", scope)
+        self.assertEqual(state, {})
+        self.assertFalse(path.exists())
+        empty = types.SimpleNamespace(files=None, head_sha="abc")
+        review_mod._remember_head(state, path, "k", empty)
+        self.assertEqual(state, {})
+        self.assertFalse(path.exists())
+
+    def test_nonempty_range_stores_head(self):
+        scope = types.SimpleNamespace(files=["a.py"], head_sha="abc")
+        state = {}
+        path = self._state_path()
+        review_mod._remember_head(state, path, "k", scope)
+        self.assertEqual(state, {"k": "abc"})
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data.get("k"), "abc")
+
+    def test_remember_head_call_sites(self):
+        text = (Path(__file__).resolve().parent.parent
+                / "radarhound" / "review.py").read_text(encoding="utf-8")
+        self.assertEqual(text.count("def _remember_head("), 1)
+        self.assertEqual(
+            text.count("    _remember_head(state, state_file, "
+                       "state_key, scope)"), 2)
+        self.assertEqual(
+            text.count("state[state_key] = scope.head_sha"), 2)
 
 
 if __name__ == "__main__":
