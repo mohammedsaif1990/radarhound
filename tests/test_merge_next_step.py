@@ -207,6 +207,49 @@ class NextStepLineTest(unittest.TestCase):
         text = root.read_text(encoding="utf-8")
         self.assertIn("hidden unsure finding", text)
 
+    def test_minor_does_not_hide_same_key_carried_major(self):
+        payload, _ = _payload([_finding(severity="Minor")])
+        payload["merge_policy"] = "clean"
+        payload["carried"] = [_finding(severity="Major")]
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(
+            lines, ["Next: owner step needed: 1 Critical or Major finding."])
+
+    def test_odd_title_keeps_the_line(self):
+        payload, _ = _payload(
+            [_finding(severity="Major"),
+             _finding(severity="Minor", title=["a"], unsure=True)])
+        payload["merge_policy"] = "clean"
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("Next: owner step needed:"))
+
+    def test_grouped_still_open_counts_once(self):
+        heads = [
+            _finding(severity="Major", title="t1", group=1,
+                     group_head=True),
+            _finding(severity="Major", title="t2", group=1),
+            _finding(severity="Major", title="t3", group=1),
+        ]
+        payload, _ = _payload([])
+        payload["merge_policy"] = "clean"
+        payload["still_open"] = heads
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(
+            lines, ["Next: owner step needed: 1 Critical or Major finding."])
+
+    def test_still_open_alone_blocks(self):
+        payload, _ = _payload([])
+        payload["merge_policy"] = "clean"
+        payload["still_open"] = [_finding(severity="Major")]
+        text = _render(payload)
+        lines = _next_lines(text)
+        self.assertEqual(
+            lines, ["Next: owner step needed: 1 Critical or Major finding."])
+
 
 if __name__ == "__main__":
     unittest.main()

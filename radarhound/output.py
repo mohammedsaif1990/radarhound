@@ -98,6 +98,14 @@ def findings_breakdown(payload):
     return "Findings: %d in all: %s" % (len(items), ", ".join(parts))
 
 
+def _is_live_head(item):
+    if "group" in item and not item.get("group_head"):
+        return False
+    if _head_is_preexisting(item):
+        return False
+    return True
+
+
 def next_step_line(payload):
     """The merge next-step header line for a ``merge_policy`` review."""
     try:
@@ -107,90 +115,26 @@ def next_step_line(payload):
         seen = set()
         n_crit = 0
         n_unsure = 0
-
-        def _claim(item):
-            """Take ``item`` once, keyed on file, line and title."""
-            try:
-                key = (item.get("file"), item.get("line_start"),
-                       item.get("title"))
-            except Exception:
-                return False
-            if key in seen:
-                return False
-            seen.add(key)
-            return True
-
-        def _is_live_head(item):
-            """Whether ``item`` is a head that blocks a clean merge."""
-            try:
-                if "group" in item and not item.get("group_head"):
-                    return False
-            except Exception:
-                return False
-            try:
-                if _head_is_preexisting(item):
-                    return False
-            except Exception:
-                return False
-            return True
-
-        for item in (payload.get("findings") or []):
-            if not isinstance(item, dict) or not _is_live_head(item):
+        for name in ("findings", "mode_hidden", "carried", "still_open"):
+            entries = payload.get(name) or []
+            if not isinstance(entries, list):
                 continue
-            if not _claim(item):
-                continue
-            try:
+            for item in entries:
+                if not isinstance(item, dict) or not _is_live_head(item):
+                    continue
                 serious = _shown_severity(item) in ("Critical", "Major")
-            except Exception:
-                serious = False
-            try:
                 unsure = _is_unsure(item)
-            except Exception:
-                unsure = False
-            if serious:
-                n_crit += 1
-            if unsure:
-                n_unsure += 1
-        for item in (payload.get("mode_hidden") or []):
-            if not isinstance(item, dict) or not _is_live_head(item):
-                continue
-            try:
-                unsure = _is_unsure(item)
-            except Exception:
-                unsure = False
-            try:
-                serious = _shown_severity(item) in ("Critical", "Major")
-            except Exception:
-                serious = False
-            if not (unsure or serious):
-                continue
-            if not _claim(item):
-                continue
-            if unsure:
-                n_unsure += 1
-            if serious:
-                n_crit += 1
-        for name in ("carried", "still_open"):
-            group = payload.get(name) or []
-            if not isinstance(group, list):
-                continue
-            for item in group:
-                if not isinstance(item, dict):
+                if not (serious or unsure):
                     continue
-                try:
-                    if _head_is_preexisting(item):
-                        continue
-                except Exception:
-                    pass
-                try:
-                    serious = _shown_severity(item) in ("Critical", "Major")
-                except Exception:
-                    serious = False
-                if not serious:
+                key = str((item.get("file"), item.get("line_start"),
+                           item.get("title")))
+                if key in seen:
                     continue
-                if not _claim(item):
-                    continue
-                n_crit += 1
+                seen.add(key)
+                if serious:
+                    n_crit += 1
+                if unsure:
+                    n_unsure += 1
         if status == "reviewed" and n_crit == 0 and n_unsure == 0:
             if payload.get("incremental"):
                 return ("Next: owner step needed: only the range since "
