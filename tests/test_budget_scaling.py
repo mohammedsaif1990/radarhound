@@ -896,6 +896,85 @@ class BudgetEdges288Test(unittest.TestCase):
             "Verify skipped: 2 of 3 findings were not checked "
             "(max_minutes reached (30))", text)
 
+    def test_hound_verify_skipped_ignores_hidden_findings(self):
+        payload, chunks, scope = \
+            IncompleteWarningTest._questions_payload(self)
+        payload["report_mode"] = "hound"
+        payload["findings"] = [
+            {"unsure_why": "verify skipped: max_minutes reached (30)"}]
+        payload["mode_hidden"] = [
+            {"unsure_why": "verify skipped: max_minutes reached (30)"},
+            {"unsure_why": "low confidence"}]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertIn(
+            "Verify skipped: 1 of 1 findings were not checked "
+            "(max_minutes reached (30))", text)
+
+    def test_merge_keeps_the_resumed_budget_when_it_hit(self):
+        source = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 74.5,
+        }
+        resumed = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 44.5,
+        }
+        resumed["budget_hit"] = "max_minutes reached (44.5)"
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 44.5)
+        self.assertEqual(
+            merged.get("budget_hit"), "max_minutes reached (44.5)")
+
+    def test_merge_ignores_an_infinite_source_budget(self):
+        source = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 74.5,
+        }
+        resumed = {
+            "calls": {"count": 0, "seconds": 0.0},
+            "time_by_pass": [],
+            "grouping": {},
+            "findings": [],
+            "questions": [],
+            "probe_failures": [],
+            "probe_skipped": [],
+            "engines": {},
+            "minute_budget": 44.5,
+        }
+        source["minute_budget"] = float("inf")
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 44.5)
+        source["minute_budget"] = float("nan")
+        merged = resume_mod.merge_payload(
+            source, resumed, "new-id", "0.0.0", [],
+            resumed_ran_probe=True)
+        self.assertEqual(merged.get("minute_budget"), 44.5)
+
     def test_changelog_names_the_288_fixes(self):
         path = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
         text = path.read_text(encoding="utf-8")

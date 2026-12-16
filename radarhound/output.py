@@ -1157,8 +1157,9 @@ def render_markdown(payload, chunks, scope):
     if payload.get("budget_hit"):
         lines.append("Budget hit: %s" % payload["budget_hit"])
     try:
-        _verify_findings = (list(payload.get("findings") or [])
-                            + list(payload.get("mode_hidden") or []))
+        _verify_findings = list(payload.get("findings") or [])
+        if str(payload.get("report_mode") or "hound") == "scout":
+            _verify_findings += list(payload.get("mode_hidden") or [])
     except Exception:
         _verify_findings = []
     try:
