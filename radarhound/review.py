@@ -1465,11 +1465,15 @@ def _classify_on_another_engine(root, pairs, cfg, engines, calls_file,
                                                          "skipped"):
             continue
         # #251: say why the first engine failed, not only that it did.
+        why_text = failed_why
+        if status[1] == "failed" and failed_why in (None, "error"):
+            why_text = ("the call raised before the engine answered; its "
+                        "error is in .radarhound/calls.jsonl")
         doctype_mod.LAST_NOTE = "; ".join(part for part in (
             "classifier %s %s%s; classified on %s instead" % (
                 failed_name, "failed" if status[1] == "failed"
                 else "was skipped",
-                " (%s)" % failed_why if failed_why else "", name),
+                " (%s)" % why_text if why_text else "", name),
             doctype_mod.LAST_NOTE) if part)
         return again
     doctype_mod.LAST_STATUS, doctype_mod.LAST_NOTE = status, failed_note
