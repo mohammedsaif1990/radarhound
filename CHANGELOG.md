@@ -30,6 +30,13 @@ change behaviour.
 
 ### Fixed
 
+- Calls that one network drop cuts off side by side count once, also the
+  quick ones, so a short drop no longer stops the review (#316).
+- The sibling step skips its queued searches once the engine keeps
+  failing, and says how many guards were not searched (#316).
+- rh eval stops with exit 1 when the engine keeps failing, instead of
+  scoring the failed calls as missed findings; the repeats that finished
+  are kept (#316).
 - Each line under "Questions checked" states that question's own outcome
   (found, not proven either way, refuted, no defect, not answered). A
   finding a grouped probe gave without a claim number no longer shows as

@@ -149,6 +149,35 @@ class NetworkStreakTest(unittest.TestCase):
         self.assertEqual(budget.net_streak, 2)
         self.assertIsNotNone(budget.check())
 
+    def test_quick_calls_cut_off_by_one_drop_count_once(self):
+        budget = self._budget(limit=3)
+        clock = mock.Mock(return_value=1010.0)
+        with mock.patch.object(budget_mod.time, "perf_counter", clock):
+            for begun in (1000.0, 1001.0, 1002.0):
+                budget.note_outcome(1, 0, error=NET, seconds=1010.0 - begun,
+                                    started=begun)
+            self.assertEqual(budget.fail_streak, 1)
+            self.assertIsNone(budget.failing())
+            for begun in (1011.0, 1013.0):
+                clock.return_value = begun + 1.0
+                budget.note_outcome(1, 0, error=NET, seconds=1.0,
+                                    started=begun)
+        self.assertIn("3 calls in a row", budget.failing())
+
+    def test_a_slow_call_cut_off_with_a_quick_one_starts_the_count(self):
+        budget = self._budget()
+        clock = mock.Mock(return_value=1010.0)
+        with mock.patch.object(budget_mod.time, "perf_counter", clock):
+            budget.note_outcome(1, 0, error=NET, seconds=10.0,
+                                started=1000.0)
+            clock.return_value = 1180.0
+            budget.note_outcome(1, 0, error=NET, seconds=179.0,
+                                started=1001.0)
+            self.assertEqual((budget.fail_streak, budget.net_streak), (1, 1))
+            budget.note_outcome(1, 0, error=NET, seconds=170.0,
+                                started=1010.0)
+            self.assertEqual((budget.fail_streak, budget.net_streak), (1, 1))
+
     def test_failing_leaves_calls_and_minutes_out(self):
         budget = budget_mod.Budget(1, 60, fail_streak_limit=2)
         budget.note_call()

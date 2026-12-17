@@ -1859,7 +1859,15 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 if _parallel_n < 1:
                     _parallel_n = 1
                 from concurrent.futures import ThreadPoolExecutor as _SibPool
+                from threading import Lock as _SibLock
+                _sib_lock = _SibLock()
+
                 def _run_one(_job):
+                    """Run one call and note it as it ends, so that a
+                    failing engine stops the calls still queued (#316)."""
+                    with _sib_lock:
+                        if budget.failing() is not None:
+                            return _job["gn"], None, None
                     _started = time.perf_counter()
                     try:
                         _res = ask_use_engine.run(
@@ -1868,9 +1876,27 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                             "sibling-%d.md" % int(_job["gn"]))
                     except Exception as _exc:
                         _res = hunt_mod._failed_result(_exc)
-                    return _job["gn"], _res, _started
+                    _ended = time.perf_counter()
+                    _rc = getattr(_res, "rc", 0)
+                    _text = getattr(_res, "text", "") or ""
+                    _secs = getattr(_res, "seconds", 0.0)
+                    try:
+                        from ..engines import failure_reason as _failure_reason
+                        _why = _failure_reason(_res, _rc, _text)
+                    except Exception:
+                        _why = None
+                    # The engine may wait before the call starts (its
+                    # start gap), and its seconds leave that wait out.
+                    try:
+                        _started = max(_started, _ended - float(_secs))
+                    except (TypeError, ValueError):
+                        pass
+                    with _sib_lock:
+                        budget.note_outcome(_rc, len(_text), error=_why,
+                                            seconds=_secs, started=_started)
+                    return _job["gn"], _res, _why
                 _sib_results = {}
-                _sib_started = {}
+                _sib_why = {}
                 try:
                     _pool = _SibPool(max_workers=max(1, int(_parallel_n)))
                 except Exception:
@@ -1880,12 +1906,12 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                 for _job in list(_sibling_jobs)]
                     for _fut in _futures:
                         try:
-                            _gn_done, _res_done, _begun = _fut.result()
+                            _gn_done, _res_done, _why_done = _fut.result()
                         except Exception:
                             continue
                         try:
                             _sib_results[int(_gn_done)] = _res_done
-                            _sib_started[int(_gn_done)] = _begun
+                            _sib_why[int(_gn_done)] = _why_done
                         except Exception:
                             continue
                 finally:
@@ -1893,7 +1919,18 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _pool.shutdown(wait=True)
                     except Exception:
                         pass
-                _sib_outcomes = []
+                _sib_skipped = [_gn_n for _gn_n, _res_n in _sib_results.items()
+                                if _res_n is None]
+                if _sib_skipped:
+                    # They were counted when they were planned.
+                    budget.calls_made -= len(_sib_skipped)
+                    print(
+                        "radarhound: sibling step stopped (%s); %d of %d "
+                        "guards not searched"
+                        % (budget.failing() or "engine failing",
+                           len(_sib_skipped), len(_sibling_jobs)),
+                        file=_sibling_sys.stderr,
+                    )
                 for _job in list(_sibling_jobs):
                     try:
                         _gn = int(_job.get("gn", 0) or 0)
@@ -1911,6 +1948,8 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _sibling_max_claims = int(_job.get("max_claims", 12))
                     except (TypeError, ValueError):
                         _sibling_max_claims = 12
+                    if _gn in _sib_skipped:
+                        continue
                     _sibling_result = _sib_results.get(_gn)
                     if _sibling_result is None:
                         try:
@@ -1935,11 +1974,6 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     try:
                         from .. import calllog as _sibling_calllog
 
-                        try:
-                            from ..engines import failure_reason as _failure_reason
-                            _why_sibling = _failure_reason(_sibling_result, _sibling_rc, _sibling_answer)
-                        except Exception:
-                            _why_sibling = None
                         _sibling_calllog.record(
                             calls_file,
                             engine=ask_use_name,
@@ -1954,13 +1988,10 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                             pass_name="hunt",
                             stage="sibling",
                             usage=getattr(_sibling_result, "usage", None),
-                            error=_why_sibling,
+                            error=_sib_why.get(_gn),
                         )
                     except Exception:
                         pass
-                    _sib_outcomes.append((
-                        _sibling_rc, len(_sibling_answer), _why_sibling,
-                        _sibling_seconds, _sib_started.get(_gn)))
                     sibling_records.append({
                         "engine": ask_use_name,
                         "model": _sibling_model,
@@ -2084,13 +2115,6 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         except Exception:
                             continue
                         all_questions.append(_claim)
-                # In the order the calls ended, so that two separate
-                # network drops count as two (#316).
-                for _rc_n, _chars_n, _why_n, _secs_n, _start_n in sorted(
-                        _sib_outcomes,
-                        key=lambda item: (item[4] or 0.0) + (item[3] or 0.0)):
-                    budget.note_outcome(_rc_n, _chars_n, error=_why_n,
-                                        seconds=_secs_n, started=_start_n)
     try:
         triage_pair = tuple(triage_engine) if triage_engine is not None else None
     except Exception:
