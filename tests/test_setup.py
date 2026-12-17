@@ -126,6 +126,21 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Engine check skipped", out)
         self.assertIn("rh-review", out)
 
+    def test_a_config_that_cannot_be_written_is_named(self):
+        # The branch name comes from the repository: it is not put into a
+        # command to paste.
+        with mock.patch("radarhound.setup.default_branch",
+                        return_value="x;touch"), \
+             mock.patch("radarhound.config.set_value",
+                        side_effect=PermissionError("locked")):
+            code, out = self._run(agent="claude-code", yes=True, canary=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn(".radarhound/config.toml cannot be written", out)
+        self.assertIn("correct its permissions, then run rh setup again", out)
+        self.assertNotIn("x;touch", out)
+        self.assertTrue((self.root / ".claude" / "skills" / "radarhound"
+                         / "SKILL.md").is_file())
+
     def _run_with_canary(self, hunt_engines, failing):
         code, _out = self._run(agent="claude-code", yes=True, canary=False)
         self.assertEqual(code, 0)

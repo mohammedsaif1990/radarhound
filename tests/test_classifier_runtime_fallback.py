@@ -64,6 +64,21 @@ class ClassifyOnAnotherEngineTest(unittest.TestCase):
         self.assertNotIn("(error)", doctype_mod.LAST_NOTE)
         self.assertNotIn("model down", doctype_mod.LAST_NOTE)
 
+    def test_a_failure_without_a_cause_points_to_the_call_log(self):
+        first = doctype_mod.decide(self.pairs, self.cfg, lambda: self.bad)
+        doctype_mod.LAST_WHY = None
+        with mock.patch("radarhound.canary.read_canary", return_value={}), \
+                mock.patch("radarhound.canary.engine_ok",
+                           return_value=(True, "")):
+            review_mod._classify_on_another_engine(
+                Path("."), self.pairs, self.cfg, self.engines, None, "rid",
+                None, first)
+        self.assertIn("classifier bad failed (the call raised before the "
+                      "engine answered; its error is in "
+                      ".radarhound/calls.jsonl); classified on good instead",
+                      doctype_mod.LAST_NOTE)
+        self.assertNotIn("(None)", doctype_mod.LAST_NOTE)
+
     def test_a_real_cause_is_kept_without_the_raised_wording(self):
         self._run({"bad", "good"})
         self.assertNotIn("the call raised", doctype_mod.LAST_NOTE)

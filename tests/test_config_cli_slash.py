@@ -286,9 +286,13 @@ class CliConfigTest(unittest.TestCase):
             code, out, _err = _run_cli(["config", "set", "report_mode",
                                         "scout"])
             self.assertEqual(code, 0)
-            self.assertIn("report_mode", out)
-            self.assertIn("scout", out)
+            self.assertEqual(
+                out, 'report_mode: "hound" -> "scout" (file)\n')
             self.assertEqual(config_mod.load(self.tmp).report_mode, "scout")
+            self.assertEqual(
+                (self.tmp / ".radarhound" / "config.toml").read_text(
+                    encoding="utf-8").splitlines(),
+                ['report_mode = "scout"  # mode help'])
             code, out, err = _run_cli(["config", "set", "report_mode",
                                        "nope"])
             self.assertEqual(code, 2)

@@ -1812,7 +1812,8 @@ def _unfetched_base_note(root, base):
     ``<name>/<branch>`` where ``<name>`` is no configured remote but
     ``refs/remotes/<name>/<branch>`` exists was copied in by hand or by
     another tool: ``_ensure_base_fresh`` cannot fetch it, so it may be
-    behind its source with no other sign.
+    behind its source with no other sign. A tag or a local branch of the
+    same name is what git reads for ``base``, so there is no note then.
     """
     from . import gitutil
 
@@ -1826,7 +1827,8 @@ def _unfetched_base_note(root, base):
         return None
     if name in remotes:
         return None
-    for ref, wanted in (("refs/heads/" + base, False),
+    for ref, wanted in (("refs/tags/" + base, False),
+                        ("refs/heads/" + base, False),
                         ("refs/remotes/" + base, True)):
         try:
             gitutil.run(["rev-parse", "--verify", "-q",
