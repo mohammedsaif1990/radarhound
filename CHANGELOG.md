@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- Each line under "Questions checked" states that question's own outcome
+  (found, not proven either way, refuted, no defect, not answered). A
+  finding a grouped probe gave without a claim number no longer shows as
+  the result of the group's first question (#326).
 - A run stops after two engine calls in a row each spend 30 seconds or
   more and fail on a DNS or connection error, and the INCOMPLETE banner
   says "last: network error", instead of spending the full timeout on

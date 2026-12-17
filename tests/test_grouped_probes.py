@@ -474,9 +474,10 @@ class GroupWiringB9hTest(unittest.TestCase):
         second = out["probe"].calls[1]["task"]
         self.assertIn("first claim text", second)
         self.assertIn("checking ONE claim", second)
-        got = [f for f in out["findings"] if f.get("question") == 1]
+        got = [f for f in out["findings"] if f.get("title") == "t0"]
         self.assertEqual(len(got), 1)
         self.assertNotIn("claim", got[0])
+        self.assertNotIn("question", got[0])
         by_rank = {q["rank"]: q for q in out["questions"] if q.get("kept")}
         self.assertEqual(by_rank[1]["probe_status"], "ok")
         self.assertEqual(by_rank[1]["no_defect_why"], "why one alone")

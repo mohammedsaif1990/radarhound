@@ -985,6 +985,51 @@ def _tokens_line(tokens):
     return line
 
 
+def _question_outcome(question, rank, payload):
+    """What became of one kept question, in its own words (#326).
+
+    Looks for the question's findings in every list of the payload, so a
+    finding that was refuted, hidden or set aside never reads as a bare
+    "ok", and a probe that gave no result says "not answered".
+    """
+    def mine(key):
+        found = []
+        for item in payload.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            inner = item.get("finding")
+            finding = inner if isinstance(inner, dict) else item
+            if rank and finding.get("question") == rank:
+                found.append(finding)
+        return found
+
+    parts = []
+    for finding in mine("findings"):
+        word = ("not proven either way"
+                if finding.get("verdict") == "UNSURE" else "found")
+        parts.append("%s: %s" % (word, finding.get("title", "")))
+    for key, where in (("mode_hidden", "hidden by the report mode"),
+                       ("tracked", "already in the backlog"),
+                       ("suppressed", "declined before")):
+        for finding in mine(key):
+            parts.append("found, %s: %s" % (
+                where, finding.get("title", "")))
+    for finding in mine("refuted"):
+        parts.append("refuted: %s" % finding.get("title", ""))
+    if parts:
+        return "; ".join(parts)
+    why = question.get("no_defect_why")
+    if why:
+        return "no defect: %s" % why
+    if question.get("probe_findings"):
+        return ("found, but not listed on its own (merged into another "
+                "finding, pre-existing or filtered out)")
+    status = str(question.get("probe_status") or "")
+    if status and status != "ok":
+        return "not answered (probe %s)" % status
+    return "not answered"
+
+
 def render_markdown(payload, chunks, scope):
     """Render the ``reviews/<id>.md`` text for a payload."""
     lines = []
@@ -1314,10 +1359,6 @@ def render_markdown(payload, chunks, scope):
             _questions = list(payload.get("questions") or [])
         except TypeError:
             _questions = []
-        try:
-            _findings = list(payload.get("findings") or [])
-        except TypeError:
-            _findings = []
         _kept = [q for q in _questions if isinstance(q, dict) and q.get("kept")]
         try:
             _kept.sort(key=lambda q: (int(q.get("rank") or 0)
@@ -1330,20 +1371,7 @@ def render_markdown(payload, chunks, scope):
                 _rank = int(_q.get("rank") or 0)
             except (TypeError, ValueError):
                 _rank = 0
-            _outcome = None
-            for _f in _findings:
-                try:
-                    if isinstance(_f, dict) and int(_f.get("question", -1)) == _rank:
-                        _outcome = str(_f.get("title", ""))
-                        break
-                except (TypeError, ValueError):
-                    continue
-            if _outcome is None:
-                _why = _q.get("no_defect_why")
-                if _why:
-                    _outcome = "no defect: %s" % _why
-                else:
-                    _outcome = str(_q.get("probe_status") or "")
+            _outcome = _question_outcome(_q, _rank, payload)
             lines.append("%d. %s:%s [risk %s] %s -> %s" % (
                 _rank, _q.get("file", ""), _q.get("line", ""),
                 _q.get("risk", ""), _q.get("q", ""), _outcome))
