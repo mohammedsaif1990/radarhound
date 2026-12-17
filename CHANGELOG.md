@@ -28,6 +28,11 @@ change behaviour.
 
 ### Fixed
 
+- rh review --scope commit reviews only the head commit, against its
+  first parent, so a small follow-up on a new branch name no longer
+  reviews the whole parent range again; it does not move the branch's
+  last-reviewed head, also when it finds a saved review of the same commit;
+  a shallow clone gets a git fetch --deepen=1 hint (#286).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).
