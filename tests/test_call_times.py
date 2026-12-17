@@ -140,6 +140,25 @@ class CallTimesTest(unittest.TestCase):
                                if item[0] == 0.015]
         self.assertGreaterEqual(started + seconds, ended[0] - 0.001)
 
+    def test_a_raised_sibling_call_keeps_its_start(self):
+        ended = []
+
+        class Engine(sibling_tests._RcEngine):
+            def run(self, task, workdir, tools, model=None, effort=None,
+                    task_name="task.md"):
+                if task_name.startswith("sibling-"):
+                    time.sleep(0.3)  # the engine's start gap
+                    ended.append(time.perf_counter())
+                    raise OSError("ECONNRESET")
+                return super().run(task, workdir, tools, model, effort,
+                                   task_name)
+
+        budget = _Recorder()
+        self._siblings(Engine, 1, budget)
+        (seconds, started), = [item for item in budget.noted
+                               if item[0] == 0.0]
+        self.assertLess(started, ended[0] - 0.2)
+
     def test_a_failing_engine_stops_the_queued_sibling_calls(self):
         class Engine(sibling_tests._RcEngine):
             def run(self, task, workdir, tools, model=None, effort=None,

@@ -612,6 +612,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                     mresult = EngineResult(
                         text="", seconds=0.0, rc=1,
                         stderr_tail=str(exc)[-2000:])
+                call_ended = time.perf_counter()
                 text = getattr(mresult, "text", "") or ""
                 why = failure_reason(
                     mresult, getattr(mresult, "rc", 0), text)
@@ -630,6 +631,13 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                     usage=getattr(mresult, "usage", None),
                     error=why,
                 )
+                try:
+                    if float(getattr(mresult, "seconds", 0.0)) > 0:
+                        call_started = max(
+                            call_started,
+                            call_ended - float(mresult.seconds))
+                except (TypeError, ValueError):
+                    pass
                 with streak_lock:
                     streak.note_outcome(
                         getattr(mresult, "rc", 0), len(text), error=why,

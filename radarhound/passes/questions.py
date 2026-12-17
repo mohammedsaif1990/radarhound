@@ -1888,7 +1888,8 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     # The engine may wait before the call starts (its
                     # start gap), and its seconds leave that wait out.
                     try:
-                        _started = max(_started, _ended - float(_secs))
+                        if float(_secs) > 0:
+                            _started = max(_started, _ended - float(_secs))
                     except (TypeError, ValueError):
                         pass
                     with _sib_lock:

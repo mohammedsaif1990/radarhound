@@ -353,6 +353,46 @@ class EvalRunTest(unittest.TestCase):
         self.assertEqual(lines, [])
         self.assertIn("; 0 of 2 repeats finished", err)
 
+    def test_a_wait_before_the_matcher_call_is_not_its_time(self):
+        import time
+        from unittest import mock
+
+        from radarhound import budget as budget_mod
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        key_path = self._write_key([
+            _key_finding("Major", "A", "**Kept major title**\n\nDetail.")],
+            mr="316")
+        good = _hunt_verify_engine(
+            _hunt_one(), json.dumps({"key": 0, "rh": 0, "match": "same"}))
+        ended = []
+
+        class Engine(FakeEngine):
+            def run(self, task, *args, **kwargs):
+                result = super().run(task, *args, **kwargs)
+                if "Match each key finding" in task:
+                    time.sleep(0.3)  # the engine's start gap
+                    result.seconds = 0.015
+                    ended.append(time.perf_counter())
+                return result
+
+        noted = []
+        real = budget_mod.Budget.note_outcome
+
+        def note(self, rc, answer_chars, error=None, seconds=None,
+                 started=None):
+            noted.append((seconds, started))
+            return real(self, rc, answer_chars, error=error,
+                        seconds=seconds, started=started)
+
+        with mock.patch.object(budget_mod.Budget, "note_outcome", note):
+            eval_mod.run_eval(
+                self.repo, str(key_path), cfg, no_memory=True, repeat=1,
+                engines={"fake": Engine(good.responses)})
+        (seconds, started), = [item for item in noted if item[0] == 0.015]
+        self.assertGreaterEqual(started + seconds, ended[0] - 0.001)
+
     def test_extras_sampled_to_at_most_10_and_stable(self):
         from radarhound.config import load as load_config
 

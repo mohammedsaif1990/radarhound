@@ -37,6 +37,9 @@ change behaviour.
 - rh eval stops with exit 1 when the engine keeps failing, instead of
   scoring the failed calls as missed findings; the repeats that finished
   are kept (#316).
+- A sibling call or matcher call that fails after a wait is timed from
+  its own start, so a second drop is no longer taken for the first
+  (#316).
 - Each line under "Questions checked" states that question's own outcome
   (found, not proven either way, refuted, no defect, not answered). A
   finding a grouped probe gave without a claim number no longer shows as
