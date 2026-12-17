@@ -148,7 +148,8 @@ class ScopeCommitTest(unittest.TestCase):
     def test_the_final_state_write_is_guarded(self):
         text = (Path(__file__).resolve().parent.parent / "radarhound" / "review.py").read_text(encoding="utf-8")
         self.assertIn(
-            '    if _scope_choice_str != "commit":\n'
+            '    if (_scope_choice_str != "commit"\n'
+            '            and str(status) == "reviewed"):\n'
             "        _remember_head(state, state_file, state_key, scope)",
             text)
         self.assertIn(
