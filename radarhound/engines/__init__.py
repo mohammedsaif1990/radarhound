@@ -83,6 +83,24 @@ def raised_reason(exc):
         return "could not run"
 
 
+_NETWORK_MARKERS = (
+    "enotfound", "eai_again", "getaddrinfo", "econnrefused",
+    "econnreset", "etimedout", "name or service not known",
+    "temporary failure in name resolution", "could not resolve host",
+    "network is unreachable", "unable to connect", "connection error",
+)
+
+
+def _network_failure(tail):
+    """True when the engine's stderr tail names a DNS or connection
+    error, which no retry inside the run can fix (#320)."""
+    try:
+        text = str(tail or "").lower()
+        return any(marker in text for marker in _NETWORK_MARKERS)
+    except Exception:
+        return False
+
+
 def failure_reason(result, rc=None, answer=None):
     """One short line on why an engine call failed, or None when it did
     not: "timed out", "exit 2: <last stderr line>" or "empty answer".
@@ -115,6 +133,8 @@ def failure_reason(result, rc=None, answer=None):
             reason = "empty answer"
         else:
             return None
+        if _network_failure(tail):
+            reason = "network error"
         return "%s: %s" % (reason, last) if last else reason
     except Exception:
         return None
