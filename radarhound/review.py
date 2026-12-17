@@ -227,6 +227,46 @@ def _lock_holder_dead(data):
     return _pid_running(data.get("pid")) is False
 
 
+def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
+                           clock=None, err=None):
+    if sleep is None:
+        sleep = time.sleep
+    if clock is None:
+        clock = time.time
+    if err is None:
+        err = sys.stderr
+    start = clock()
+    first = True
+    while lock_path.exists():
+        now = clock()
+        data, readable = _read_review_lock_info(lock_path)
+        if readable and _lock_holder_dead(data):
+            return None
+        if readable:
+            try:
+                _started = float((data or {}).get("started", 0) or 0)
+            except (TypeError, ValueError):
+                _started = 0.0
+            if _started and now - _started > limit_s:
+                return None
+        if now - start >= limit_s:
+            return "limit"
+        if first:
+            if readable:
+                print("radarhound: waiting for the review running in this "
+                      "repo (pid %s; %s)"
+                      % ((data or {}).get("pid", "?"),
+                         _review_lock_holder(data)),
+                      file=err)
+            else:
+                print("radarhound: waiting for the review running in this "
+                      "repo (pid %s; %s)" % ("?", "lock file unreadable"),
+                      file=err)
+            first = False
+        sleep(poll_s)
+    return None
+
+
 def _read_review_lock_info(lock_path):
     """Return ``(data, readable)`` for a lock file.
 
@@ -4553,11 +4593,11 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                context=None, hunt_mode=None, no_fetch=False,
                branch=None, scope_choice=None, pre_existing=None,
                report_mode=None, again=False, pr=None, force=False,
-               resume=False):
+               resume=False, wait_lock=False):
     """Run the review flow, one at a time per repo (B33).
 
     Takes ``.radarhound/review.lock`` unless ``dry_run`` is set;
-    exits 3 when another review holds it. ``again`` re-reviews a
+    exits 3 when another review holds it. With wait_lock it waits for that review first. ``again`` re-reviews a
     range that already has a reviewed report. ``resume`` finishes the
     newest incomplete questions-mode review of the same range/head.
     """
@@ -4581,6 +4621,9 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
     (root / ".radarhound").mkdir(parents=True, exist_ok=True)
     lock_path = root / ".radarhound" / "review.lock"
     limit_s = _review_lock_limit_s(cfg)
+    _wait_end = None
+    if wait_lock:
+        _wait_end = _wait_for_review_lock(lock_path, limit_s)
     payload = {"pid": os.getpid(), "host": _lock_host(),
                "started": time.time(),
                "argv": list(sys.argv[1:]),
@@ -4673,6 +4716,17 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             except OSError:
                 acquired = False
         if not acquired:
+            if wait_lock and _wait_end != "limit":
+                return run_review(
+                    repo=repo, base=base, head=head, full=full,
+                    dry_run=dry_run, engines=engines,
+                    memory_dir=memory_dir, mr=mr, post=post, client=client,
+                    title=title, description_file=description_file,
+                    context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
+                    branch=branch, scope_choice=scope_choice,
+                    pre_existing=pre_existing, report_mode=report_mode,
+                    again=again, pr=pr, force=force, resume=resume,
+                    wait_lock=True)
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
@@ -4686,7 +4740,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 _holder2 = "lock file unreadable"
             print("radarhound: another review is running in this repo "
                   "(pid %s, started %s; %s); wait for it, or delete "
-                  ".radarhound/review.lock if that run died"
+                  ".radarhound/review.lock if that run died, or rerun with "
+                  "--wait to start when it ends"
                   % (_pid2, _when2, _holder2),
                   file=sys.stderr)
             raise SystemExit(3)

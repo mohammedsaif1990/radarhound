@@ -116,6 +116,7 @@ def build_parser():
                         help="review the range even if it was already reviewed")
     review.add_argument("--resume", action="store_true",
                         help="finish the newest incomplete questions-mode review of the same range and head")
+    review.add_argument("--wait", action="store_true", help="when another review is running in this repo, wait for it to end instead of exiting 3")
     review.add_argument("--force", action="store_true",
                         help="review a scope of more files than max_scope_files")
     running = sub.add_parser(
@@ -470,6 +471,7 @@ def _main(argv):
                 again=args.again,
                 force=getattr(args, "force", False),
                 resume=getattr(args, "resume", False),
+                wait_lock=getattr(args, "wait", False),
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)

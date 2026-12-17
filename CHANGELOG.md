@@ -8,6 +8,7 @@ change behaviour.
 
 ### Added
 
+- `rh review --wait` waits for a review already running in the same repo to end, then starts, instead of exiting 3; when the lock outlasts the stale-lock age it exits 3 after one full wait; the refusal names the flag (#280).
 - `rh review --resume` finishes the newest incomplete questions-mode review
   of the same range and head. It runs only the probe questions that were
   skipped, failed or unparsed, keeps everything the first run settled, and
