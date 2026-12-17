@@ -2095,8 +2095,9 @@ def _ensure_head_fresh(root, head):
 
 def _refuse_missing_commit(root, head):
     """Exit 2 with a plain message when ``--head`` is a commit id the
-    clone does not have (#283), instead of git's "ambiguous argument"
-    text. Names, refs and ``None`` are left to the other checks."""
+    clone does not have (#283) or that fits several commits or tags
+    (#316), instead of git's "ambiguous argument" text. Names, refs and
+    ``None`` are left to the other checks."""
     from . import gitutil
 
     if head is None:
