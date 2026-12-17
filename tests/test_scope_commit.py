@@ -10,6 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from radarhound import gitutil
 from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _chdir_init, _commit, _git, _make_repo
 
@@ -215,6 +216,33 @@ class ScopeCommitTest(unittest.TestCase):
                       "hold although it is not shallow; run git fsck",
                       err.getvalue())
         self.assertNotIn("git fetch --deepen=1", err.getvalue())
+
+    def test_an_unknown_shallow_state_names_both_fixes(self):
+        _commit(self.repo, "f.py", "f = 1\n")
+        parent = _git(self.repo, "rev-parse", "HEAD^").strip()
+        loose = Path(self.repo) / ".git" / "objects" / parent[:2] / parent[2:]
+        loose.chmod(0o600)
+        loose.unlink()
+        real_run = gitutil.run
+        for answer in (gitutil.GitError("unknown option"),
+                       "--is-shallow-repository\n"):
+
+            def run(args, cwd=None, **kwargs):
+                if "--is-shallow-repository" not in args:
+                    return real_run(args, cwd=cwd, **kwargs)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            err = io.StringIO()
+            with self.subTest(answer=answer), redirect_stderr(err), \
+                    mock.patch.object(gitutil, "run", run):
+                with self.assertRaises(SystemExit) as ctx:
+                    review_mod._commit_parent(str(self.repo), "HEAD")
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("git fetch --deepen=1 if it is shallow, else "
+                              "git fsck", err.getvalue())
+                self.assertNotIn("not shallow", err.getvalue())
 
     def test_a_mistyped_head_in_a_shallow_clone_is_named(self):
         _commit(self.repo, "f.py", "f = 1\n")

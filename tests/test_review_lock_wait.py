@@ -164,20 +164,39 @@ class ReviewLockWaitTest(unittest.TestCase):
                 self.assertIsNone(result)
                 self.assertEqual(calls, [])
 
-    def test_a_start_later_than_the_lock_file_is_not_believed(self):
+    def test_a_start_in_the_future_is_not_believed(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock_path = Path(tmp) / "review.lock"
             lock_path.write_text("{}", encoding="utf-8")
             os.utime(str(lock_path), (5000.0, 5000.0))
+            # 6000.0 is now; a start after the file's time is believed.
             for started, since in ((5000.0 * 1000, 5000.0), (4000.0, 4000.0),
+                                   (5500.0, 5500.0), (6001.0, 5000.0),
                                    (-1.0, 5000.0), (None, 5000.0)):
                 with self.subTest(started=started):
                     self.assertEqual(review_mod._review_lock_since(
-                        lock_path, {"started": started}), since)
+                        lock_path, {"started": started}, 6000.0), since)
             lock_path.unlink()
             self.assertEqual(review_mod._review_lock_since(
-                lock_path, {"started": 4000.0}), 4000.0)
-            self.assertEqual(review_mod._review_lock_since(lock_path, {}), 0.0)
+                lock_path, {"started": 4000.0}, 6000.0), 4000.0)
+            self.assertEqual(
+                review_mod._review_lock_since(lock_path, {}, 6000.0), 0.0)
+
+    def test_a_live_lock_with_an_old_file_time_is_waited_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text(
+                json.dumps({"pid": 999999999, "started": 20000.0}) + "\n",
+                encoding="utf-8")
+            # A share whose clock is five hours slow.
+            os.utime(str(lock_path), (2000.0, 2000.0))
+            calls = []
+            result = review_mod._wait_for_review_lock(
+                lock_path, 600, sleep=calls.append,
+                clock=iter([20010.0, 20010.0, 20700.0]).__next__,
+                err=io.StringIO())
+            self.assertEqual(len(calls), 1)
+            self.assertIsNone(result)
 
     def test_the_refusal_dates_a_lock_without_a_start_by_its_file(self):
         tmp = tempfile.mkdtemp()

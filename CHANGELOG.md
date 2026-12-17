@@ -56,10 +56,9 @@ change behaviour.
 - A short commit id that fits several commits, or a commit and a tag, is
   called ambiguous by `review --head`, instead of "not in this clone"
   (#316).
-- A review lock whose start time is missing, unusable or later than the
-  lock file is judged and shown by the lock file's own time, so an old
-  one is replaced and `--wait` no longer waits its full limit behind it
-  (#316).
+- A review lock whose start time is missing, unusable or in the future is
+  judged and shown by the lock file's own time, so an old one is replaced
+  and `--wait` no longer waits its full limit behind it (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).

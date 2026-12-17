@@ -227,21 +227,23 @@ def _lock_holder_dead(data):
     return _pid_running(data.get("pid")) is False
 
 
-def _review_lock_since(lock_path, data):
+def _review_lock_since(lock_path, data, now):
     """Epoch seconds the lock was taken: its ``started``, or the lock
     file's own time when that is missing, no usable number or later than
-    the file (#316); 0.0 when neither can be read."""
+    ``now`` (#316); 0.0 when neither can be read. A usable start wins over
+    the file's time, which a share with a slow clock can set hours back."""
     try:
         since = float((data or {}).get("started", 0) or 0)
     except (TypeError, ValueError, OverflowError):
         since = 0.0
     if not math.isfinite(since) or since < 0:
         since = 0.0
+    if 0 < since <= now:
+        return since
     try:
-        written = lock_path.stat().st_mtime
+        return lock_path.stat().st_mtime
     except OSError:
         return since
-    return min(since, written) if since else written
 
 
 def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
@@ -259,7 +261,7 @@ def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
         data, readable = _read_review_lock_info(lock_path)
         if readable and _lock_holder_dead(data):
             return None
-        since = _review_lock_since(lock_path, data)
+        since = _review_lock_since(lock_path, data, now)
         if since and now - since > limit_s:
             return None
         if now - start >= limit_s:
@@ -3537,16 +3539,19 @@ def _commit_parent(root, head_ref):
             try:
                 shallow = gitutil.run(
                     ["rev-parse", "--is-shallow-repository"],
-                    cwd=root).strip() == "true"
+                    cwd=root).strip()
             except gitutil.GitError:
-                shallow = False
+                shallow = ""
+            # An old git echoes the option back: then nobody knows.
             print("radarhound: --scope commit needs the parent of %s, "
-                  "which this %s" % (
-                      head_ref,
-                      "shallow clone does not hold; run "
-                      "git fetch --deepen=1 first" if shallow else
-                      "clone does not hold although it is not shallow; "
-                      "run git fsck to see what is missing"),
+                  "which this %s" % (head_ref, {
+                      "true": "shallow clone does not hold; run "
+                              "git fetch --deepen=1 first",
+                      "false": "clone does not hold although it is not "
+                               "shallow; run git fsck to see what is missing",
+                  }.get(shallow, "clone does not hold; run "
+                                 "git fetch --deepen=1 if it is shallow, "
+                                 "else git fsck to see what is missing")),
                   file=sys.stderr)
             raise SystemExit(2)
         print("radarhound: --scope commit needs a head commit with a "
@@ -4798,7 +4803,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
         data, readable = _read_review_lock_info(lock_path)
         stale = False
         dead = readable and _lock_holder_dead(data)
-        _since = _review_lock_since(lock_path, data)
+        _since = _review_lock_since(lock_path, data, time.time())
         if dead:
             stale = True
         elif _since and (time.time() - _since) > limit_s:
@@ -4854,7 +4859,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
-                _started2 = _review_lock_since(lock_path, data2)
+                _started2 = _review_lock_since(lock_path, data2, time.time())
                 _when2 = "%s, %s" % (_review_lock_hhmm(_started2),
                                      _review_lock_age(_started2))
                 _holder2 = _review_lock_holder(data2)
