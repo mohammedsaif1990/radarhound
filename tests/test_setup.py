@@ -126,6 +126,18 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Engine check skipped", out)
         self.assertIn("rh-review", out)
 
+    def test_a_locked_config_is_named_and_setup_goes_on(self):
+        with mock.patch("radarhound.config.set_value",
+                        side_effect=PermissionError("locked")):
+            code, out = self._run(agent="claude-code", yes=True, canary=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn("another program holds .radarhound/config.toml open",
+                      out)
+        self.assertIn("rh config set target_branch trunk", out)
+        self.assertNotIn("Target branch: trunk (found in git)", out)
+        self.assertTrue((self.root / ".claude" / "skills" / "radarhound"
+                         / "SKILL.md").is_file())
+
     def _run_with_canary(self, hunt_engines, failing):
         code, _out = self._run(agent="claude-code", yes=True, canary=False)
         self.assertEqual(code, 0)

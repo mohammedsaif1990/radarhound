@@ -53,6 +53,10 @@ change behaviour.
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).
+- That note no longer shows when a tag has the same name as the --base
+  ref, because git reads the tag (#316).
+- `rh setup` names a config.toml another program holds open and goes on
+  with the other steps, instead of stopping with a traceback (#316).
 - `review --head <commit>` with a commit the clone does not have says
   the commit is not in this clone and to fetch or push it, instead of
   git's raw "ambiguous argument" error (#283).
