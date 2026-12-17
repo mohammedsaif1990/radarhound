@@ -3693,23 +3693,16 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).
             _head_fetched = _ensure_head_fresh(root, head)
-<<<<<<< HEAD
+            if head is None:
+                _behind_note = _warn_if_checkout_behind(root)
+                if _behind_note:
+                    _ref_notes.append(_behind_note)
             _upstream_base = None
             if _scope_choice_str != "commit":
                 _upstream_base = _ensure_base_fresh(
                     root, _base_for_fetch, False,
                     head=head if head is not None else "HEAD",
                     follow_upstream=base is None)
-=======
-            if head is None:
-                _behind_note = _warn_if_checkout_behind(root)
-                if _behind_note:
-                    _ref_notes.append(_behind_note)
-            _upstream_base = _ensure_base_fresh(
-                root, _base_for_fetch, False,
-                head=head if head is not None else "HEAD",
-                follow_upstream=base is None)
->>>>>>> a68e2f9 (fix(review): warn when the checkout is behind its upstream (#295))
             if _upstream_base is not None:
                 _ref_notes.append(
                     "base %s is behind %s with no commits of its own; "
