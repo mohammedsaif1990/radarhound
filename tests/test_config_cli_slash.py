@@ -159,6 +159,32 @@ class SetValueTest(unittest.TestCase):
             config_mod.set_value(self.tmp, "router", "zzz")
         self.assertEqual(path.read_bytes(), old_bytes)
 
+    def test_a_failed_load_says_whether_the_old_file_is_back(self):
+        for error in (SystemExit(2), RuntimeError("bad")):
+            with self.subTest(error=error):
+                _write_config(self.tmp, self._fixture())
+                path = self.tmp / ".radarhound" / "config.toml"
+                before = path.read_bytes()
+                with mock.patch.object(config_mod, "load", side_effect=error):
+                    with self.assertRaises(ValueError) as ctx:
+                        config_mod.set_value(self.tmp, "report_mode", "scout")
+                    self.assertEqual(
+                        str(ctx.exception),
+                        "config would not load after setting report_mode; "
+                        "restored")
+                    self.assertEqual(path.read_bytes(), before)
+                    with mock.patch.object(Path, "write_bytes",
+                                           side_effect=OSError("disk full")):
+                        with self.assertRaises(ValueError) as ctx:
+                            config_mod.set_value(
+                                self.tmp, "report_mode", "scout")
+                self.assertEqual(
+                    str(ctx.exception),
+                    "config would not load after setting report_mode, and "
+                    "the old file could not be put back (disk full); fix or "
+                    "remove that line in .radarhound/config.toml")
+                self.assertNotEqual(path.read_bytes(), before)
+
     def test_missing_file(self):
         with self.assertRaises(ValueError) as raised:
             config_mod.set_value(self.tmp, "report_mode", "scout")

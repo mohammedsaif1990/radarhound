@@ -57,3 +57,13 @@ def run(args, cwd=None, env=None, timeout=None):
             returncode=completed.returncode,
         )
     return completed.stdout
+
+
+def checked_out_branch(cwd):
+    """The name of the branch checked out in ``cwd``; raises
+    :class:`GitError` when the checkout is detached. Git's ``--short``
+    name is ``heads/<name>`` when a tag has the same name (#316), so the
+    full ref is read and its ``refs/heads/`` removed."""
+    ref = run(["symbolic-ref", "-q", "HEAD"], cwd=str(cwd)).strip()
+    prefix = "refs/heads/"
+    return ref[len(prefix):] if ref.startswith(prefix) else ref

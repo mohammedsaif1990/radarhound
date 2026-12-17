@@ -107,10 +107,7 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
         finally:
             os.close(fd)
         try:
-            current = gitutil.run(
-                ["symbolic-ref", "-q", "--short", "HEAD"],
-                cwd=str(root),
-            ).strip()
+            current = gitutil.checked_out_branch(root)
         except Exception:
             current = ""
         if current == branch:

@@ -169,16 +169,21 @@ class ReviewLockWaitTest(unittest.TestCase):
             lock_path = Path(tmp) / "review.lock"
             lock_path.write_text("{}", encoding="utf-8")
             os.utime(str(lock_path), (5000.0, 5000.0))
-            # 6000.0 is now; a start after the file's time is believed.
+            # 6000.0 is now; a start after the file's time is believed, and
+            # so is one up to a minute ahead (another machine's clock).
             for started, since in ((5000.0 * 1000, 5000.0), (4000.0, 4000.0),
-                                   (5500.0, 5500.0), (6001.0, 5000.0),
-                                   (-1.0, 5000.0), (None, 5000.0)):
+                                   (5500.0, 5500.0), (6060.0, 6060.0),
+                                   (6061.0, 5000.0), (-1.0, 5000.0),
+                                   (None, 5000.0)):
                 with self.subTest(started=started):
                     self.assertEqual(review_mod._review_lock_since(
                         lock_path, {"started": started}, 6000.0), since)
             lock_path.unlink()
             self.assertEqual(review_mod._review_lock_since(
                 lock_path, {"started": 4000.0}, 6000.0), 4000.0)
+            # No file to ask: a future start is all there is.
+            self.assertEqual(review_mod._review_lock_since(
+                lock_path, {"started": 9000.0}, 6000.0), 9000.0)
             self.assertEqual(
                 review_mod._review_lock_since(lock_path, {}, 6000.0), 0.0)
 
@@ -197,6 +202,30 @@ class ReviewLockWaitTest(unittest.TestCase):
                 err=io.StringIO())
             self.assertEqual(len(calls), 1)
             self.assertIsNone(result)
+
+    def test_a_recent_start_with_an_old_file_time_is_not_replaced(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        (root / ".radarhound").mkdir()
+        lock_path = root / ".radarhound" / "review.lock"
+        # The holder's clock is 20 seconds ahead, the share's a month behind.
+        text = json.dumps({"pid": 999999999, "started": time.time() + 20})
+        lock_path.write_text(text, encoding="utf-8")
+        old = time.time() - 30 * 86400
+        os.utime(str(lock_path), (old, old))
+        err = io.StringIO()
+        with mock.patch.object(review_mod, "_preload_modules", lambda: None), \
+                mock.patch.object(review_mod, "_run_review_impl",
+                                  return_value={"id": "x"}), \
+                mock.patch("radarhound.project.find_root",
+                           return_value=root), redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod.run_review(repo=tmp, base="main", head="feat",
+                                      no_fetch=True)
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertNotIn("replacing a stale review lock", err.getvalue())
+        self.assertEqual(lock_path.read_text(encoding="utf-8"), text)
 
     def test_the_refusal_dates_a_lock_without_a_start_by_its_file(self):
         tmp = tempfile.mkdtemp()

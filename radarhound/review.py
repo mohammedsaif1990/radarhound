@@ -227,18 +227,23 @@ def _lock_holder_dead(data):
     return _pid_running(data.get("pid")) is False
 
 
+_LOCK_CLOCK_SKEW_S = 60.0
+
+
 def _review_lock_since(lock_path, data, now):
     """Epoch seconds the lock was taken: its ``started``, or the lock
-    file's own time when that is missing, no usable number or later than
-    ``now`` (#316); 0.0 when neither can be read. A usable start wins over
-    the file's time, which a share with a slow clock can set hours back."""
+    file's own time when that is missing, no usable number or more than a
+    minute later than ``now`` (#316); 0.0 when neither can be read. A
+    usable start wins over the file's time, which a share with a slow
+    clock can set hours back; the minute covers a holder on another
+    machine whose clock runs a little ahead."""
     try:
         since = float((data or {}).get("started", 0) or 0)
     except (TypeError, ValueError, OverflowError):
         since = 0.0
     if not math.isfinite(since) or since < 0:
         since = 0.0
-    if 0 < since <= now:
+    if 0 < since <= now + _LOCK_CLOCK_SKEW_S:
         return since
     try:
         return lock_path.stat().st_mtime
@@ -2006,8 +2011,7 @@ def _move_base_hint(root, base, upstream, ahead):
             name = name[len(prefix):]
             break
     try:
-        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
-                              cwd=str(root)).strip()
+        current = gitutil.checked_out_branch(root)
     except gitutil.GitError:
         current = ""
     if current == name:
@@ -2146,8 +2150,7 @@ def _warn_if_checkout_behind(root):
     from . import gitutil
 
     try:
-        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
-                              cwd=str(root)).strip()
+        current = gitutil.checked_out_branch(root)
     except gitutil.GitError:
         return None
     if not current:
@@ -2240,8 +2243,7 @@ def _refuse_branch_not_checked_out(root, branch, head):
               "or leave --branch out", file=sys.stderr)
         raise SystemExit(2)
     try:
-        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
-                              cwd=str(root)).strip()
+        current = gitutil.checked_out_branch(root)
     except gitutil.GitError:
         current = ""
     try:
@@ -2580,8 +2582,7 @@ def _update_hint(checkout, branch, up_remote, up_branch):
     from . import gitutil
 
     try:
-        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
-                              cwd=str(checkout)).strip()
+        current = gitutil.checked_out_branch(checkout)
     except gitutil.GitError:
         current = ""
     if current == branch:

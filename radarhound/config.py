@@ -1199,18 +1199,14 @@ def set_value(root, key, value):
                 pass
     try:
         load(root)
-    except SystemExit:
+    except (SystemExit, Exception):
         try:
             path.write_bytes(old_bytes)
-        except OSError:
-            pass
-        raise ValueError(
-            "config would not load after setting %s; restored" % key)
-    except Exception:
-        try:
-            path.write_bytes(old_bytes)
-        except OSError:
-            pass
+        except OSError as exc:
+            raise ValueError(
+                "config would not load after setting %s, and the old file "
+                "could not be put back (%s); fix or remove that line in "
+                ".radarhound/config.toml" % (key, exc))
         raise ValueError(
             "config would not load after setting %s; restored" % key)
     return path
