@@ -228,6 +228,19 @@ class GroupHuntB9hTest(unittest.TestCase):
         self.assertTrue(claims[2]["answered"])
         self.assertEqual(claims[2]["findings"], 1)
 
+    def test_grouped_no_defect_names_unread(self):
+        line = json.loads(_no_defect_line(1, why="handled one"))
+        line["unread"] = ["/x/y.sh"]
+        answer = "\n".join([
+            json.dumps(line),
+            _finding_line(claim=2, title="t2"),
+            _done_line(),
+        ])
+        chunks, _engine = self._run_probe(answer, claim_count=2)
+        self.assertEqual(
+            dict(chunks[0].hunt or {})["claims"][1]["no_defect_why"],
+            "handled one (could not read /x/y.sh)")
+
     def test_missing_claim_counts_for_none(self):
         from radarhound.passes import hunt as hunt_mod
         tmp = Path(tempfile.mkdtemp(prefix="rh-test-b9h-noclaim-")).resolve()
