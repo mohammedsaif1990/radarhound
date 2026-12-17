@@ -954,11 +954,131 @@ def _cite_path(text):
     return path
 
 
+_CITE_PATH = r"(?:[\w.-]+[/\\])*[\w.-]+\.[A-Za-z0-9]{1,10}"
+# A line cite in words (#325): "line 12", "lines 12-15", with the file
+# before ("app.py, lines 12-15") or after ("line 12 of app.py"), or none.
+_PROSE_CITE_RE = re.compile(
+    r"(?:(?<![\w/.\\-])(?P<before>" + _CITE_PATH + r")`?"
+    r"(?:,|:|\s+at|\s+on)?\s+)?"
+    r"(?P<other>\b(?:old|base|diff|removed|deleted)\s+)?"
+    r"\blines?\s+(?P<first>\d+)"
+    r"(?:\s*(?:-|\u2013|to\b|through\b)\s*(?P<last>\d+))?"
+    r"(?!\w|\.\d)"
+    r"(?:\s+(?:of|in)\s+(?:(?P<outside>the\s+(?:old|base|diff)\b)"
+    r"|`?(?P<after>" + _CITE_PATH + r")))?", re.IGNORECASE)
+_NAMED_RE = re.compile(r"[\w.-]+(?:[/\\][\w.-]+)*")
+
+
+class _CiteReader:
+    """Which file a cite in a finding's text means, in one snapshot."""
+
+    def __init__(self, root, line_count):
+        self.root = root
+        self.line_count = line_count
+        self._names = None
+        self._stems = {}
+
+    def names(self):
+        """``{file name: [paths]}`` of the tree, walked once. A symlink is
+        not a second file of that name."""
+        if self._names is None:
+            self._names = {}
+            for top, dirs, names in os.walk(self.root):
+                dirs[:] = [x for x in dirs if x != ".git"
+                           and not os.path.islink(os.path.join(top, x))]
+                rel = os.path.relpath(top, self.root).replace(os.sep, "/")
+                for entry in names:
+                    if os.path.islink(os.path.join(top, entry)):
+                        continue
+                    path = entry if rel == "." else "%s/%s" % (rel, entry)
+                    self._names.setdefault(entry, []).append(path)
+                    self._stems.setdefault(entry.partition(".")[0],
+                                           []).append(path)
+        return self._names
+
+    def resolve(self, path, own):
+        """A path as written: a bare name is the finding's own file, else
+        the only file of that name in the tree, else None (#150)."""
+        path = _cite_path(path)
+        if "/" in path:
+            return path
+        if path == own.rsplit("/", 1)[-1]:
+            return own
+        found = self.names().get(path) or []
+        return found[0] if len(found) == 1 else None
+
+    def _may_mean_another(self, context, own, number):
+        """Whether ``context`` names a file other than ``own`` that has
+        line ``number``, or a source file the tree does not have."""
+        names = self.names()
+        own_name = own.rsplit("/", 1)[-1]
+        kinds = {name.rsplit(".", 1)[-1] for name in names if "." in name}
+        for match in _NAMED_RE.finditer(context):
+            name = _cite_path(match.group(0).rstrip(".")).rsplit("/", 1)[-1]
+            stem, dot, kind = name.partition(".")
+            if not dot or not stem or name == own_name:
+                continue
+            found = names.get(name)
+            if not found:
+                if kind in kinds:
+                    return True
+                # `module.function` names module's file too.
+                found = self._stems.get(stem) or []
+            if any((self.line_count(path) or 0) >= number
+                   for path in found if path != own):
+                return True
+        return False
+
+    def prose(self, text, own, context):
+        """The cites in words of ``text``: ``[(match, path, first,
+        last)]``, ``last`` None for one line. One with no file is the
+        finding's own file, unless ``context`` (the finding's texts) names
+        another file it may mean (#325). "old line 6" and "line 6 of the
+        diff" are not lines of the file."""
+        out = []
+        for match in _PROSE_CITE_RE.finditer(text):
+            if match.group("other") or match.group("outside"):
+                continue
+            first = int(match.group("first"))
+            last = int(match.group("last")) if match.group("last") else None
+            written = match.group("after") or match.group("before")
+            if written:
+                path = self.resolve(written, own)
+            elif own and not self._may_mean_another(context, own,
+                                                    max(first, last or 0)):
+                path = own
+            else:
+                path = None
+            if path:
+                out.append((match, path, first, last))
+        return out
+
+    def cites(self, text, own, context):
+        """Every ``(path, line)`` that ``text`` cites, in any form."""
+        out = []
+        for match in _CITE_RE.finditer(text):
+            path = self.resolve(match.group(1), own)
+            if path is not None:
+                out.extend((path, int(number)) for number in match.group(2, 3)
+                           if number)
+        for _match, path, first, last in self.prose(text, own, context):
+            out.extend((path, number) for number in (first, last)
+                       if number is not None)
+        return out
+
+
+def _cite_context(finding):
+    """The texts that say which file a cite with no file means (#325)."""
+    return " ".join(str(finding.get(key) or "")
+                    for key in ("title", "body", "why_call"))
+
+
 def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
-    """Give each finding ``bad_cites``: every ``path:line`` it cites (its
-    location, evidence, body, reason) whose line is past the end of that
-    file in the reviewed tree, as ``"path:N (the file has M lines)"``
-    (#59). The trigger is not read: its scenarios are often made up. A
+    """Give each finding ``bad_cites``: every line it cites (its location,
+    evidence, body, reason), as ``path:line`` or in words ("lines 5-9 of
+    app.py", #325), that is past the end of that file in the reviewed
+    tree, as ``"path:N (the file has M lines)"`` (#59).
+    The trigger is not read: its scenarios are often made up. A
     path that is not a regular file inside the tree (``..``, a symlink, a
     URL) is left alone. A bare file name is the finding's own file, or
     the one file of that name in the tree (#150); a name two files share
@@ -993,28 +1113,7 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
                 counts[path] = None
         return counts[path]
 
-    by_name = {}
-    walked = []
-
-    def resolve_bare(name, own_file):
-        """A bare ``name``: the finding's own file, else the only file of
-        that name in the tree, else None (#150)."""
-        if name == own_file.rsplit("/", 1)[-1]:
-            return own_file
-        if not walked:
-            walked.append(True)
-            for top, dirs, names in os.walk(root):
-                dirs[:] = [x for x in dirs if x != ".git"
-                           and not os.path.islink(os.path.join(top, x))]
-                rel = os.path.relpath(top, root).replace(os.sep, "/")
-                for entry in names:
-                    # A symlink is not a second file of that name.
-                    if os.path.islink(os.path.join(top, entry)):
-                        continue
-                    by_name.setdefault(entry, []).append(
-                        entry if rel == "." else "%s/%s" % (rel, entry))
-        found = by_name.get(name) or []
-        return found[0] if len(found) == 1 else None
+    reader = _CiteReader(root, line_count)
 
     flagged = 0
     for finding in findings or []:
@@ -1038,16 +1137,9 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
         for key in ("body", "why_call"):
             if finding.get(key):
                 texts.append(str(finding.get(key)))
+        context = _cite_context(finding)
         for text in texts:
-            for match in _CITE_RE.finditer(text):
-                path = _cite_path(match.group(1))
-                if "/" not in path:
-                    path = resolve_bare(path, file_path)
-                    if path is None:
-                        continue
-                cites.append((path, int(match.group(2))))
-                if match.group(3):
-                    cites.append((path, int(match.group(3))))
+            cites.extend(reader.cites(text, file_path, context))
         bad = []
         for path, number in cites:
             total = line_count(path)
@@ -1060,13 +1152,13 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
             finding["bad_cites"] = bad
             flagged += 1
             _drop_bad_evidence(finding, file_path, line_count,
-                               resolve_bare, added_by_path)
+                               reader, added_by_path)
         else:
             finding.pop("bad_cites", None)
     return flagged
 
 
-def _drop_bad_evidence(finding, file_path, line_count, resolve_bare,
+def _drop_bad_evidence(finding, file_path, line_count, reader,
                        added_by_path=None):
     """Act on cites past the end of their file (#105): an Evidence entry
     that cites one is removed (listed in ``evidence_dropped``), and a
@@ -1080,19 +1172,10 @@ def _drop_bad_evidence(finding, file_path, line_count, resolve_bare,
     evidence = finding.get("evidence")
     if isinstance(evidence, list):
         kept, dropped = [], []
+        context = _cite_context(finding)
         for item in evidence:
-            bad_here = False
-            for match in _CITE_RE.finditer(str(item)):
-                path = _cite_path(match.group(1))
-                if "/" not in path:
-                    path = resolve_bare(path, file_path)
-                    if path is None:
-                        continue
-                numbers = [int(match.group(2))]
-                if match.group(3):
-                    numbers.append(int(match.group(3)))
-                if any(past_end(path, n) for n in numbers):
-                    bad_here = True
+            bad_here = any(past_end(path, number) for path, number
+                           in reader.cites(str(item), file_path, context))
             (dropped if bad_here else kept).append(item)
         if dropped:
             finding["evidence"] = kept
@@ -1380,7 +1463,9 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
     67-line file when it means line 50. A cite past the end of its file is
     looked up in that chunk's diff text (and in the file's own diff); it
     is rewritten only when every such cite of the finding lands on a line
-    of that same file there. The rewrites are listed in
+    of that same file there. A cite in words ("lines 574-576") moves with
+    them, or alone when it is itself past the end (#325).
+    The rewrites are listed in
     ``cites_relocated``. Returns the number of findings changed."""
     counts = {}
 
@@ -1390,6 +1475,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             counts[path] = len(lines) if lines else None
         return counts[path]
 
+    reader = _CiteReader(str(snapshot_dir), line_count)
     maps = {}
 
     def position_maps(finding):
@@ -1461,7 +1547,15 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         past = sorted((path, number) for path, number in cites
                       if line_count(path) is not None
                       and number > line_count(path))
-        if not past and not _quoted_code(finding):
+        # Cites in words (#325). The trigger's are often made up.
+        context = _cite_context(finding)
+        prose = {text: reader.prose(text, own, context) for text in
+                 (texts[:-1] if finding.get("trigger") else texts)}
+        worded = [(path, first, last or first) for found in prose.values()
+                  for _match, path, first, last in found]
+        strays = [cite for cite in worded
+                  if max(cite[1:]) > (line_count(cite[0]) or max(cite[1:]))]
+        if not past and not strays and not _quoted_code(finding):
             continue
 
         def attempt(maps_pair, wanted):
@@ -1507,7 +1601,9 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         mapping = None
         if past:
             for maps_pair in position_maps(finding):
-                for wanted in (everything, past):
+                for wanted in (sorted(cites.union(
+                        (path, number) for path, *ends in worded
+                        for number in ends)), everything, past):
                     tried = attempt(maps_pair, wanted)
                     if tried and ordered(tried):
                         mapping = tried
@@ -1541,6 +1637,14 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                                           quoted)):
                     mapping = tried
                     break
+        # A cite in words past the end moves by itself: one that cannot be
+        # mapped does not hold back the others (#325).
+        for path, first, last in strays:
+            for maps_pair in position_maps(finding):
+                tried = attempt(maps_pair, [(path, first), (path, last)])
+                if tried and tried[(path, first)] <= tried[(path, last)]:
+                    mapping = {**tried, **(mapping or {})}
+                    break
         if not mapping:
             continue
         for key in ("line_start", "line_end"):
@@ -1552,6 +1656,17 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                 finding[key] = mapping[(own, number)]
 
         def fix(text):
+            # Last to first, so the spans before stay right.
+            for match, path, first, last in reversed(prose.get(text) or []):
+                new = [mapping.get((path, first)),
+                       mapping.get((path, last or first))]
+                if not all(new) or new[0] > new[1]:
+                    continue
+                for name, number in (("last", new[1]), ("first", new[0])):
+                    if match.group(name):
+                        text = "%s%d%s" % (text[:match.start(name)], number,
+                                           text[match.end(name):])
+
             def repl(match):
                 path = _cite_path(match.group(1))
                 if "/" not in path and path == own.rsplit("/", 1)[-1]:

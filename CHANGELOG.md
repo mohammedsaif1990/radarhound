@@ -30,6 +30,11 @@ change behaviour.
 
 ### Fixed
 
+- A line cite in words ("lines 574-576", "line 87 of lib.py") is checked
+  against the length of the file like `path:line`. One that is a position
+  in the diff is mapped back to the line of the file, and one past the
+  end gets the "Check the citation" mark, in the body, the reason and the
+  evidence (#325).
 - A run stops after two engine calls in a row each spend 30 seconds or
   more and fail on a DNS or connection error, and the INCOMPLETE banner
   says "last: network error", instead of spending the full timeout on
