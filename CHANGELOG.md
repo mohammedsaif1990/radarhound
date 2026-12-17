@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- The refusal for a missing canary names the directory it looked in,
+  says canary results are kept per directory, and names another
+  worktree of the repository that has a passing one, so a review in a
+  new worktree says what to do (#302).
 - An incomplete review no longer counts as the branch's last review, so
   running `rh review` again after the "run the review again" banner
   reviews the head instead of exiting 4 "no new commits" (#321).

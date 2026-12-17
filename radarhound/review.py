@@ -859,7 +859,37 @@ def _engines_without_canary(cfg, entries):
     return missing
 
 
-def _pick_hunt_engine(cfg, entries, injected):
+def _canary_dir_note(root, tried):
+    """Where the canary results were looked for, and another worktree of
+    this repository that has a passing one (#302). Canary results are
+    kept per directory, so a new worktree starts with none."""
+    from . import canary as canary_mod
+    from . import gitutil
+    from .engines import mask_home
+
+    if root is None:
+        return ""
+    note = (" in %s (canary results are kept per directory, in "
+            ".radarhound/canary.json" % mask_home(str(root)))
+    try:
+        listing = gitutil.run(["worktree", "list", "--porcelain"],
+                              cwd=str(root))
+    except gitutil.GitError:
+        return note + ")"
+    here = os.path.normcase(os.path.realpath(str(root)))
+    for line in listing.splitlines():
+        if not line.startswith("worktree "):
+            continue
+        other = line[len("worktree "):].strip()
+        if os.path.normcase(os.path.realpath(other)) == here:
+            continue
+        found = canary_mod.read_canary(other)
+        if any(canary_mod.canary_passes(found.get(name)) for name in tried):
+            return note + "; %s has a passing one)" % mask_home(other)
+    return note + ")"
+
+
+def _pick_hunt_engine(cfg, entries, injected, root=None):
     """First hunt engine usable tools-on with a passing canary."""
     usable, tried = _resolve_hunt_engines(cfg, entries)
     if usable:
@@ -867,10 +897,11 @@ def _pick_hunt_engine(cfg, entries, injected):
     if tried:
         missing = _engines_without_canary(cfg, entries) or list(tried)
         _fail(
-            "no hunt engine with a passing canary (tried: %s); run "
+            "no hunt engine with a passing canary (tried: %s)%s; run "
             "`rh canary %s` first: it checks every engine this config "
             "uses that has not passed yet"
-            % (", ".join(tried), " ".join(missing))
+            % (", ".join(tried), _canary_dir_note(root, tried),
+               " ".join(missing))
         )
     _fail("no hunt engines configured; set hunt_engines")
 
@@ -3079,7 +3110,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     entries = canary_mod.read_canary(root)
     usable_hunt, _tried = _resolve_hunt_engines(cfg, entries)
     if not usable_hunt:
-        _pick_hunt_engine(cfg, entries, engines)
+        _pick_hunt_engine(cfg, entries, engines, root)
         usable_hunt = []
     hunt_name = usable_hunt[0]
     verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
@@ -4134,7 +4165,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     entries = canary_mod.read_canary(root)
     usable_hunt, _tried = _resolve_hunt_engines(cfg, entries)
     if not usable_hunt:
-        _pick_hunt_engine(cfg, entries, engines)
+        _pick_hunt_engine(cfg, entries, engines, root)
         usable_hunt = []
     hunt_name = usable_hunt[0]
     verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
@@ -5014,7 +5045,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
     entries = canary_mod.read_canary(root)
     usable_hunt, _tried = _resolve_hunt_engines(cfg, entries)
     if not usable_hunt:
-        _pick_hunt_engine(cfg, entries, engines)
+        _pick_hunt_engine(cfg, entries, engines, root)
     hunt_name = usable_hunt[0]
     verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
     hunt_engine = _build_engine(cfg, hunt_name, engines)
