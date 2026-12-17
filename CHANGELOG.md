@@ -41,6 +41,11 @@ change behaviour.
   cuts off count once, so the fallback engine still gets its try, and a
   one-line answer about the code that only quotes a connection error is
   no longer taken for one (#316).
+- A failing engine stops more of the work it would waste: the verify
+  step no longer starts the batches still waiting, `rh learn` leaves the
+  batches after `engine_fail_streak` failed calls in a row for the next
+  run and says how many, and `rh eval` follows `engine_fail_streak` too
+  (#316).
 - The refusal for a missing canary names the directory it looked in,
   says canary results are kept per directory, and names another
   worktree of the repository that has a passing one, so a review in a

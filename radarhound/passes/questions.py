@@ -8,6 +8,7 @@ access.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 SIBLING_GUARDS_PER_CHUNK = 3
@@ -1859,6 +1860,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     _parallel_n = 1
                 from concurrent.futures import ThreadPoolExecutor as _SibPool
                 def _run_one(_job):
+                    _started = time.perf_counter()
                     try:
                         _res = ask_use_engine.run(
                             _job["task"], snapshot, _job["tools"],
@@ -1866,8 +1868,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                             "sibling-%d.md" % int(_job["gn"]))
                     except Exception as _exc:
                         _res = hunt_mod._failed_result(_exc)
-                    return _job["gn"], _res
+                    return _job["gn"], _res, _started
                 _sib_results = {}
+                _sib_started = {}
                 try:
                     _pool = _SibPool(max_workers=max(1, int(_parallel_n)))
                 except Exception:
@@ -1877,11 +1880,12 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                 for _job in list(_sibling_jobs)]
                     for _fut in _futures:
                         try:
-                            _gn_done, _res_done = _fut.result()
+                            _gn_done, _res_done, _begun = _fut.result()
                         except Exception:
                             continue
                         try:
                             _sib_results[int(_gn_done)] = _res_done
+                            _sib_started[int(_gn_done)] = _begun
                         except Exception:
                             continue
                 finally:
@@ -1956,7 +1960,8 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     try:
                         budget.note_outcome(
                             _sibling_rc, len(_sibling_answer),
-                            error=_why_sibling)
+                            error=_why_sibling, seconds=_sibling_seconds,
+                            started=_sib_started.get(_gn))
                     except Exception:
                         pass
                     sibling_records.append({
@@ -2123,6 +2128,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     triage_eng)
             except Exception:
                 triage_model, triage_effort = None, None
+            triage_started = time.perf_counter()
             try:
                 triage_result = triage_eng.run(
                     triage_task, snapshot, "none", triage_model,
@@ -2169,7 +2175,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 pass
             try:
                 budget.note_outcome(triage_rc, len(triage_answer),
-                                    error=_why_triage)
+                                    error=_why_triage,
+                                    seconds=triage_seconds,
+                                    started=triage_started)
             except Exception:
                 pass
             triage_records.append({

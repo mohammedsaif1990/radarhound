@@ -3,6 +3,7 @@
 import json
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -73,6 +74,58 @@ class VerifyRunTest(unittest.TestCase):
             budget, self.calls_file, "r1",
         )
         return engine, kept, refuted, records
+
+    def test_a_failing_engine_stops_the_batches_not_started(self):
+        self.cfg.parallel = 1
+        engine = FakeEngine(responses={"*": ""})
+        budget = budget_mod.Budget(40, 30, fail_streak_limit=2)
+        titles = ["M%d" % index for index in range(5)]
+        kept, refuted, records = verify_mod.run_verify(
+            [_finding("Major", title, 1) for title in titles], "deep",
+            engine, "fake", self.cfg, self.tmp, budget, self.calls_file,
+            "r1")
+        self.assertEqual(len(engine.calls), 2)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(budget.calls_made, 2)
+        self.assertEqual([item["title"] for item in kept], titles)
+        for item in kept[2:]:
+            self.assertIn("verify skipped: engine failing: 2 calls",
+                          item["unsure_why"])
+        self.assertIn("engine failing", budget.hit)
+
+    def test_an_early_answer_starts_the_next_batch_in_order(self):
+        # The first call ends last: only batch 3, which starts when
+        # batch 2 is in, lets it go on.
+        third = threading.Event()
+
+        def respond(task, workdir, tools, model, effort):
+            if "T1" in task:
+                self.assertTrue(third.wait(20))
+            elif "T3" in task:
+                third.set()
+            return _confirm_line(0)
+
+        noted = []
+
+        class Budget(budget_mod.Budget):
+            def note_outcome(self, rc, chars, **kwargs):
+                noted.append(kwargs)
+                super().note_outcome(rc, chars, **kwargs)
+
+        self.cfg.parallel = 2
+        kept, refuted, records = verify_mod.run_verify(
+            [_finding("Major", "T%d" % index, 1) for index in (1, 2, 3)],
+            "deep", FakeEngine(responses=respond), "fake", self.cfg,
+            self.tmp, Budget(40, 30), self.calls_file, "r1")
+        self.assertEqual([item["title"] for item in kept],
+                         ["T1", "T2", "T3"])
+        self.assertEqual([item["verdict"] for item in kept],
+                         ["CONFIRMED"] * 3)
+        self.assertEqual([item["batch"] for item in records], [1, 2, 3])
+        self.assertEqual(len(noted), 3)
+        for kwargs in noted:
+            self.assertIsNotNone(kwargs.get("seconds"))
+            self.assertIsNotNone(kwargs.get("started"))
 
     def test_deep_batches_minors_singles_for_critical_major(self):
         def respond(task, workdir, tools, model, effort):

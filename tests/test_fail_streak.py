@@ -115,6 +115,40 @@ class FailStreakEndToEndTest(unittest.TestCase):
         _git(repo, "commit", "-m", "head change")
         return repo
 
+    def test_an_eval_review_stops_after_the_streak(self):
+        from radarhound import canary as canary_mod
+        from radarhound.engines.fake import FakeEngine
+        from radarhound.review import run_eval_review
+
+        repo = self._repo()
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        base = _git(repo, "rev-parse", "main").strip()
+        head = _git(repo, "rev-parse", "feat").strip()
+        fake = FakeEngine(responses={"*": ""})
+        (repo / ".radarhound").mkdir(parents=True, exist_ok=True)
+        (repo / ".radarhound" / "canary.json").write_text(
+            json.dumps({"fake": {
+                "engine": "fake", "find": True, "write_blocked": True,
+                "shell_blocked": True, "effort_names": [],
+                "seconds": 0.1, "help_excerpt": "",
+                "ts": "2026-01-01T00:00:00+00:00",
+                "cmd_hash": canary_mod.engine_cmd_hash(fake)}}),
+            encoding="utf-8")
+        cfg = config_mod.default_config()
+        cfg.hunt_engines = ["fake"]
+        cfg.verify_engine = "fake"
+        cfg.hunt_mode = "sweep"
+        cfg.parallel = 1
+        cfg.engine_fail_streak = 3
+        cfg.chunk_diff_lines = 1
+        with redirect_stdout(io.StringIO()):
+            with redirect_stderr(io.StringIO()):
+                out = run_eval_review(str(repo), base, head, cfg,
+                                      engines={"fake": fake},
+                                      memory_lessons=[])
+        self.assertEqual(len(fake.calls), 3)
+        self.assertEqual(out["status"], "incomplete")
+
     def test_run_stops_scheduling_after_streak(self):
         from radarhound import canary as canary_mod
         from radarhound import engines as engines_mod

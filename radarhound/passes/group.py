@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 
@@ -213,6 +214,7 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
         model, effort = None, None
     task = build_group_task(items)
     error = None
+    call_started = time.perf_counter()
     try:
         result = engine.run(task, snapshot, "none", model, effort,
                             "group.md")
@@ -257,7 +259,8 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
             error=_why,
         )
         try:
-            budget.note_outcome(rc, len(text), error=_why)
+            budget.note_outcome(rc, len(text), error=_why,
+                                seconds=seconds, started=call_started)
         except Exception:
             pass
     except Exception:

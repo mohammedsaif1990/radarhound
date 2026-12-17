@@ -5085,6 +5085,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
     _eval_call, _eval_minute = _effective_budgets(cfg, scope)
     budget = budget_mod.Budget(
         _eval_call, _eval_minute, started,
+        fail_streak_limit=getattr(cfg, "engine_fail_streak", 6),
         overrun_grace_minutes=getattr(cfg, "overrun_grace_minutes", 5.0))
     entries = canary_mod.read_canary(root)
     usable_hunt, _tried = _resolve_hunt_engines(cfg, entries)
