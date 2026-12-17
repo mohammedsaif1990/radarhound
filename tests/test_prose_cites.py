@@ -39,6 +39,10 @@ class ProseCiteTest(unittest.TestCase):
             (self.tmp / path).write_text(
                 "".join("line %d%s" % (n, NL) for n in range(1, count + 1)),
                 encoding="utf-8")
+        # A file with no suffix and a second app.py, both long enough.
+        (self.tmp / "src" / "b").mkdir()
+        for path in ("Dockerfile", "src/b/app.py"):
+            (self.tmp / path).write_text("x" + NL * 600, encoding="utf-8")
 
     def flag(self, body, **extra):
         finding = {"severity": "Minor", "file": OWN, "line_start": 47,
@@ -80,9 +84,38 @@ class ProseCiteTest(unittest.TestCase):
                      "argparse.py raises it on line 574.",
                      "The change removed old line 90.",
                      "It is line 90 of the diff.",
+                     "It fails at line 90 of the CSV.",
+                     "See line 90 in the original file.",
+                     "`x.test.py` fails at line 90.",
+                     "See src/b/app.py. Line 90 drops it.",
+                     "Dockerfile copies it. Line 90 is too late.",
                      "Lines 47-50 are fine; it prints 574 lines."):
             finding = self.flag(body)
             self.assertNotIn("bad_cites", finding, body)
+
+    def test_code_names_do_not_hide_a_cite(self):
+        for body in ("`self.total` at line 90 is stale.",
+                     "It is set on line 90 in obj.method.",
+                     "`resp.py()` is read. Line 90 drops it.",
+                     "See line 90 of the file."):
+            finding = self.flag(body)
+            self.assertEqual(finding.get("bad_cites"), [_bad(OWN, 90)], body)
+            self.assertIn("`%s`" % _at(OWN, 90),
+                          output_mod.bad_cites_line(finding) or "", body)
+
+    def test_every_line_of_a_list_is_checked(self):
+        finding = self.flag("Lines 47, 90 and 95-99 drop it.")
+        self.assertEqual(finding.get("bad_cites"),
+                         [_bad(OWN, n) for n in (90, 95, 99)])
+        self.assertIn("`%s`" % _at(OWN, 90),
+                      output_mod.bad_cites_line(finding) or "")
+
+    def test_evidence_is_kept_when_its_own_cite_is_good(self):
+        items = ["big.py reads it. Line 574 is too late.",
+                 _at(OWN, 47) + " drops what line 100 set"]
+        finding = self.flag("Fine.", evidence=list(items))
+        self.assertEqual(finding["evidence"], items)
+        self.assertNotIn("evidence_dropped", finding)
 
     def relocate(self, finding):
         paths = ["src/big.py", OWN]
@@ -115,6 +148,22 @@ class ProseCiteTest(unittest.TestCase):
                          (47, 50))
         self.assertEqual(finding["evidence"], [_at(OWN, 47, 50)])
         self.assertEqual(finding["body"], "See line 9 and line 9999.")
+
+    def test_a_list_in_words_is_mapped_whole(self):
+        finding = {"chunk": 1, "file": OWN, "line_start": 47, "line_end": 50,
+                   "evidence": [], "body": "Lines 657, 660 and 662-663 drop."}
+        self.assertEqual(self.relocate(finding), 1)
+        self.assertEqual(finding["body"], "Lines 47, 50 and 52-53 drop.")
+
+    def test_a_cite_in_words_moves_no_other_cite(self):
+        finding = {"chunk": 1, "file": OWN, "line_start": 657,
+                   "line_end": 9999, "evidence": [],
+                   "body": "See line 657. It is not " + _at(OWN, 657) + "."}
+        self.assertEqual(self.relocate(finding), 1)
+        self.assertEqual((finding["line_start"], finding["line_end"]),
+                         (657, 9999))
+        self.assertEqual(finding["body"],
+                         "See line 47. It is not " + _at(OWN, 657) + ".")
 
 
 if __name__ == "__main__":
