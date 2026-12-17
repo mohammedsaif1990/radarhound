@@ -359,8 +359,9 @@ class DistillTest(unittest.TestCase):
         self.assertEqual(len(engine.calls), 2)
         self.assertEqual(summary["failed"], 2)
         self.assertEqual(summary["not_tried"], 3)
-        self.assertIn("; 3 batches not tried: engine failing: 2 calls in "
-                      "a row failed", out.getvalue())
+        self.assertIn("distilled 0 items in 2 batches: ", out.getvalue())
+        self.assertIn("calls.jsonl); 3 batches not tried: engine failing: "
+                      "2 calls in a row failed", out.getvalue())
         self.assertFalse(any(
             item["distilled"]
             for item in feedback_mod.load_feedback(self.repo)))

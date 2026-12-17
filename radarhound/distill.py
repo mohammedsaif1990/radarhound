@@ -624,16 +624,17 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
                 (first_error or "failed")[:200], engine_name)
     else:
         err_part = "none"
+    stop_part = ""
     if not_tried:
-        err_part += "; %d batches not tried: %s" % (
+        stop_part = "; %d batches not tried: %s" % (
             not_tried, streak.failing())
     print(
         "distilled %d items in %d batches: +%d lessons, %d strengthened, "
-        "%d edited, %d skipped; %d batches failed (first error: %s); "
+        "%d edited, %d skipped; %d batches failed (first error: %s)%s; "
         "%d ops dropped (%s)"
-        % (distilled, batches, total_added, total_strengthened,
-           total_edited, total_skipped, failed, err_part, total_dropped,
-           reasons)
+        % (distilled, batches - not_tried, total_added, total_strengthened,
+           total_edited, total_skipped, failed, err_part, stop_part,
+           total_dropped, reasons)
     )
     return {
         "distilled": distilled,

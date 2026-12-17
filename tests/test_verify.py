@@ -93,6 +93,37 @@ class VerifyRunTest(unittest.TestCase):
                           item["unsure_why"])
         self.assertIn("engine failing", budget.hit)
 
+    def test_a_running_call_that_succeeds_lets_the_rest_run(self):
+        # The first call ends after two others failed in a row.
+        failing = threading.Event()
+
+        class Budget(budget_mod.Budget):
+            def note_outcome(self, rc, chars, **kwargs):
+                super().note_outcome(rc, chars, **kwargs)
+                if self.failing():
+                    failing.set()
+
+        def respond(task, workdir, tools, model, effort):
+            if "T2" in task or "T3" in task:
+                return ""
+            if "T1" in task:
+                self.assertTrue(failing.wait(20))
+            return _confirm_line(0)
+
+        self.cfg.parallel = 2
+        budget = Budget(40, 30, fail_streak_limit=2)
+        engine = FakeEngine(responses=respond)
+        kept, refuted, records = verify_mod.run_verify(
+            [_finding("Major", "T%d" % index, 1) for index in range(1, 6)],
+            "deep", engine, "fake", self.cfg, self.tmp, budget,
+            self.calls_file, "r1")
+        self.assertEqual([item["verdict"] for item in kept],
+                         ["CONFIRMED", "UNSURE", "UNSURE", "CONFIRMED",
+                          "CONFIRMED"])
+        self.assertEqual(len(engine.calls), 5)
+        self.assertEqual(budget.calls_made, 5)
+        self.assertIsNone(budget.hit)
+
     def test_an_early_answer_starts_the_next_batch_in_order(self):
         # The first call ends last: only batch 3, which starts when
         # batch 2 is in, lets it go on.

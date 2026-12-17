@@ -1893,6 +1893,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _pool.shutdown(wait=True)
                     except Exception:
                         pass
+                _sib_outcomes = []
                 for _job in list(_sibling_jobs):
                     try:
                         _gn = int(_job.get("gn", 0) or 0)
@@ -1957,13 +1958,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         )
                     except Exception:
                         pass
-                    try:
-                        budget.note_outcome(
-                            _sibling_rc, len(_sibling_answer),
-                            error=_why_sibling, seconds=_sibling_seconds,
-                            started=_sib_started.get(_gn))
-                    except Exception:
-                        pass
+                    _sib_outcomes.append((
+                        _sibling_rc, len(_sibling_answer), _why_sibling,
+                        _sibling_seconds, _sib_started.get(_gn)))
                     sibling_records.append({
                         "engine": ask_use_name,
                         "model": _sibling_model,
@@ -2087,6 +2084,13 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         except Exception:
                             continue
                         all_questions.append(_claim)
+                # In the order the calls ended, so that two separate
+                # network drops count as two (#316).
+                for _rc_n, _chars_n, _why_n, _secs_n, _start_n in sorted(
+                        _sib_outcomes,
+                        key=lambda item: (item[4] or 0.0) + (item[3] or 0.0)):
+                    budget.note_outcome(_rc_n, _chars_n, error=_why_n,
+                                        seconds=_secs_n, started=_start_n)
     try:
         triage_pair = tuple(triage_engine) if triage_engine is not None else None
     except Exception:

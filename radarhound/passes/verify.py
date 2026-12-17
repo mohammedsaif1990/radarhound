@@ -760,12 +760,15 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     def _finished():
         """Yield each batch when its call ends, and start the next one
         after its outcome is noted, so a failing engine stops the
-        batches that have not started (#316)."""
+        batches that have not started (#316). They are given up only when
+        no call runs any more: one that still runs may succeed."""
         running = {}
         while planned or running:
             while planned and len(running) < workers:
-                number, batch = planned.pop(0)
                 reason = budget.failing()
+                if reason is not None and running:
+                    break
+                number, batch = planned.pop(0)
                 if reason is not None:
                     budget.calls_made -= 1  # counted below, never made
                     _skip(number, batch, reason)

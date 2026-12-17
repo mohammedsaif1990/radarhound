@@ -46,6 +46,7 @@ class NetworkReasonTest(unittest.TestCase):
                      "Claude API error: ENOTFOUND",
                      "API connection error: ECONNRESET",
                      "OpenAI API connection error: ECONNRESET",
+                     "API stream error: ECONNRESET",
                      "Unexpected network error: ETIMEDOUT",
                      "Failed to fetch https://api.example.com: ENOTFOUND",
                      '{"type":"error","error":{"message":"ETIMEDOUT"}}'):

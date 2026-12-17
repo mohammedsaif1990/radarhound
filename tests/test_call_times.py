@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from radarhound import budget as budget_mod
 from radarhound.passes import group as group_mod
@@ -76,6 +77,28 @@ class CallTimesTest(unittest.TestCase):
                          ["sibling-1.md"])
         self._check(budget, len(out["ask"].calls)
                     + len(out["probe"].calls), begun)
+
+    def test_sibling_calls_are_noted_in_the_order_they_end(self):
+        class Engine(sibling_tests._RcEngine):
+            def run(self, task, workdir, tools, model=None, effort=None,
+                    task_name="task.md"):
+                result = super().run(task, workdir, tools, model, effort,
+                                     task_name)
+                result.seconds = {"sibling-1.md": 500.0,
+                                  "sibling-2.md": 100.0}.get(task_name, 0.5)
+                return result
+
+        case = sibling_tests.SiblingRunB9b2Test("test_sibling_call_and_claim")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        budget = _Recorder()
+        ask_text = sibling_tests._guard_line(
+            guard="second", file="a.py", line=2, grep="def ") + "\n" + (
+                case._ask_text())
+        with mock.patch.object(sibling_tests, "_RcEngine", Engine):
+            case._run(ask_text, case._sibling_text(), budget=budget)
+        self.assertEqual([seconds for seconds, _started in budget.noted
+                          if seconds >= 100], [100.0, 500.0])
 
     def test_the_probe_repair_call(self):
         case = triage_tests.ProbeRepairB9b1Test(
