@@ -226,9 +226,9 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
         except ValueError as exc:
             out.bad("Could not set the target branch: %s" % exc)
         except PermissionError:
-            out.bad("Could not set the target branch: another program holds "
-                    ".radarhound/config.toml open; close it, then run: "
-                    "rh config set target_branch %s" % branch)
+            out.bad("Could not set the target branch: .radarhound/config.toml "
+                    "cannot be written; close any program that holds it open "
+                    "or correct its permissions, then run rh setup again")
     elif branch:
         out.ok("Target branch: %s" % branch)
     else:

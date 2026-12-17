@@ -55,8 +55,9 @@ change behaviour.
   possibly behind its source, instead of being reviewed silently (#292).
 - That note no longer shows when a tag has the same name as the --base
   ref, because git reads the tag (#316).
-- `rh setup` names a config.toml another program holds open and goes on
-  with the other steps, instead of stopping with a traceback (#316).
+- `rh setup` names a config.toml it cannot write, because another program
+  holds it open or its permissions forbid it, and goes on with the other
+  steps, instead of stopping with a traceback (#316).
 - `review --head <commit>` with a commit the clone does not have says
   the commit is not in this clone and to fetch or push it, instead of
   git's raw "ambiguous argument" error (#283).
