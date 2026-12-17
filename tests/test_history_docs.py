@@ -434,6 +434,8 @@ class FollowerCountsTest(unittest.TestCase):
             if argv[0] == "symbolic-ref":
                 return "main\n"
             if argv[0] == "rev-parse":
+                if argv[-1].startswith("refs/tags/"):
+                    raise GitError("no such tag")
                 return "abc1234\n"
             if argv[0] == "fetch":
                 return ""
