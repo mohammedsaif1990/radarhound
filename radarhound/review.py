@@ -1848,6 +1848,47 @@ def _unfetched_base_note(root, base):
             "--no-fetch to review it as it is" % (base, name))
 
 
+def _refuse_tag_named_like_branch(root, name):
+    """Exit 2 when ``name`` is a tag and also a branch, or a tag whose
+    name starts with a configured remote (#316). Git takes the tag for
+    the short name while the fetch moves the branch, so the range would
+    not be the one the report names. Full refs and commit ids are left
+    alone."""
+    from . import gitutil
+
+    name = str(name or "")
+    if not name or name.startswith("refs/") or re.match(
+            r"^[0-9a-fA-F]{7,40}$", name):
+        return
+
+    def _exists(ref):
+        try:
+            gitutil.run(["rev-parse", "--verify", "-q", ref + "^{commit}"],
+                        cwd=str(root))
+            return True
+        except gitutil.GitError:
+            return False
+
+    if not _exists("refs/tags/" + name):
+        return
+    try:
+        remotes = gitutil.run(["remote"], cwd=str(root)).split()
+    except gitutil.GitError:
+        remotes = []
+    if _exists("refs/heads/" + name):
+        full = "refs/heads/" + name
+    elif _exists("refs/remotes/" + name) or (
+            "/" in name and name.split("/", 1)[0] in remotes):
+        full = "refs/remotes/" + name
+    else:
+        return
+    print("radarhound: %s is the name of a tag and of a branch, and git "
+          "takes the tag; delete or rename the tag in this clone, or pass "
+          "refs/tags/%s or %s (neither is fetched first)"
+          % (name, name, full), file=sys.stderr)
+    raise SystemExit(2)
+
+
 def _ensure_base_fresh(root, base, no_fetch, head=None,
                        follow_upstream=False):
     """Fetch the base first (B11).
@@ -1908,12 +1949,18 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
             return
     try:
         upstream = gitutil.run(
-            ["rev-parse", "--abbrev-ref", "%s@{upstream}" % base],
+            ["rev-parse", "--symbolic-full-name", "%s@{upstream}" % base],
             cwd=str(root)).strip()
     except gitutil.GitError:
         return
+    # The full name: the short one changes when a tag has it too (#316).
+    for prefix in ("refs/heads/", "refs/remotes/"):
+        if upstream.startswith(prefix):
+            upstream = upstream[len(prefix):]
+            break
     if "/" not in upstream:
         return
+    _refuse_tag_named_like_branch(root, upstream)
     up_remote, up_branch = upstream.split("/", 1)
     if up_remote in remotes:
         args = _fetch_args(root, up_remote, up_branch)
@@ -2423,12 +2470,14 @@ def _refuse_if_behind_other_remote(root, base, remote, branch, remotes,
         except gitutil.GitError:
             continue
         try:
-            gitutil.run(["merge-base", "--is-ancestor", base, ref],
+            # The full name: a tag may have the short one (#316).
+            full_ref = "refs/remotes/%s" % ref
+            gitutil.run(["merge-base", "--is-ancestor", base, full_ref],
                         cwd=str(root))
         except gitutil.GitError:
             continue
         try:
-            behind = _merged_in_range(root, base, ref, head)
+            behind = _merged_in_range(root, base, full_ref, head)
         except (gitutil.GitError, TypeError, ValueError):
             continue
         if behind > 0:
@@ -3776,6 +3825,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                               % (_asked_head, head))
         _refuse_branch_not_checked_out(root, branch, head)
         _refuse_missing_commit(root, head)
+        _refuse_tag_named_like_branch(root, head)
+        if _scope_choice_str != "commit":
+            _refuse_tag_named_like_branch(root, _base_for_fetch)
         if not no_fetch:
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).

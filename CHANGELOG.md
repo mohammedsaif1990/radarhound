@@ -80,6 +80,9 @@ change behaviour.
   such a tag (#316).
 - A review that ends on a git error also says that no report was written
   (#316).
+- A --base or --head that is the name of both a tag and a branch is
+  refused with both full names, because git takes the tag while the fetch
+  moves the branch (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).
