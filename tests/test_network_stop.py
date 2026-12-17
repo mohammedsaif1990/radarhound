@@ -1,5 +1,6 @@
 """#320: calls that fail on a DNS or connection error stop the run early."""
 
+import concurrent.futures
 import io
 import json
 import os
@@ -7,6 +8,7 @@ import shutil
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import budget as budget_mod
 from radarhound.engines import EngineResult, failure_reason
@@ -27,6 +29,46 @@ class NetworkReasonTest(unittest.TestCase):
         result = EngineResult(
             text="API Error: Unable to connect to API (ENOTFOUND)", rc=1)
         self.assertEqual(failure_reason(result), "network error")
+
+    def test_error_answers_of_other_shapes_are_network_errors(self):
+        for text in ("TypeError: fetch failed (ECONNREFUSED)",
+                     "Connection error.",
+                     "getaddrinfo EAI_AGAIN api.example.com",
+                     "Failed to connect to api.example.com: ECONNREFUSED",
+                     "Error connecting to api.example.com: ETIMEDOUT",
+                     "fetch failed: ENOTFOUND",
+                     "[ERROR] getaddrinfo ENOTFOUND api.example.com",
+                     "Network is unreachable",
+                     "dial tcp 192.0.2.1:443: network is unreachable",
+                     "request to https://api.example.com/v1 failed, "
+                     "reason: ECONNRESET",
+                     "curl: (6) Could not resolve host: api.example.com",
+                     "Claude API error: ENOTFOUND",
+                     "API connection error: ECONNRESET",
+                     '{"type":"error","error":{"message":"ETIMEDOUT"}}'):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    failure_reason(EngineResult(text=text, rc=1)),
+                    "network error")
+
+    def test_a_line_that_quotes_an_error_name_is_not_one(self):
+        for text in ("Checking how client.py handles ECONNRESET.",
+                     "The retry loop swallows every connection error it "
+                     "gets.",
+                     "Error handling for ETIMEDOUT is missing here.",
+                     "Swallowed connection error: ECONNRESET is ignored."):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    failure_reason(EngineResult(text=text, rc=1)),
+                    "exit 1")
+
+    def test_an_error_answer_is_searched_up_to_300_characters(self):
+        head = "API Error: ENOTFOUND "
+        for size, want in ((300, "network error"), (301, "exit 1")):
+            with self.subTest(size=size):
+                text = head + "x" * (size - len(head))
+                self.assertEqual(
+                    failure_reason(EngineResult(text=text, rc=1)), want)
 
     def test_a_long_answer_is_not_searched(self):
         result = EngineResult(
@@ -65,6 +107,30 @@ class NetworkStreakTest(unittest.TestCase):
         budget.note_outcome(1, 0, error=NET, seconds=0.5)
         self.assertIn("6 calls in a row", budget.check())
 
+    def test_a_network_failure_without_a_duration_is_not_counted(self):
+        budget = self._budget()
+        for _ in range(5):
+            budget.note_outcome(1, 0, error=NET)
+            self.assertIsNone(budget.check())
+        self.assertEqual(budget.net_streak, 0)
+        self.assertEqual(budget.fail_streak, 5)
+
+    def test_calls_cut_off_by_one_drop_count_once(self):
+        budget = self._budget()
+        clock = mock.Mock(return_value=1200.0)
+        with mock.patch.object(budget_mod.time, "perf_counter", clock):
+            budget.note_outcome(1, 0, error=NET, seconds=200.0,
+                                started=1000.0)
+            clock.return_value = 1201.0
+            budget.note_outcome(1, 0, error=NET, seconds=180.0,
+                                started=1021.0)
+            self.assertEqual(budget.net_streak, 1)
+            self.assertEqual(budget.fail_streak, 2)
+            clock.return_value = 1400.0
+            budget.note_outcome(1, 0, error=NET, seconds=198.0,
+                                started=1202.0)
+            self.assertEqual(budget.net_streak, 2)
+
     def test_a_mixed_streak_does_not_stop_early(self):
         budget = self._budget()
         budget.note_outcome(1, 0, error=NET, seconds=180.0)
@@ -100,41 +166,69 @@ class _OfflineStub:
             seconds=180.0, rc=1)
 
 
+class _OnlineStub(_OfflineStub):
+    name = "backup"
+
+    def run(self, *args, **kwargs):
+        super().run(*args, **kwargs)
+        return EngineResult(text='{"done": true}', seconds=1.0, rc=0)
+
+
 class OfflineRunTest(unittest.TestCase):
     N_FILES = 8
 
-    def test_an_offline_run_stops_after_two_calls(self):
+    def _run(self, stubs, parallel):
         from radarhound import canary as canary_mod
         from radarhound import engines as engines_mod
         from radarhound.cli import main as cli_main
         from radarhound.review import run_review
 
-        stub = _OfflineStub()
         repo = streak_tests.FailStreakEndToEndTest._repo(self)
         self.addCleanup(shutil.rmtree, str(repo), True)
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(repo)
-        engines_mod.register("stub", stub)
-        self.addCleanup(engines_mod.unregister, "stub")
+        for stub in stubs:
+            engines_mod.register(stub.name, stub)
+            self.addCleanup(engines_mod.unregister, stub.name)
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(cli_main(["init"]), 0)
             streak_tests._write_config(
                 repo,
-                'hunt_engines = ["stub"]\nverify_engine = "stub"\n'
-                'hunt_mode = "sweep"\nparallel = 1\n'
-                'chunk_diff_lines = 1\n')
+                'hunt_engines = %s\nverify_engine = "%s"\n'
+                'hunt_mode = "sweep"\nparallel = %d\n'
+                'chunk_diff_lines = 1\n'
+                % (json.dumps([stub.name for stub in stubs]),
+                   stubs[-1].name, parallel))
             (repo / ".radarhound" / "canary.json").write_text(
-                json.dumps({"stub": {
-                    "engine": "stub", "find": True, "write_blocked": True,
-                    "shell_blocked": True, "effort_names": [],
-                    "seconds": 0.1, "help_excerpt": "",
+                json.dumps({stub.name: {
+                    "engine": stub.name, "find": True,
+                    "write_blocked": True, "shell_blocked": True,
+                    "effort_names": [], "seconds": 0.1,
+                    "help_excerpt": "",
                     "ts": "2026-01-01T00:00:00+00:00",
-                    "cmd_hash": canary_mod.engine_cmd_hash(stub)}}),
+                    "cmd_hash": canary_mod.engine_cmd_hash(stub)}
+                    for stub in stubs}),
                 encoding="utf-8")
-            info = run_review()
+            return run_review()
+
+    def test_an_offline_run_stops_after_two_calls(self):
+        stub = _OfflineStub()
+        info = self._run([stub], parallel=1)
         self.assertEqual(info["status"], "incomplete")
         self.assertIn("last: network error", info["budget_hit"] or "")
         self.assertEqual(len(stub.calls), 2)
+
+    def test_the_fallback_is_tried_after_one_drop_fails_two_calls(self):
+        # One drop ends both running calls before the next one starts.
+        real_wait = concurrent.futures.wait
+        primary = _OfflineStub()
+        fallback = _OnlineStub()
+        with mock.patch.object(concurrent.futures, "wait",
+                               lambda calls, **_kw: real_wait(calls)):
+            info = self._run([primary, fallback], parallel=2)
+        self.assertEqual(len(primary.calls), 2)
+        self.assertGreaterEqual(len(fallback.calls), self.N_FILES)
+        self.assertNotIn("network error", info["budget_hit"] or "")
 
 
 if __name__ == "__main__":

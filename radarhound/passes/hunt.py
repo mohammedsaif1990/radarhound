@@ -12,6 +12,7 @@ severity to Critical/Major/Minor.
 from __future__ import annotations
 
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -844,6 +845,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     # stop submitting further this round.
                     break
                 _tools = "none" if stage == "ask" else "readonly"
+                call_started = time.perf_counter()
                 future = pool.submit(
                     use_eng.run, task, snapshot, _tools,
                     use_model, use_effort, "task-%d.md" % number,
@@ -853,7 +855,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 submitted_numbers.add(number)
                 in_flight[future] = (
                     number, task, use_name, use_eng, use_model,
-                    use_effort, attempt_no, retry_allowed,
+                    use_effort, attempt_no, retry_allowed, call_started,
                 )
             else:
                 pass
@@ -895,7 +897,8 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 if meta is None:
                     continue
                 (number, task, use_name, use_eng, use_model,
-                 use_effort, attempt_no, retry_allowed) = meta
+                 use_effort, attempt_no, retry_allowed,
+                 call_started) = meta
                 try:
                     result = future.result()
                 except Exception as exc:
@@ -942,7 +945,8 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 try:
                     budget.note_outcome(
                         rc, len(answer), error=_why,
-                        seconds=getattr(result, "seconds", None))
+                        seconds=getattr(result, "seconds", None),
+                        started=call_started)
                 except Exception:
                     pass
                 call_records.append({

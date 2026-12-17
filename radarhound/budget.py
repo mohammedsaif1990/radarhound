@@ -165,6 +165,7 @@ class Budget:
         self.fail_streak = 0
         self.last_failure = None
         self.net_streak = 0
+        self._net_noted_at = None
 
     def _slept_seconds(self):
         if self._slept is None:
@@ -303,12 +304,16 @@ class Budget:
             return 0
         return left
 
-    def note_outcome(self, rc, answer_chars, error=None, seconds=None):
+    def note_outcome(self, rc, answer_chars, error=None, seconds=None,
+                     started=None):
         """Record one finished call's outcome for the fail streak.
 
         A call is failed when ``rc != 0`` or ``answer_chars == 0``;
         bad inputs count as failed. A failed call adds 1 to
-        ``fail_streak``, any other call resets it to 0. Never raises.
+        ``fail_streak``, any other call resets it to 0. ``started`` is
+        the call's start on ``time.perf_counter()``: calls running side by
+        side that one drop cuts off count once toward the network stop
+        (#316). Never raises.
         """
         try:
             failed = False
@@ -335,8 +340,11 @@ class Budget:
                 if not str(error or "").startswith("network error"):
                     self.net_streak = 0
                 elif (isinstance(seconds, (int, float))
-                        and seconds >= NETWORK_SLOW_S):
+                        and seconds >= NETWORK_SLOW_S
+                        and (not self.net_streak or started is None
+                             or started >= self._net_noted_at)):
                     self.net_streak = self.net_streak + 1
+                    self._net_noted_at = time.perf_counter()
                 if error:
                     # Only the kind ("timed out", "exit 2") goes into the
                     # report and a posted comment; the engine's own text
