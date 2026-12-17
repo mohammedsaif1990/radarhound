@@ -1848,18 +1848,17 @@ def _unfetched_base_note(root, base):
             "--no-fetch to review it as it is" % (base, name))
 
 
-def _refuse_tag_named_like_branch(root, name):
-    """Exit 2 when ``name`` is a tag and also a branch, or a tag whose
-    name starts with a configured remote (#316). Git takes the tag for
-    the short name while the fetch moves the branch, so the range would
-    not be the one the report names. Full refs and commit ids are left
-    alone."""
+def _branch_hidden_by_tag(root, name):
+    """The full ref of the branch ``name`` when a tag has that name too,
+    else "" (#316). Git takes the tag for the short name while the fetch
+    moves the branch. Full refs and full commit ids are left alone; a
+    shorter hex name is looked up, because git tries refs first for it."""
     from . import gitutil
 
     name = str(name or "")
     if not name or name.startswith("refs/") or re.match(
-            r"^[0-9a-fA-F]{7,40}$", name):
-        return
+            r"^[0-9a-fA-F]{40}$", name):
+        return ""
 
     def _exists(ref):
         try:
@@ -1869,18 +1868,19 @@ def _refuse_tag_named_like_branch(root, name):
         except gitutil.GitError:
             return False
 
-    if not _exists("refs/tags/" + name):
-        return
-    try:
-        remotes = gitutil.run(["remote"], cwd=str(root)).split()
-    except gitutil.GitError:
-        remotes = []
-    if _exists("refs/heads/" + name):
-        full = "refs/heads/" + name
-    elif _exists("refs/remotes/" + name) or (
-            "/" in name and name.split("/", 1)[0] in remotes):
-        full = "refs/remotes/" + name
-    else:
+    if _exists("refs/tags/" + name):
+        for full in ("refs/heads/" + name, "refs/remotes/" + name):
+            if _exists(full):
+                return full
+    return ""
+
+
+def _refuse_tag_named_like_branch(root, name):
+    """Exit 2 when ``name`` is a tag and also a branch (#316): the range
+    would not be the one the report names. Called before the fetch, and
+    after it for a remote branch that the clone did not have yet."""
+    full = _branch_hidden_by_tag(root, name)
+    if not full:
         return
     print("radarhound: %s is the name of a tag and of a branch, and git "
           "takes the tag; delete or rename the tag in this clone, or pass "
@@ -1944,6 +1944,7 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
                     file=sys.stderr,
                 )
                 raise SystemExit(2)
+            _refuse_tag_named_like_branch(root, base)
             _refuse_if_behind_other_remote(
                 root, base, maybe_remote, maybe_branch, remotes, head)
             return
@@ -2145,6 +2146,7 @@ def _ensure_head_fresh(root, head):
             file=sys.stderr,
         )
         raise SystemExit(2)
+    _refuse_tag_named_like_branch(root, head)
     return True
 
 
@@ -3088,8 +3090,10 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         _fail("cannot resume %s: cannot rebuild the scope of the source "
               "review" % source.get("id"), code=2)
     try:
+        # The commit, not the name: a merge request's branch may be
+        # missing here, and a tag of that name would win (#316).
         scope = scope_mod.resolve(
-            root, None, head_ref, False, {key: source_range_from},
+            root, None, scope.head_sha, False, {key: source_range_from},
             key=key)
     except Exception:
         _fail("cannot resume %s: cannot rebuild the scope of the source "

@@ -257,6 +257,26 @@ class FollowOnceTest(unittest.TestCase):
                       "this clone; branches: ", buf.getvalue())
         self.assertFalse(self._lock().exists())
 
+    def test_a_tag_named_like_a_branch_stops_before_the_loop(self):
+        # #316: the review refuses such a name on every tick, and the tag
+        # can hold the new commit, which read as "is merged".
+        _git(self.follower, "fetch", "-q", "origin")
+        for tag, base in (("feat", None), ("main", None), ("main", "main")):
+            with self.subTest(tag=tag, base=base):
+                _git(self.follower, "tag", tag, "origin/feat")
+                calls = []
+                buf = io.StringIO()
+                code = self.run_follow(
+                    repo=self.follower, source=str(self.src), branch="feat",
+                    base=base, once=False, review_fn=_stub(calls), out=buf,
+                    sleep_fn=lambda _s: self.fail("must not loop"))
+                self.assertEqual(code, 2)
+                self.assertEqual(calls, [])
+                self.assertIn("radarhound: %s is the name of a tag and of a "
+                              "branch" % tag, buf.getvalue())
+                self.assertFalse(self._lock().exists())
+                _git(self.follower, "tag", "-d", tag)
+
     def test_checked_out_branch_refuses_before_loop(self):
         _git(self.follower, "checkout", "feat")
         for tagged in (False, True):

@@ -82,7 +82,10 @@ change behaviour.
   (#316).
 - A --base or --head that is the name of both a tag and a branch is
   refused with both full names, because git takes the tag while the fetch
-  moves the branch (#316).
+  moves the branch; rh follow stops at the start for such a name (#316).
+- rh review --mr N --resume works without a local copy of the merge
+  request's branch, and a tag with the branch's name no longer changes
+  the resumed range (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).

@@ -31,16 +31,23 @@ class TagNamedLikeABranchTest(unittest.TestCase):
         return err.getvalue()
 
     def test_a_base_or_head_that_is_also_a_tag_is_refused(self):
+        _git(self.clone, "branch", "20240101")
+        _git(self.clone, "tag", "20240101")
         _git(self.clone, "tag", "main")
         _git(self.clone, "tag", "origin/main")
-        # Not fetched yet, so only the tag has this name here.
-        _git(self.clone, "tag", "origin/new")
+        # Not fetched yet, so only the tag has these names here.
+        for name in ("new", "newer"):
+            _git(self.upstream, "branch", name)
+            _git(self.clone, "tag", "origin/" + name)
         for kwargs, name, full in (
                 ({"base": "main"}, "main", "refs/heads/main"),
                 ({"base": "origin/main"}, "origin/main",
                  "refs/remotes/origin/main"),
                 ({"base": "HEAD", "head": "origin/new"}, "origin/new",
                  "refs/remotes/origin/new"),
+                ({"base": "origin/newer"}, "origin/newer",
+                 "refs/remotes/origin/newer"),
+                ({"base": "20240101"}, "20240101", "refs/heads/20240101"),
                 ({"base": "main", "no_fetch": True}, "main",
                  "refs/heads/main")):
             with self.subTest(**kwargs):
@@ -48,11 +55,13 @@ class TagNamedLikeABranchTest(unittest.TestCase):
                 self.assertIn("radarhound: %s is the name of a tag and of "
                               "a branch" % name, text)
                 self.assertIn("pass refs/tags/%s or %s" % (name, full), text)
+                _git(self.clone, "rev-parse", "--verify", full)
 
     def test_other_names_pass(self):
-        for tag in ("main", "v1", "release/1"):
+        for tag in ("main", "v1", "release/1", "origin/1.2.0"):
             _git(self.clone, "tag", tag)
         for name in (None, "", "HEAD", "v1", "release/1", "origin/main",
+                     "origin/1.2.0",
                      "refs/heads/main", "refs/tags/main", "1234567890ab"):
             with self.subTest(name=name):
                 review_mod._refuse_tag_named_like_branch(self.clone, name)
