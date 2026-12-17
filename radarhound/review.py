@@ -4535,7 +4535,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, payload, chunks, scope)
 
-    if _scope_choice_str != "commit":
+    if (_scope_choice_str != "commit"
+            and str(status) == "reviewed"):
         _remember_head(state, state_file, state_key, scope)
 
     posted_url = None
