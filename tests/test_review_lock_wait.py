@@ -148,6 +148,37 @@ class ReviewLockWaitTest(unittest.TestCase):
                 err=io.StringIO())
             self.assertEqual(len(calls), 1)
 
+    def test_an_old_lock_without_a_usable_start_ends_the_wait(self):
+        for text in ('{"pid": 999999999}', '{"pid": 999999999, "started": NaN}',
+                     '{"pid": 999999999, "started": Infinity}',
+                     '{"pid": 999999999, "started": "soon"}', "not json"):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                lock_path = Path(tmp) / "review.lock"
+                lock_path.write_text(text, encoding="utf-8")
+                os.utime(str(lock_path), (1000.0, 1000.0))
+                calls = []
+                result = review_mod._wait_for_review_lock(
+                    lock_path, 600, sleep=calls.append,
+                    clock=iter([5000.0, 5000.0, 9000.0]).__next__,
+                    err=io.StringIO())
+                self.assertIsNone(result)
+                self.assertEqual(calls, [])
+
+    def test_an_old_lock_without_a_start_is_replaced(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        (root / ".radarhound").mkdir()
+        lock_path = root / ".radarhound" / "review.lock"
+        lock_path.write_text('{"pid": 999999999, "started": NaN}', encoding="utf-8")
+        taken = time.time() - 30 * 86400
+        os.utime(str(lock_path), (taken, taken))
+        err = io.StringIO()
+        with mock.patch.object(review_mod, "_preload_modules", lambda: None), mock.patch.object(review_mod, "_run_review_impl", return_value={"id": "x"}), mock.patch("radarhound.project.find_root", return_value=root), redirect_stderr(err):
+            info = review_mod.run_review(repo=tmp, base="main", head="feat", no_fetch=True)
+        self.assertEqual(info, {"id": "x"})
+        self.assertIn("replacing a stale review lock (pid 999999999, started %s)" % review_mod._review_lock_hhmm(taken), err.getvalue())
+
     def test_a_full_wait_returns_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock_path = Path(tmp) / "review.lock"

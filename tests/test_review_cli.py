@@ -199,6 +199,16 @@ class ReviewCliTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 0)
         self.assertNotIn("no report was written", err.getvalue())
 
+    def test_a_system_exit_without_a_code_adds_no_line(self):
+        err = io.StringIO()
+        with redirect_stderr(err), mock.patch(
+            "radarhound.review.run_review", side_effect=SystemExit(None)
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                main(["review"])
+        self.assertIsNone(raised.exception.code)
+        self.assertNotIn("no report was written", err.getvalue())
+
     def test_changelog_names_the_no_report_line(self):
         text = (
             Path(__file__).resolve().parent.parent / "CHANGELOG.md"

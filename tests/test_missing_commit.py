@@ -5,7 +5,9 @@ import shutil
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
+from radarhound import gitutil
 from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _git, _make_repo
 
@@ -44,6 +46,26 @@ class MissingCommitTest(unittest.TestCase):
             review_mod._refuse_missing_commit(self.repo, "main"))
         self.assertIsNone(
             review_mod._refuse_missing_commit(self.repo, None))
+
+    def test_an_ambiguous_commit_id_is_named_as_such(self):
+        real = gitutil.run
+
+        def fake(args, **kwargs):
+            if args[:3] == ["rev-parse", "--verify", "-q"]:
+                raise gitutil.GitError("short object ID 1234567 is ambiguous")
+            if args == ["rev-parse", "--disambiguate=1234567"]:
+                return "1234567" + "a" * 33 + "\n1234567" + "b" * 33 + "\n1234567" + "c" * 33 + "\n"
+            if args[:2] == ["cat-file", "-t"]:
+                return "blob\n" if args[2].endswith("c") else "commit\n"
+            return real(args, **kwargs)
+
+        err = io.StringIO()
+        with mock.patch("radarhound.gitutil.run", side_effect=fake):
+            with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+                review_mod._refuse_missing_commit(self.repo, "1234567")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("commit 1234567 is ambiguous; 2 commits in this clone start with it", err.getvalue())
+        self.assertNotIn("is not in this clone", err.getvalue())
 
     def test_changelog_names_the_missing_commit_message(self):
         text = (Path(__file__).resolve().parent.parent

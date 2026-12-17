@@ -401,6 +401,23 @@ class CheckoutBehindTest(unittest.TestCase):
         _git(self.clone, "checkout", "-q", "--detach")
         self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
 
+    def test_a_failing_count_after_the_fetch_gives_no_note(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        real = gitutil.run
+        counts = []
+
+        def fake(args, **kwargs):
+            if args[:2] == ["rev-list", "--count"]:
+                counts.append(args)
+                raise gitutil.GitError("bad revision")
+            return real(args, **kwargs)
+
+        err = io.StringIO()
+        with mock.patch("radarhound.gitutil.run", side_effect=fake), redirect_stderr(err):
+            self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
+        self.assertEqual(len(counts), 1)
+        self.assertEqual(err.getvalue(), "")
+
     def test_two_commits_behind_is_plural(self):
         _commit(self.upstream, "c.txt", "c\n")
         _commit(self.upstream, "d.txt", "d\n")
