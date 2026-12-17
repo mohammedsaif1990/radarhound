@@ -940,7 +940,9 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     error=_why,
                 )
                 try:
-                    budget.note_outcome(rc, len(answer), error=_why)
+                    budget.note_outcome(
+                        rc, len(answer), error=_why,
+                        seconds=getattr(result, "seconds", None))
                 except Exception:
                     pass
                 call_records.append({

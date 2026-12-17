@@ -30,10 +30,10 @@ change behaviour.
 
 ### Fixed
 
-- A run stops after two engine calls in a row fail on a DNS or
-  connection error, and the INCOMPLETE banner says "last: network
-  error", instead of spending the full timeout on every probe
-  (#320).
+- A run stops after two engine calls in a row each spend 30 seconds or
+  more and fail on a DNS or connection error, and the INCOMPLETE banner
+  says "last: network error", instead of spending the full timeout on
+  every probe (#320).
 - The refusal for a missing canary names the directory it looked in,
   says canary results are kept per directory, and names another
   worktree of the repository that has a passing one, so a review in a
