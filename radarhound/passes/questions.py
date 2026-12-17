@@ -2503,6 +2503,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 pass
             probe_chunks.append(_pc)
         findings = []
+        _unnumbered = []
         probe_counts = {}
         for _rank, _item in enumerate(kept, 1):
             _lst = list(_per_rank_findings.get(int(_rank), []) or [])[:2]
@@ -2535,9 +2536,11 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _unnumbered_by_group.get(int(_fgi), []) or []):
                     _uentry = dict(_ufinding)
                     _uentry.pop("claim", None)
-                    _uentry["question"] = int(_rank)
                     _uentry["chunk"] = int(_sn)
-                    findings.append(_uentry)
+                    _unnumbered.append(_uentry)
+        # A finding without a claim number answers no known question, so
+        # it carries none and never shows as a question's result (#326).
+        findings.extend(_unnumbered)
     questions = []
     dropped_by_id = {id(item): item for item in dropped}
     # Map dropped entries back to their source by (file, line, q, chunk, order).
