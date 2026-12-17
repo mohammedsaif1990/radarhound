@@ -958,19 +958,37 @@ _CITE_PATH = r"(?:[\w.-]+[/\\])*[\w.-]+\.[A-Za-z0-9]{1,10}"
 _TO = r"(?:\s*(?:-|\u2013|to\b|through\b)\s*\d+)?"
 # A line cite in words (#325): "line 12", "lines 12-15", with the file
 # before ("app.py, lines 12-15") or after ("line 12 of app.py"), or none.
-# "lines" may head a list ("lines 12, 15 and 20-22"). "line 12 of the CSV"
-# is not a line of a file in the tree.
+# "lines" may head a list ("lines 12, 15 and 20-22"), but a number that
+# counts something is no line: "lines 12-15, 500 rows", "lines 12 and 500
+# rows". "line 12 of the CSV" is not a line of a file in the tree.
+_MORE = (r"(?:\s*(?:,\s*(?:and|or)\b|and\b|or\b|&)\s*\d+" + _TO
+         + r"(?!\w|\.\d|\s+[a-z]+s\b)"
+         + r"|\s*,\s*\d+" + _TO + r"(?!\w|\.\d)(?=\s*(?:[,.;:)\]&]|$"
+         + r"|(?:and|or)\b|(?:of|in)\s+`?" + _CITE_PATH + r")))*")
 _PROSE_CITE_RE = re.compile(
     r"(?:(?<![\w/.\\-])(?P<before>" + _CITE_PATH + r")`?"
     r"(?:,|:|\s+at|\s+on)?\s+)?"
     r"(?P<other>\b(?:old|base|diff|removed|deleted)\s+)?"
     r"\bline(?:\s+(?P<one>\d+" + _TO + r")|s\s+(?P<many>\d+" + _TO
-    + r"(?:\s*(?:,(?:\s*(?:and|or)\b)?|and\b|or\b|&)\s*\d+" + _TO + r")*))"
+    + _MORE + r"))"
     r"(?!\w|\.\d)"
     r"(?:\s+(?:of|in)\s+(?:(?P<outside>(?:the|an?)\s+(?!(?:(?:same|new|"
     r"changed)\s+)?(?:file|script|module|class|function|method)\b)\w)"
     r"|`?(?P<after>" + _CITE_PATH + r")))?", re.IGNORECASE)
-_NAMED_RE = re.compile(r"[\w.-]+(?:[/\\][\w.-]+)*(?P<call>\()?")
+_NAMED_RE = re.compile(
+    r"(?P<tick>`)?[\w.-]+(?:[/\\][\w.-]+)*(?P<call>\()?")
+_FILE_SUFFIXES = frozenset(
+    "bat c cc cfg conf cpp cs css csv dart go gradle h hpp htm html ini ipynb"
+    " java js json jsx kt kts less log lua md mjs php pl proto ps1"
+    " py pyi rb rs rst scala scss sh sql svg swift tf toml ts tsv tsx txt vue"
+    " xml yaml yml".split())
+
+
+def _is_file_name(name):
+    """Whether ``name`` ends like a file ("data.csv"), in the tree or not;
+    "obj.method" and "self.log" are code names."""
+    return (not name.startswith(("self.", "this.", "cls."))
+            and name.rpartition(".")[2].lower() in _FILE_SUFFIXES)
 
 
 def _prose_numbers(match):
@@ -1020,20 +1038,35 @@ class _CiteReader:
         return found[0] if len(found) == 1 else None
 
     def _is_source(self, name):
-        """Whether ``name`` ends like a file of the tree ("x.test.py"), so
-        it is no code name ("self.total")."""
+        """Whether ``name`` ends like a file, or like one of the tree
+        ("x.test.py"), so it is no code name ("self.total")."""
+        if _is_file_name(name):
+            return True
         if self._kinds is None:
             self._kinds = {entry.rsplit(".", 1)[-1] for entry in self.names()
                            if "." in entry.lstrip(".")}
         return name.rsplit(".", 1)[-1] in self._kinds
 
     def _may_mean_another(self, context, own, number):
-        """Whether ``context`` names a file other than ``own`` that has
-        line ``number``, or a source file the tree does not have."""
+        """Whether ``context`` (see `_cite_context`) names a file other
+        than ``own`` that has line ``number``, or a source file the tree
+        does not have."""
         names = self.names()
-        for match in _NAMED_RE.finditer(context):
-            written = _cite_path(match.group(0).rstrip(".("))
+
+        def near(cite):
+            first = int(cite.group(2))
+            last = int(cite.group(3) or first)
+            return (cite.group(0) if first - NEAR_LINES <= number
+                    <= last + NEAR_LINES else " ")
+
+        said, evidence = context
+        for match in _NAMED_RE.finditer(
+                said + " " + _CITE_RE.sub(near, evidence)):
+            written = _cite_path(match.group(0).strip("`").rstrip(".("))
             if not written or ("/" + own).endswith("/" + written):
+                continue
+            # "we run the test" names no file called run or test.
+            if not match.group("tick") and re.fullmatch("[a-z]+", written):
                 continue
             name = written.rsplit("/", 1)[-1]
             found = [path for path in names.get(name) or []
@@ -1085,10 +1118,14 @@ class _CiteReader:
         return out
 
 
-def _cite_context(finding):
-    """The texts that say which file a cite with no file means (#325)."""
-    return " ".join(str(finding.get(key) or "")
-                    for key in ("title", "body", "why_call", "evidence"))
+def _cite_context(finding, text):
+    """``(said, evidence)``: the texts that say which file a cite with no
+    file in ``text`` means (#325). A path:line in the evidence speaks only
+    for lines near its own: one of line 12 does not explain "line 90"."""
+    said = [str(finding.get(key) or "")
+            for key in ("title", "body", "why_call")]
+    return (" ".join(said + [str(text)]),
+            str(finding.get("evidence") or ""))
 
 
 def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
@@ -1155,9 +1192,9 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
         for key in ("body", "why_call"):
             if finding.get(key):
                 texts.append(str(finding.get(key)))
-        context = _cite_context(finding)
         for text in texts:
-            cites.extend(reader.cites(text, file_path, context))
+            cites.extend(reader.cites(text, file_path,
+                                      _cite_context(finding, text)))
         bad = []
         for path, number in cites:
             total = line_count(path)
@@ -1190,13 +1227,13 @@ def _drop_bad_evidence(finding, file_path, line_count, reader,
     evidence = finding.get("evidence")
     if isinstance(evidence, list):
         kept, dropped = [], []
-        context = _cite_context(finding)
         for item in evidence:
             # A path:line cite says what the entry rests on; a bad cite in
             # words next to it is only marked (#325).
             exact = _CITE_RE.search(str(item))
             bad_here = any(past_end(path, number) for path, number
-                           in reader.cites(str(item), file_path, context,
+                           in reader.cites(str(item), file_path,
+                                           _cite_context(finding, item),
                                            words=not exact))
             (dropped if bad_here else kept).append(item)
         if dropped:
@@ -1570,8 +1607,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                       if line_count(path) is not None
                       and number > line_count(path))
         # Cites in words (#325). The trigger's are often made up.
-        context = _cite_context(finding)
-        prose = {text: reader.prose(text, own, context) for text in
+        prose = {text: reader.prose(text, own, _cite_context(finding, text))
+                 for text in
                  (texts[:-1] if finding.get("trigger") else texts)}
         worded = [[(path, cite[0]) for cite in numbers]
                   for found in prose.values() for path, numbers in found]
@@ -1662,12 +1699,25 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         mapping = mapping or {}
         # A cite in words past the end moves by itself: one that cannot be
         # mapped does not hold back the others, and it moves no other cite
-        # of the same line (#325).
+        # of the same line (#325). A map that disagrees with ``mapping``
+        # is not used: no line gets two new numbers.
         loose = {}
+
+        def rising(group, found):
+            """The new numbers of ``group``, or None when one is missing
+            or a rising list would no longer rise."""
+            new = [found.get(cite) for cite in group]
+            if not all(new) or (sorted(group) == group
+                                and sorted(new) != new):
+                return None
+            return new
+
         for group in strays:
             for maps_pair in position_maps(finding):
                 tried = attempt(maps_pair, group)
-                if tried:
+                if tried and rising(group, tried) and all(
+                        mapping.get(cite, new) == new
+                        for cite, new in tried.items()):
                     loose[tuple(group)] = tried
                     break
         if not mapping and not loose:
@@ -1686,10 +1736,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             # Last to first, so the spans before stay right.
             for path, numbers in reversed(prose.get(text) or []):
                 group = [(path, cite[0]) for cite in numbers]
-                found = loose.get(tuple(group)) or mapping
-                new = [found.get(cite) for cite in group]
-                if not all(new) or (sorted(group) == group
-                                    and sorted(new) != new):
+                new = rising(group, loose.get(tuple(group)) or mapping)
+                if not new:
                     continue
                 moved.update(zip(group, new))
                 for (_old, start, end), number in reversed(
@@ -1722,7 +1770,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             if finding.get(key):
                 finding[key] = fix(str(finding[key]))
         finding["cites_relocated"] = [
-            "%s:%d -> %d" % (path, number, new)
+            "%s:%d -> %d%s" % (path, number, new, "" if (path, number)
+                               in mapping else " (the cite in words)")
             for (path, number), new in sorted(moved.items())
             if number != new]
         changed += 1

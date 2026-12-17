@@ -187,9 +187,10 @@ def _cite_in_text(path, number, text):
 
 def _prose_cite_in_text(path, number, text):
     """Whether ``text`` cites line ``number`` of ``path`` in words (#325):
-    "lines 5-9 of app.py", or "line 9" with no file. A name that ends
-    unlike ``path`` ("self.total at line 9") says nothing of the file."""
-    from .findings import _PROSE_CITE_RE, _cite_path, _prose_numbers
+    "lines 5-9 of app.py", or "line 9" with no file. A code name
+    ("self.total at line 9") says nothing of the file."""
+    from .findings import (_PROSE_CITE_RE, _cite_path, _is_file_name,
+                           _prose_numbers)
 
     for match in _PROSE_CITE_RE.finditer(text):
         if (match.group("other") or match.group("outside")
@@ -198,7 +199,8 @@ def _prose_cite_in_text(path, number, text):
             continue
         written = _cite_path(match.group("after") or match.group("before"))
         if (not written or ("/" + path).endswith("/" + written)
-                or written.rpartition(".")[2] != path.rpartition(".")[2]):
+                or not (_is_file_name(written) or written.rpartition(".")[2]
+                        == path.rpartition(".")[2])):
             return True
     return False
 

@@ -41,7 +41,7 @@ class ProseCiteTest(unittest.TestCase):
                 encoding="utf-8")
         # A file with no suffix and a second app.py, both long enough.
         (self.tmp / "src" / "b").mkdir()
-        for path in ("Dockerfile", "src/b/app.py"):
+        for path in ("Dockerfile", "run", "src/b/app.py"):
             (self.tmp / path).write_text("x" + NL * 600, encoding="utf-8")
 
     def flag(self, body, **extra):
@@ -77,6 +77,21 @@ class ProseCiteTest(unittest.TestCase):
                          [_bad(LIB, 61), _bad(OWN, 90)])
         self.assertEqual(finding["evidence"], [_at(OWN, 47)])
 
+    def test_evidence_of_another_file_explains_only_lines_near_it(self):
+        own = _at(OWN, 47)
+        finding = self.flag("Line 90 drops it.",
+                            evidence=[_at("src/big.py", 12), own])
+        self.assertEqual(finding.get("bad_cites"), [_bad(OWN, 90)])
+        for item in (_at("src/big.py", 80, 85), "big.py reads it."):
+            finding = self.flag("Line 90 drops it.", evidence=[item, own])
+            self.assertNotIn("bad_cites", finding, item)
+
+    def test_a_number_that_counts_something_is_no_line(self):
+        for body in ("On lines 12-15, 500 rows are lost.",
+                     "Lines 12 and 15, 500 bytes each, are lost.",
+                     "Lines 12-15 and 500 rows are lost."):
+            self.assertNotIn("bad_cites", self.flag(body), body)
+
     def test_a_line_another_named_file_may_have_is_left_alone(self):
         for body in ("`big.py` drops it at lines 574-576.",
                      "big.py reads it. Line 574 is too late.",
@@ -89,6 +104,8 @@ class ProseCiteTest(unittest.TestCase):
                      "`x.test.py` fails at line 90.",
                      "See src/b/app.py. Line 90 drops it.",
                      "Dockerfile copies it. Line 90 is too late.",
+                     "It fails at line 90 of data.csv.",
+                     "`run` starts it. Line 90 is too late.",
                      "Lines 47-50 are fine; it prints 574 lines."):
             finding = self.flag(body)
             self.assertNotIn("bad_cites", finding, body)
@@ -96,12 +113,20 @@ class ProseCiteTest(unittest.TestCase):
     def test_code_names_do_not_hide_a_cite(self):
         for body in ("`self.total` at line 90 is stale.",
                      "It is set on line 90 in obj.method.",
+                     "`self.log` at line 90 is stale.",
+                     "Then we run it. Line 90 drops it.",
                      "`resp.py()` is read. Line 90 drops it.",
                      "See line 90 of the file."):
             finding = self.flag(body)
             self.assertEqual(finding.get("bad_cites"), [_bad(OWN, 90)], body)
             self.assertIn("`%s`" % _at(OWN, 90),
                           output_mod.bad_cites_line(finding) or "", body)
+
+    def test_the_warning_is_not_shown_for_a_cite_of_another_file(self):
+        finding = self.flag("See line 90 of web/app.js.",
+                            evidence=[_at(OWN, 90)])
+        self.assertEqual(finding.get("bad_cites"), [_bad(OWN, 90)])
+        self.assertIsNone(output_mod.bad_cites_line(finding))
 
     def test_every_line_of_a_list_is_checked(self):
         finding = self.flag("Lines 47, 90 and 95-99 drop it.")
@@ -116,6 +141,10 @@ class ProseCiteTest(unittest.TestCase):
         finding = self.flag("Fine.", evidence=list(items))
         self.assertEqual(finding["evidence"], items)
         self.assertNotIn("evidence_dropped", finding)
+        # Nothing names another file here: the cite in words is marked.
+        finding = self.flag("Fine.", evidence=items[1:])
+        self.assertEqual(finding["evidence"], items[1:])
+        self.assertEqual(finding.get("bad_cites"), [_bad(OWN, 100)])
 
     def relocate(self, finding):
         paths = ["src/big.py", OWN]
@@ -135,7 +164,8 @@ class ProseCiteTest(unittest.TestCase):
         self.assertEqual((finding["line_start"], finding["line_end"]),
                          (47, 50))
         self.assertEqual(finding["trigger"], "Run line 657.")
-        self.assertIn(_at(OWN, 657) + " -> 47", finding["cites_relocated"])
+        self.assertIn(_at(OWN, 657) + " -> 47 (the cite in words)",
+                      finding["cites_relocated"])
         self.assertEqual(
             findings_mod.flag_bad_citations([finding], self.tmp), 0)
 
@@ -164,6 +194,35 @@ class ProseCiteTest(unittest.TestCase):
                          (657, 9999))
         self.assertEqual(finding["body"],
                          "See line 47. It is not " + _at(OWN, 657) + ".")
+        self.assertEqual(finding["cites_relocated"],
+                         [_at(OWN, 657) + " -> 47 (the cite in words)"])
+
+    def test_one_line_never_gets_two_new_numbers(self):
+        # Position 75 of the chunk is line 5 of src/app.py, and position
+        # 75 of the file's own diff is line 69; line 14 is in the latter.
+        chunk = ["src/lib.py", OWN]
+        diffs = {path: _new_file_diff(path, SIZES[path]) for path in chunk}
+        finding = {"chunk": 1, "file": OWN, "line_start": 75, "line_end": 78,
+                   "evidence": [], "body": "Lines 14 and 75 drop it."}
+        self.assertEqual(findings_mod.relocate_diff_positions(
+            [finding], {1: chunk}, diffs, self.tmp), 1)
+        self.assertEqual((finding["line_start"], finding["line_end"]),
+                         (5, 8))
+        self.assertEqual(finding["body"], "Lines 14 and 75 drop it.")
+
+    def test_a_range_that_would_run_backwards_changes_nothing(self):
+        # The second hunk is the earlier part of the file.
+        lines = _new_file_diff(OWN, 20).split(NL)
+        diff = NL.join(lines[:4] + ["@@ -0,0 +40,20 @@"] + lines[5:]
+                       + ["@@ -0,0 +1,20 @@"] + lines[5:])
+        big = _new_file_diff("src/big.py", 600)
+        finding = {"chunk": 1, "file": OWN, "line_start": 47, "line_end": 50,
+                   "evidence": [], "body": "Lines 615-640 drop it."}
+        before = dict(finding)
+        self.assertEqual(findings_mod.relocate_diff_positions(
+            [finding], {1: ["src/big.py", OWN]},
+            {"src/big.py": big, OWN: diff}, self.tmp), 0)
+        self.assertEqual(finding, before)
 
 
 if __name__ == "__main__":
