@@ -72,7 +72,11 @@ change behaviour.
   `review --branch` refuse that branch or hides the note for a checkout
   behind its upstream (#316).
 - `rh config set` says so when it could not put the old config back after
-  a value that does not load, instead of "restored" (#316).
+  a value that does not load, instead of "restored"; a failed restore no
+  longer leaves an empty config (#316).
+- A tag with the name of the reviewed branch no longer changes the key that
+  the last reviewed head is stored under, and `rh setup` finds the default
+  branch beside such a tag (#316).
 - A review that ends on a git error also says that no report was written
   (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no

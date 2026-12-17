@@ -160,7 +160,10 @@ class SetValueTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), old_bytes)
 
     def test_a_failed_load_says_whether_the_old_file_is_back(self):
-        for error in (SystemExit(2), RuntimeError("bad")):
+        real = os.replace
+        for error, cause in (
+                (SystemExit(2), "the error above names the cause"),
+                (RuntimeError("bad"), "the cause: bad")):
             with self.subTest(error=error):
                 _write_config(self.tmp, self._fixture())
                 path = self.tmp / ".radarhound" / "config.toml"
@@ -173,17 +176,31 @@ class SetValueTest(unittest.TestCase):
                         "config would not load after setting report_mode; "
                         "restored")
                     self.assertEqual(path.read_bytes(), before)
-                    with mock.patch.object(Path, "write_bytes",
-                                           side_effect=OSError("disk full")):
+                    # The second replace is the one that restores.
+                    replaced = []
+
+                    def replace(src, dst):
+                        replaced.append(dst)
+                        if len(replaced) == 2:
+                            raise OSError("disk full")
+                        return real(src, dst)
+
+                    with mock.patch.object(config_mod.os, "replace", replace):
                         with self.assertRaises(ValueError) as ctx:
                             config_mod.set_value(
                                 self.tmp, "report_mode", "scout")
                 self.assertEqual(
                     str(ctx.exception),
                     "config would not load after setting report_mode, and "
-                    "the old file could not be put back (disk full); fix or "
-                    "remove that line in .radarhound/config.toml")
-                self.assertNotEqual(path.read_bytes(), before)
+                    "the old file could not be put back (disk full); fix "
+                    ".radarhound/config.toml by hand, " + cause)
+                # The new file is whole, not emptied by a half-done restore.
+                after = path.read_text(encoding="utf-8")
+                self.assertIn('report_mode = "scout"', after)
+                self.assertEqual(len(after.splitlines()),
+                                 len(before.decode("utf-8").splitlines()))
+                self.assertEqual(
+                    [p.name for p in path.parent.iterdir()], ["config.toml"])
 
     def test_missing_file(self):
         with self.assertRaises(ValueError) as raised:

@@ -1118,6 +1118,26 @@ def _replace_retry(src, dst, attempts=5, delay=0.05):
             time.sleep(delay)
 
 
+def _write_atomic(path, data):
+    """Write the bytes ``data`` to ``path`` through a temp file in the same
+    directory and :func:`_replace_retry`. When that fails, ``path`` keeps
+    what it held, the temp file is removed and the error propagates."""
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+                mode="wb", dir=str(path.parent), delete=False) as handle:
+            tmp_name = handle.name
+            handle.write(data)
+        _replace_retry(tmp_name, path)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 def set_value(root, key, value):
     """Edit ``<root>/.radarhound/config.toml`` in place; return its Path.
 
@@ -1128,7 +1148,8 @@ def set_value(root, key, value):
     or at the end. The write is atomic (temp file in the same dir plus
     ``os.replace``, retried briefly on a Windows file lock); when the
     post-write ``load`` fails, the old bytes are
-    restored and a ``ValueError`` is raised. Two writers running at once
+    restored, with an atomic write too, and a ``ValueError`` is raised.
+    Two writers running at once
     can still lose one update: each reads the file, then replaces it,
     and the later replace wins.
     """
@@ -1183,30 +1204,22 @@ def set_value(root, key, value):
         else:
             lines.append(new_line)
     new_text = newline.join(lines) + newline
-    tmp_name = None
-    try:
-        with tempfile.NamedTemporaryFile(
-                mode="wb", dir=str(path.parent), delete=False) as handle:
-            handle.write(new_text.encode("utf-8"))
-            tmp_name = handle.name
-        _replace_retry(tmp_name, path)
-        tmp_name = None
-    finally:
-        if tmp_name is not None:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
+    _write_atomic(path, new_text.encode("utf-8"))
     try:
         load(root)
-    except (SystemExit, Exception):
+    except (SystemExit, Exception) as load_exc:
         try:
-            path.write_bytes(old_bytes)
+            _write_atomic(path, old_bytes)
         except OSError as exc:
+            # ``load`` prints its own message before a SystemExit. The bad
+            # line need not be the one just set.
+            cause = ("the error above names the cause"
+                     if isinstance(load_exc, SystemExit)
+                     else "the cause: %s" % load_exc)
             raise ValueError(
                 "config would not load after setting %s, and the old file "
-                "could not be put back (%s); fix or remove that line in "
-                ".radarhound/config.toml" % (key, exc))
+                "could not be put back (%s); fix .radarhound/config.toml by "
+                "hand, %s" % (key, exc, cause))
         raise ValueError(
             "config would not load after setting %s; restored" % key)
     return path

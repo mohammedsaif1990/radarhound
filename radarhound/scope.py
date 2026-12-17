@@ -98,8 +98,8 @@ def drop_base_only(repo, files, base_sha, last_sha, head_sha):
 def state_key(repo, head, head_sha):
     """Return the ``state.json`` key for a head ref.
 
-    The branch name of ``head`` (``git rev-parse --abbrev-ref <head>``),
-    or the full head sha when that prints ``HEAD`` (detached). A bare
+    The branch name of ``head``, the same with and without a tag of that
+    name (#316), or the full head sha when the checkout is detached. A bare
     sha (or a lookup that errors) falls back to the branches pointing at
     the head sha: exactly one branch name wins, otherwise the full head
     sha (never ``""``). An explicit ``--branch`` still wins because
@@ -108,7 +108,8 @@ def state_key(repo, head, head_sha):
     from . import gitutil
 
     try:
-        out = gitutil.run(["rev-parse", "--abbrev-ref", head], cwd=repo).strip()
+        out = gitutil.short_name(gitutil.run(
+            ["rev-parse", "--symbolic-full-name", head], cwd=repo).strip())
     except gitutil.GitError:
         out = ""
     if out != "" and out != "HEAD":
