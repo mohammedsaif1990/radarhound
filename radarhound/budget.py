@@ -10,6 +10,12 @@ import sys
 # clock, is taken for the sleep's: calls in flight across a sleep fail
 # around the wake, several at once when they run in parallel.
 WAKE_GRACE_S = 600.0
+# #320: this many failed calls in a row, all on a network error, stop
+# the run: no retry inside the run can fix a DNS or connection error.
+# Only calls that ran this long count: a short drop fails the calls in
+# flight fast and cheaply, and those stay with the general fail streak.
+NETWORK_STREAK_LIMIT = 2
+NETWORK_SLOW_S = 30.0
 
 _GRACE_WARNED = set()
 
@@ -158,6 +164,7 @@ class Budget:
         self.hit = None
         self.fail_streak = 0
         self.last_failure = None
+        self.net_streak = 0
 
     def _slept_seconds(self):
         if self._slept is None:
@@ -296,7 +303,7 @@ class Budget:
             return 0
         return left
 
-    def note_outcome(self, rc, answer_chars, error=None):
+    def note_outcome(self, rc, answer_chars, error=None, seconds=None):
         """Record one finished call's outcome for the fail streak.
 
         A call is failed when ``rc != 0`` or ``answer_chars == 0``;
@@ -325,6 +332,11 @@ class Budget:
                 return
             if failed:
                 self.fail_streak = self.fail_streak + 1
+                if not str(error or "").startswith("network error"):
+                    self.net_streak = 0
+                elif (isinstance(seconds, (int, float))
+                        and seconds >= NETWORK_SLOW_S):
+                    self.net_streak = self.net_streak + 1
                 if error:
                     # Only the kind ("timed out", "exit 2") goes into the
                     # report and a posted comment; the engine's own text
@@ -332,6 +344,7 @@ class Budget:
                     self.last_failure = str(error).split(":", 1)[0]
             else:
                 self.fail_streak = 0
+                self.net_streak = 0
                 self.last_failure = None
         except Exception:
             pass
@@ -351,6 +364,10 @@ class Budget:
             if getattr(self, "last_failure", None):
                 text += "; last: %s" % self.last_failure
             return text
+        if (limit > 0 and getattr(self, "net_streak", 0)
+                >= NETWORK_STREAK_LIMIT):
+            return ("engine failing: %d calls in a row failed; last: "
+                    "network error" % streak)
         try:
             reserve = int(reserve_pct)
         except (TypeError, ValueError):

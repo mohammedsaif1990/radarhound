@@ -83,6 +83,31 @@ def raised_reason(exc):
         return "could not run"
 
 
+_NETWORK_MARKERS = (
+    "enotfound", "eai_again", "getaddrinfo", "econnrefused",
+    "econnreset", "etimedout", "name or service not known",
+    "temporary failure in name resolution", "could not resolve host",
+    "network is unreachable", "unable to connect", "connection error",
+)
+
+
+def _network_failure(line, answer=""):
+    """True when the engine's last stderr line, or a one-line answer,
+    names a DNS or connection error, which no retry inside the run can
+    fix (#320). A JSON-mode engine puts its error in the answer. Earlier
+    stderr lines and longer answers are not searched: a recovered retry
+    or quoted code is not the cause."""
+    try:
+        text = str(line or "")
+        short = str(answer or "").strip()
+        if len(short) <= 300 and "\n" not in short:
+            text += "\n" + short
+        text = text.lower()
+        return any(marker in text for marker in _NETWORK_MARKERS)
+    except Exception:
+        return False
+
+
 def failure_reason(result, rc=None, answer=None):
     """One short line on why an engine call failed, or None when it did
     not: "timed out", "exit 2: <last stderr line>" or "empty answer".
@@ -115,6 +140,8 @@ def failure_reason(result, rc=None, answer=None):
             reason = "empty answer"
         else:
             return None
+        if _network_failure(last, answer):
+            reason = "network error"
         return "%s: %s" % (reason, last) if last else reason
     except Exception:
         return None
