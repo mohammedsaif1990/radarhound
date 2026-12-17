@@ -227,6 +227,25 @@ def _lock_holder_dead(data):
     return _pid_running(data.get("pid")) is False
 
 
+def _review_lock_since(lock_path, data, now):
+    """Epoch seconds the lock was taken: its ``started``, or the lock
+    file's own time when that is missing, no usable number or later than
+    ``now`` (#316); 0.0 when neither can be read. A usable start wins over
+    the file's time, which a share with a slow clock can set hours back."""
+    try:
+        since = float((data or {}).get("started", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+        since = 0.0
+    if not math.isfinite(since) or since < 0:
+        since = 0.0
+    if 0 < since <= now:
+        return since
+    try:
+        return lock_path.stat().st_mtime
+    except OSError:
+        return since
+
+
 def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
                            clock=None, err=None):
     if sleep is None:
@@ -242,13 +261,9 @@ def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
         data, readable = _read_review_lock_info(lock_path)
         if readable and _lock_holder_dead(data):
             return None
-        if readable:
-            try:
-                _started = float((data or {}).get("started", 0) or 0)
-            except (TypeError, ValueError):
-                _started = 0.0
-            if _started and now - _started > limit_s:
-                return None
+        since = _review_lock_since(lock_path, data, now)
+        if since and now - since > limit_s:
+            return None
         if now - start >= limit_s:
             return "limit"
         if first:
@@ -2082,8 +2097,9 @@ def _ensure_head_fresh(root, head):
 
 def _refuse_missing_commit(root, head):
     """Exit 2 with a plain message when ``--head`` is a commit id the
-    clone does not have (#283), instead of git's "ambiguous argument"
-    text. Names, refs and ``None`` are left to the other checks."""
+    clone does not have (#283) or that fits several commits or tags
+    (#316), instead of git's "ambiguous argument" text. Names, refs and
+    ``None`` are left to the other checks."""
     from . import gitutil
 
     if head is None:
@@ -2097,6 +2113,25 @@ def _refuse_missing_commit(root, head):
         return
     except gitutil.GitError:
         pass
+    try:
+        found = gitutil.run(["rev-parse", "--disambiguate=%s" % name],
+                            cwd=str(root)).split()
+    except gitutil.GitError:
+        found = []
+    commits = 0
+    for sha in found:
+        # An annotated tag of a commit counts too: git reads it as one.
+        try:
+            gitutil.run(["rev-parse", "--verify", "-q", "%s^{commit}" % sha],
+                        cwd=str(root))
+            commits += 1
+        except gitutil.GitError:
+            pass
+    if commits > 1:
+        print("radarhound: commit %s is ambiguous; %d commits or tags in "
+              "this clone start with it, so give more of the id"
+              % (name, commits), file=sys.stderr)
+        raise SystemExit(2)
     print("radarhound: commit %s is not in this clone; run git fetch "
           "here, or push the branch first, then run the review again"
           % name, file=sys.stderr)
@@ -3484,25 +3519,43 @@ def _commit_parent(root, head_ref):
         head_sha = gitutil.run(
             ["rev-parse", "--verify", "-q", "%s^{commit}" % head_ref],
             cwd=root).strip()
+    except gitutil.GitError:
+        print("radarhound: --scope commit needs a head commit; %s does "
+              "not resolve in this clone" % head_ref, file=sys.stderr)
+        raise SystemExit(2)
+    try:
         parent = gitutil.run(
             ["rev-parse", "--verify", "-q", "%s^1^{commit}" % head_sha],
             cwd=root).strip()
     except gitutil.GitError:
+        # The commit itself names its parents, also when a shallow
+        # clone does not hold them; a root commit names none.
         try:
-            shallow = gitutil.run(
-                ["rev-parse", "--is-shallow-repository"],
-                cwd=root).strip()
+            header = gitutil.run(["cat-file", "commit", head_sha],
+                                 cwd=root).split("\n\n", 1)[0]
         except gitutil.GitError:
-            shallow = ""
-        if shallow == "true":
+            header = ""
+        if "\nparent " in header:
+            try:
+                shallow = gitutil.run(
+                    ["rev-parse", "--is-shallow-repository"],
+                    cwd=root).strip()
+            except gitutil.GitError:
+                shallow = ""
+            # An old git echoes the option back: then nobody knows.
             print("radarhound: --scope commit needs the parent of %s, "
-                  "which this shallow clone does not hold; run "
-                  "git fetch --deepen=1 first" % head_ref,
+                  "which this %s" % (head_ref, {
+                      "true": "shallow clone does not hold; run "
+                              "git fetch --deepen=1 first",
+                      "false": "clone does not hold although it is not "
+                               "shallow; run git fsck to see what is missing",
+                  }.get(shallow, "clone does not hold; run "
+                                 "git fetch --deepen=1 if it is shallow, "
+                                 "else git fsck to see what is missing")),
                   file=sys.stderr)
             raise SystemExit(2)
         print("radarhound: --scope commit needs a head commit with a "
-              "parent; %s has none or does not resolve" % head_ref,
-              file=sys.stderr)
+              "parent; %s has none" % head_ref, file=sys.stderr)
         raise SystemExit(2)
     print("radarhound: --scope commit reviews %s against its parent %s"
           % (head_sha[:7], parent[:7]), file=sys.stderr)
@@ -4750,22 +4803,11 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
         data, readable = _read_review_lock_info(lock_path)
         stale = False
         dead = readable and _lock_holder_dead(data)
+        _since = _review_lock_since(lock_path, data, time.time())
         if dead:
             stale = True
-        elif readable:
-            try:
-                _started = float((data or {}).get("started", 0) or 0)
-            except (TypeError, ValueError):
-                _started = 0.0
-            if _started and (time.time() - _started) > limit_s:
-                stale = True
-        else:
-            try:
-                _mtime = lock_path.stat().st_mtime
-            except OSError:
-                _mtime = 0.0
-            if _mtime and (time.time() - _mtime) > limit_s:
-                stale = True
+        elif _since and (time.time() - _since) > limit_s:
+            stale = True
         if stale and readable:
             # Another run may have replaced the same stale lock a moment
             # ago; only remove the one that was judged.
@@ -4775,7 +4817,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
         if stale:
             if readable:
                 _pid = (data or {}).get("pid", "?")
-                _hhmm = _review_lock_hhmm((data or {}).get("started", 0))
+                _hhmm = _review_lock_hhmm(_since)
             else:
                 _pid = "?"
                 _hhmm = "?"
@@ -4817,7 +4859,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
-                _started2 = (data2 or {}).get("started", 0)
+                _started2 = _review_lock_since(lock_path, data2, time.time())
                 _when2 = "%s, %s" % (_review_lock_hhmm(_started2),
                                      _review_lock_age(_started2))
                 _holder2 = _review_lock_holder(data2)

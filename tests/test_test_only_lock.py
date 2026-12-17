@@ -279,8 +279,11 @@ class LockBusyTest(unittest.TestCase):
                 run_review(repo=str(self.repo), base="main", head="feat",
                            no_fetch=True, engines=_empty_engines())
         self.assertEqual(raised.exception.code, 3)
-        self.assertIn("(pid 7, started ?, ?; no arguments recorded)",
-                      err.getvalue())
+        # The lock file's own time stands in for the unusable start (#316).
+        self.assertRegex(
+            err.getvalue(),
+            r"\(pid 7, started \d\d:\d\d, (under a minute|\d+ minutes?) ago; "
+            r"no arguments recorded\)")
 
     @unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
     def test_lock_time_is_local_not_utc(self):

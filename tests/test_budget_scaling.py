@@ -160,7 +160,10 @@ class ScaleMinutesForQuestionsTest(unittest.TestCase):
         self.assertEqual(rich.max_minutes, 300)
 
     def test_off_or_bad_inputs_change_nothing(self):
-        for args in ((0, 99, 240), (2.0, 0, 240), ("x", 5, 240)):
+        inf, nan = float("inf"), float("nan")
+        for args in ((0, 99, 240), (2.0, 0, 240), ("x", 5, 240),
+                     (inf, 5, 240), (nan, 5, 240), (2.0, inf, 240),
+                     (2.0, nan, 240), (2.0, 5, nan)):
             budget = budget_mod.Budget(40, 30)
             self.assertEqual(
                 budget.scale_minutes_for_questions(*args), 30)

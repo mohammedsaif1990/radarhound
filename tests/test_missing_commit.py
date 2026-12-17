@@ -5,7 +5,9 @@ import shutil
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
+from radarhound import gitutil
 from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _git, _make_repo
 
@@ -44,6 +46,36 @@ class MissingCommitTest(unittest.TestCase):
             review_mod._refuse_missing_commit(self.repo, "main"))
         self.assertIsNone(
             review_mod._refuse_missing_commit(self.repo, None))
+
+    def test_an_ambiguous_commit_id_is_named_as_such(self):
+        real = gitutil.run
+        commit, tag, blob = ("1234567" + c * 33 for c in "abc")
+
+        def fake(args, **kwargs):
+            if args[:3] == ["rev-parse", "--verify", "-q"]:
+                if args[3] in (commit + "^{commit}", tag + "^{commit}"):
+                    return commit + "\n"
+                raise gitutil.GitError("no commit")
+            if args == ["rev-parse", "--disambiguate=1234567"]:
+                return "\n".join((commit, blob, tag)) + "\n"
+            return real(args, **kwargs)
+
+        err = io.StringIO()
+        with mock.patch("radarhound.gitutil.run", side_effect=fake):
+            with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+                review_mod._refuse_missing_commit(self.repo, "1234567")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("commit 1234567 is ambiguous; 2 commits or tags in this clone start with it", err.getvalue())
+        self.assertNotIn("is not in this clone", err.getvalue())
+
+    def test_git_reads_an_annotated_tag_id_as_its_commit(self):
+        # Why a tag counts as a match for a short commit id.
+        _git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "tag", "-a", "v1", "-m", "v1")
+        tag = _git(self.repo, "rev-parse", "refs/tags/v1").strip()
+        head = _git(self.repo, "rev-parse", "v1^{commit}").strip()
+        self.assertNotEqual(tag, head)
+        self.assertIsNone(review_mod._refuse_missing_commit(self.repo, tag))
 
     def test_changelog_names_the_missing_commit_message(self):
         text = (Path(__file__).resolve().parent.parent

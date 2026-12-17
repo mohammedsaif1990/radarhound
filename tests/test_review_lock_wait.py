@@ -148,6 +148,91 @@ class ReviewLockWaitTest(unittest.TestCase):
                 err=io.StringIO())
             self.assertEqual(len(calls), 1)
 
+    def test_an_old_lock_without_a_usable_start_ends_the_wait(self):
+        for text in ('{"pid": 999999999}', '{"pid": 999999999, "started": NaN}',
+                     '{"pid": 999999999, "started": Infinity}',
+                     '{"pid": 999999999, "started": "soon"}', "not json"):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                lock_path = Path(tmp) / "review.lock"
+                lock_path.write_text(text, encoding="utf-8")
+                os.utime(str(lock_path), (1000.0, 1000.0))
+                calls = []
+                result = review_mod._wait_for_review_lock(
+                    lock_path, 600, sleep=calls.append,
+                    clock=iter([5000.0, 5000.0, 9000.0]).__next__,
+                    err=io.StringIO())
+                self.assertIsNone(result)
+                self.assertEqual(calls, [])
+
+    def test_a_start_in_the_future_is_not_believed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text("{}", encoding="utf-8")
+            os.utime(str(lock_path), (5000.0, 5000.0))
+            # 6000.0 is now; a start after the file's time is believed.
+            for started, since in ((5000.0 * 1000, 5000.0), (4000.0, 4000.0),
+                                   (5500.0, 5500.0), (6001.0, 5000.0),
+                                   (-1.0, 5000.0), (None, 5000.0)):
+                with self.subTest(started=started):
+                    self.assertEqual(review_mod._review_lock_since(
+                        lock_path, {"started": started}, 6000.0), since)
+            lock_path.unlink()
+            self.assertEqual(review_mod._review_lock_since(
+                lock_path, {"started": 4000.0}, 6000.0), 4000.0)
+            self.assertEqual(
+                review_mod._review_lock_since(lock_path, {}, 6000.0), 0.0)
+
+    def test_a_live_lock_with_an_old_file_time_is_waited_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text(
+                json.dumps({"pid": 999999999, "started": 20000.0}) + "\n",
+                encoding="utf-8")
+            # A share whose clock is five hours slow.
+            os.utime(str(lock_path), (2000.0, 2000.0))
+            calls = []
+            result = review_mod._wait_for_review_lock(
+                lock_path, 600, sleep=calls.append,
+                clock=iter([20010.0, 20010.0, 20700.0]).__next__,
+                err=io.StringIO())
+            self.assertEqual(len(calls), 1)
+            self.assertIsNone(result)
+
+    def test_the_refusal_dates_a_lock_without_a_start_by_its_file(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        (root / ".radarhound").mkdir()
+        lock_path = root / ".radarhound" / "review.lock"
+        lock_path.write_text('{"pid": %d}' % os.getpid(), encoding="utf-8")
+        taken = time.time() - 250
+        os.utime(str(lock_path), (taken, taken))
+        err = io.StringIO()
+        with mock.patch.object(review_mod, "_preload_modules", lambda: None), \
+                mock.patch("radarhound.project.find_root",
+                           return_value=root), redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod.run_review(repo=tmp, base="main", head="feat",
+                                      no_fetch=True)
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertIn("started %s, 4 minutes ago;"
+                      % review_mod._review_lock_hhmm(taken), err.getvalue())
+
+    def test_an_old_lock_without_a_start_is_replaced(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        (root / ".radarhound").mkdir()
+        lock_path = root / ".radarhound" / "review.lock"
+        lock_path.write_text('{"pid": 999999999, "started": NaN}', encoding="utf-8")
+        taken = time.time() - 30 * 86400
+        os.utime(str(lock_path), (taken, taken))
+        err = io.StringIO()
+        with mock.patch.object(review_mod, "_preload_modules", lambda: None), mock.patch.object(review_mod, "_run_review_impl", return_value={"id": "x"}), mock.patch("radarhound.project.find_root", return_value=root), redirect_stderr(err):
+            info = review_mod.run_review(repo=tmp, base="main", head="feat", no_fetch=True)
+        self.assertEqual(info, {"id": "x"})
+        self.assertIn("replacing a stale review lock (pid 999999999, started %s)" % review_mod._review_lock_hhmm(taken), err.getvalue())
+
     def test_a_full_wait_returns_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock_path = Path(tmp) / "review.lock"

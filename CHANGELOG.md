@@ -54,6 +54,15 @@ change behaviour.
   reviews the whole parent range again; it does not move the branch's
   last-reviewed head, also when it finds a saved review of the same commit;
   a shallow clone gets a git fetch --deepen=1 hint (#286).
+- That hint shows only when the head commit has a parent the shallow
+  clone does not hold: a mistyped --head, a root commit and a full clone
+  with a missing parent are now named for what they are (#316).
+- A short commit id that fits several commits, or a commit and a tag, is
+  called ambiguous by `review --head`, instead of "not in this clone"
+  (#316).
+- A review lock whose start time is missing, unusable or in the future is
+  judged and shown by the lock file's own time, so an old one is replaced
+  and `--wait` no longer waits its full limit behind it (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).
@@ -68,8 +77,6 @@ change behaviour.
   reporting an empty clean range; a CI merge checkout of X, or a
   checkout at X's remote copy, or a shallow checkout whose parents git
   cannot show, still keeps the key (#298).
-  checkout at X's remote copy, still keeps the key (#298).
-  reporting an empty clean range (#298).
 - Time budget edge cases (#288): a NaN minutes_per_question or ceiling
   no longer makes the budget NaN, a bad overrun_grace_minutes warns
   once before falling back to 5.0, a resumed review keeps the larger

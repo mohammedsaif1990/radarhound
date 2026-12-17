@@ -250,6 +250,16 @@ class NextStepLineTest(unittest.TestCase):
         self.assertEqual(
             lines, ["Next: owner step needed: 1 Critical or Major finding."])
 
+    def test_one_unsure_finding_in_two_lists_counts_once(self):
+        payload, _ = _payload(
+            [_finding(severity="Minor", verdict="UNSURE", unsure=True)])
+        payload["merge_policy"] = "clean"
+        payload["still_open"] = [
+            _finding(severity="Minor", verdict="UNSURE", unsure=True)]
+        self.assertEqual(
+            output_mod.next_step_line(payload),
+            "Next: owner step needed: 1 unsure finding.")
+
     def test_unsure_minor_does_not_hide_same_key_carried_major(self):
         payload, _ = _payload(
             [_finding(severity="Minor", verdict="UNSURE", unsure=True)])
