@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- A review of a checkout that is behind its upstream branch fetches
+  the upstream and says how many commits behind the checkout is, on
+  stderr and in the report, instead of quietly reviewing the stale
+  commits.
 - rh review --scope commit reviews only the head commit, against its
   first parent, so a small follow-up on a new branch name no longer
   reviews the whole parent range again; it does not move the branch's

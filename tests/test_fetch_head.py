@@ -7,6 +7,7 @@ from contextlib import redirect_stderr
 from unittest import mock
 from pathlib import Path
 
+from radarhound import gitutil
 from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _commit, _git, _make_repo
 
@@ -298,6 +299,7 @@ class BranchKeyTest(unittest.TestCase):
 
     def test_a_merge_of_another_branch_is_still_refused(self):
         _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
         _git(self.clone, "checkout", "-q", "-b", "other")
         _commit(self.clone, "c.txt", "c\n")
         _git(self.clone, "checkout", "-q", "--detach", "main")
@@ -341,5 +343,112 @@ class BranchKeyTest(unittest.TestCase):
             " ".join(text.split()))
 
 
+class CheckoutBehindTest(unittest.TestCase):
+    setUp = FetchHeadTest.setUp
+
+    def test_a_checkout_behind_its_upstream_is_named(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head refs/remotes/origin/main)")
+        self.assertIn("radarhound: the checkout main is 1 commit behind origin/main", err.getvalue())
+
+    def test_the_upstream_fetch_is_quiet_and_bounded(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        with mock.patch("radarhound.gitutil.run", wraps=gitutil.run) as run:
+            with redirect_stderr(io.StringIO()):
+                note = review_mod._warn_if_checkout_behind(self.clone)
+        fetches = [c for c in run.call_args_list if c.args and c.args[0] and c.args[0][0] == "fetch"]
+        self.assertEqual(len(fetches), 1)
+        self.assertEqual(fetches[0].kwargs.get("timeout"), 60)
+        self.assertEqual(fetches[0].kwargs.get("env", {}).get("GIT_TERMINAL_PROMPT"), "0")
+        self.assertIn("1 commit behind origin/main", note)
+
+    def test_a_local_branch_named_like_the_upstream_does_not_hide_the_note(self):
+        _git(self.clone, "branch", "origin/main")
+        _commit(self.upstream, "c.txt", "c\n")
+        with redirect_stderr(io.StringIO()):
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head refs/remotes/origin/main)")
+
+    def test_the_advised_head_names_the_upstream_not_a_local_branch(self):
+        _git(self.clone, "branch", "origin/main")
+        _commit(self.upstream, "c.txt", "c\n")
+        with redirect_stderr(io.StringIO()):
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        advised = note.rsplit("--head ", 1)[1].rstrip(")")
+        tip = _git(self.upstream, "rev-parse", "HEAD").strip()
+        got = _git(self.clone, "rev-parse", "--verify", advised + "^{commit}")
+        self.assertEqual(got.strip(), tip)
+
+    def test_a_non_heads_or_local_upstream_gives_no_fetch_and_no_note(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        _git(self.clone, "config", "branch.main.merge", "refs/tags/xmain")
+        self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
+        _git(self.clone, "config", "branch.main.merge", "refs/heads/main")
+        _git(self.clone, "config", "branch.main.remote", ".")
+        with mock.patch("radarhound.gitutil.run", wraps=gitutil.run) as run:
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        self.assertIsNone(note)
+        fetches = [c for c in run.call_args_list
+                   if c.args and c.args[0] and c.args[0][0] == "fetch"]
+        self.assertEqual(fetches, [])
+
+    def test_an_up_to_date_or_detached_checkout_gives_no_note(self):
+        self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
+        _commit(self.upstream, "c.txt", "c\n")
+        _git(self.clone, "checkout", "-q", "--detach")
+        self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
+
+    def test_two_commits_behind_is_plural(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        _commit(self.upstream, "d.txt", "d\n")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        self.assertIn("is 2 commits behind origin/main", note)
+
+    def test_run_review_warns_when_the_checkout_is_behind(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            try:
+                review_mod.run_review(repo=self.clone, base="origin/main", dry_run=True)
+            except SystemExit:
+                pass
+        self.assertIn("radarhound: the checkout main is 1 commit behind origin/main", err.getvalue())
+
+    def test_no_fetch_and_an_explicit_head_skip_the_check(self):
+        real = getattr(review_mod, "_warn_if_checkout_behind", None)
+        self.addCleanup(setattr, review_mod, "_warn_if_checkout_behind", real)
+        calls = []
+
+        def spy(root):
+            calls.append(root)
+            if real is None:
+                return None
+            return real(root)
+
+        review_mod._warn_if_checkout_behind = spy
+        err = io.StringIO()
+        with redirect_stderr(err):
+            try:
+                review_mod.run_review(repo=self.clone, base="origin/main", dry_run=True, no_fetch=True)
+            except SystemExit:
+                pass
+        with redirect_stderr(err):
+            try:
+                review_mod.run_review(repo=self.clone, base="origin/main", head="HEAD", dry_run=True)
+            except SystemExit:
+                pass
+        self.assertEqual(calls, [])
+
+    def test_changelog_names_the_behind_warning(self):
+        text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("A review of a checkout that is behind its upstream branch fetches the upstream", " ".join(text.split()))
+
+
 if __name__ == "__main__":
     unittest.main()
+

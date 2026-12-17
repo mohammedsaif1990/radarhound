@@ -2072,6 +2072,57 @@ def _refuse_missing_commit(root, head):
     raise SystemExit(2)
 
 
+def _warn_if_checkout_behind(root):
+    """Fetch the checked-out branch's upstream and warn when the checkout
+    is behind it (#295); it does not change what is reviewed."""
+    from . import gitutil
+
+    try:
+        current = gitutil.run(["symbolic-ref", "--short", "-q", "HEAD"],
+                              cwd=str(root)).strip()
+    except gitutil.GitError:
+        return None
+    if not current:
+        return None
+    try:
+        up_remote = gitutil.run(
+            ["config", "--get", "branch.%s.remote" % current],
+            cwd=str(root)).strip()
+        merge = gitutil.run(
+            ["config", "--get", "branch.%s.merge" % current],
+            cwd=str(root)).strip()
+        remotes = gitutil.run(["remote"], cwd=str(root)).split()
+    except gitutil.GitError:
+        return None
+    if up_remote not in remotes or not merge.startswith("refs/heads/"):
+        return None
+    up_branch = merge[len("refs/heads/"):]
+    upstream = "%s/%s" % (up_remote, up_branch)
+    args = _fetch_args(root, up_remote, up_branch)
+    if args is None:
+        return None
+    try:
+        gitutil.run(args, cwd=str(root), env=_quiet_fetch_env(root),
+                    timeout=60)
+    except gitutil.GitError:
+        return None
+    try:
+        behind = int(gitutil.run(
+            ["rev-list", "--count",
+             "HEAD..refs/remotes/%s" % upstream],
+            cwd=str(root)).strip() or 0)
+    except (gitutil.GitError, ValueError):
+        return None
+    if behind == 0:
+        return None
+    note = ("the checkout %s is %d commit%s behind %s; reviewed the "
+            "checkout as it is (run git pull, or pass --head refs/remotes/%s)"
+            % (current, behind, "" if behind == 1 else "s", upstream,
+               upstream))
+    print("radarhound: %s" % note, file=sys.stderr)
+    return note
+
+
 def _branch_remote(root, name, remotes):
     """The remote a ``--head`` hint for branch ``name`` should name: the
     branch's configured upstream remote, else a remote that already has a
@@ -3642,6 +3693,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).
             _head_fetched = _ensure_head_fresh(root, head)
+            if head is None:
+                _behind_note = _warn_if_checkout_behind(root)
+                if _behind_note:
+                    _ref_notes.append(_behind_note)
             _upstream_base = None
             if _scope_choice_str != "commit":
                 _upstream_base = _ensure_base_fresh(
