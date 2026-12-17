@@ -51,13 +51,15 @@ change behaviour.
   last-reviewed head, also when it finds a saved review of the same commit;
   a shallow clone gets a git fetch --deepen=1 hint (#286).
 - That hint shows only when the head commit has a parent the shallow
-  clone does not hold: a mistyped --head and a root commit are now named
-  for what they are (#316).
-- A short commit id that fits several commits is called ambiguous by
-  `review --head`, instead of "not in this clone" (#316).
-- A review lock with a missing or unusable start time is judged by the
-  lock file's own time, so an old one is replaced and `--wait` no longer
-  waits its full limit behind it (#316).
+  clone does not hold: a mistyped --head, a root commit and a full clone
+  with a missing parent are now named for what they are (#316).
+- A short commit id that fits several commits, or a commit and a tag, is
+  called ambiguous by `review --head`, instead of "not in this clone"
+  (#316).
+- A review lock whose start time is missing, unusable or later than the
+  lock file is judged and shown by the lock file's own time, so an old
+  one is replaced and `--wait` no longer waits its full limit behind it
+  (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).

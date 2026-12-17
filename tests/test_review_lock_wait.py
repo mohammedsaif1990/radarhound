@@ -164,6 +164,41 @@ class ReviewLockWaitTest(unittest.TestCase):
                 self.assertIsNone(result)
                 self.assertEqual(calls, [])
 
+    def test_a_start_later_than_the_lock_file_is_not_believed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "review.lock"
+            lock_path.write_text("{}", encoding="utf-8")
+            os.utime(str(lock_path), (5000.0, 5000.0))
+            for started, since in ((5000.0 * 1000, 5000.0), (4000.0, 4000.0),
+                                   (-1.0, 5000.0), (None, 5000.0)):
+                with self.subTest(started=started):
+                    self.assertEqual(review_mod._review_lock_since(
+                        lock_path, {"started": started}), since)
+            lock_path.unlink()
+            self.assertEqual(review_mod._review_lock_since(
+                lock_path, {"started": 4000.0}), 4000.0)
+            self.assertEqual(review_mod._review_lock_since(lock_path, {}), 0.0)
+
+    def test_the_refusal_dates_a_lock_without_a_start_by_its_file(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        (root / ".radarhound").mkdir()
+        lock_path = root / ".radarhound" / "review.lock"
+        lock_path.write_text('{"pid": %d}' % os.getpid(), encoding="utf-8")
+        taken = time.time() - 250
+        os.utime(str(lock_path), (taken, taken))
+        err = io.StringIO()
+        with mock.patch.object(review_mod, "_preload_modules", lambda: None), \
+                mock.patch("radarhound.project.find_root",
+                           return_value=root), redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod.run_review(repo=tmp, base="main", head="feat",
+                                      no_fetch=True)
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertIn("started %s, 4 minutes ago;"
+                      % review_mod._review_lock_hhmm(taken), err.getvalue())
+
     def test_an_old_lock_without_a_start_is_replaced(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)

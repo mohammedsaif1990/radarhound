@@ -200,6 +200,22 @@ class ScopeCommitTest(unittest.TestCase):
         self.assertIn("git fetch --deepen=1", err.getvalue())
         self.assertNotIn("has none", err.getvalue())
 
+    def test_a_missing_parent_in_a_full_clone_gets_no_deepen_hint(self):
+        _commit(self.repo, "f.py", "f = 1\n")
+        parent = _git(self.repo, "rev-parse", "HEAD^").strip()
+        loose = Path(self.repo) / ".git" / "objects" / parent[:2] / parent[2:]
+        loose.chmod(0o600)
+        loose.unlink()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod._commit_parent(str(self.repo), "HEAD")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("needs the parent of HEAD, which this clone does not "
+                      "hold although it is not shallow; run git fsck",
+                      err.getvalue())
+        self.assertNotIn("git fetch --deepen=1", err.getvalue())
+
     def test_a_mistyped_head_in_a_shallow_clone_is_named(self):
         _commit(self.repo, "f.py", "f = 1\n")
         dest = Path(tempfile.mkdtemp())

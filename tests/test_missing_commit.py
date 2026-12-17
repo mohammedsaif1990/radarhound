@@ -49,14 +49,15 @@ class MissingCommitTest(unittest.TestCase):
 
     def test_an_ambiguous_commit_id_is_named_as_such(self):
         real = gitutil.run
+        commit, tag, blob = ("1234567" + c * 33 for c in "abc")
 
         def fake(args, **kwargs):
             if args[:3] == ["rev-parse", "--verify", "-q"]:
-                raise gitutil.GitError("short object ID 1234567 is ambiguous")
+                if args[3] in (commit + "^{commit}", tag + "^{commit}"):
+                    return commit + "\n"
+                raise gitutil.GitError("no commit")
             if args == ["rev-parse", "--disambiguate=1234567"]:
-                return "1234567" + "a" * 33 + "\n1234567" + "b" * 33 + "\n1234567" + "c" * 33 + "\n"
-            if args[:2] == ["cat-file", "-t"]:
-                return "blob\n" if args[2].endswith("c") else "commit\n"
+                return "\n".join((commit, blob, tag)) + "\n"
             return real(args, **kwargs)
 
         err = io.StringIO()
@@ -64,8 +65,17 @@ class MissingCommitTest(unittest.TestCase):
             with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
                 review_mod._refuse_missing_commit(self.repo, "1234567")
         self.assertEqual(ctx.exception.code, 2)
-        self.assertIn("commit 1234567 is ambiguous; 2 commits in this clone start with it", err.getvalue())
+        self.assertIn("commit 1234567 is ambiguous; 2 commits or tags in this clone start with it", err.getvalue())
         self.assertNotIn("is not in this clone", err.getvalue())
+
+    def test_git_reads_an_annotated_tag_id_as_its_commit(self):
+        # Why a tag counts as a match for a short commit id.
+        _git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "tag", "-a", "v1", "-m", "v1")
+        tag = _git(self.repo, "rev-parse", "refs/tags/v1").strip()
+        head = _git(self.repo, "rev-parse", "v1^{commit}").strip()
+        self.assertNotEqual(tag, head)
+        self.assertIsNone(review_mod._refuse_missing_commit(self.repo, tag))
 
     def test_changelog_names_the_missing_commit_message(self):
         text = (Path(__file__).resolve().parent.parent

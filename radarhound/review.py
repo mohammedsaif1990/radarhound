@@ -229,18 +229,19 @@ def _lock_holder_dead(data):
 
 def _review_lock_since(lock_path, data):
     """Epoch seconds the lock was taken: its ``started``, or the lock
-    file's own time when that is missing or no usable number (#316);
-    0.0 when neither can be read."""
+    file's own time when that is missing, no usable number or later than
+    the file (#316); 0.0 when neither can be read."""
     try:
         since = float((data or {}).get("started", 0) or 0)
     except (TypeError, ValueError, OverflowError):
         since = 0.0
-    if math.isfinite(since) and since > 0:
-        return since
+    if not math.isfinite(since) or since < 0:
+        since = 0.0
     try:
-        return lock_path.stat().st_mtime
+        written = lock_path.stat().st_mtime
     except OSError:
-        return 0.0
+        return since
+    return min(since, written) if since else written
 
 
 def _wait_for_review_lock(lock_path, limit_s, poll_s=10.0, sleep=None,
@@ -2112,14 +2113,21 @@ def _refuse_missing_commit(root, head):
     try:
         found = gitutil.run(["rev-parse", "--disambiguate=%s" % name],
                             cwd=str(root)).split()
-        commits = [sha for sha in found if gitutil.run(
-            ["cat-file", "-t", sha], cwd=str(root)).strip() == "commit"]
     except gitutil.GitError:
-        commits = []
-    if len(commits) > 1:
-        print("radarhound: commit %s is ambiguous; %d commits in this "
-              "clone start with it, so give more of the id"
-              % (name, len(commits)), file=sys.stderr)
+        found = []
+    commits = 0
+    for sha in found:
+        # An annotated tag of a commit counts too: git reads it as one.
+        try:
+            gitutil.run(["rev-parse", "--verify", "-q", "%s^{commit}" % sha],
+                        cwd=str(root))
+            commits += 1
+        except gitutil.GitError:
+            pass
+    if commits > 1:
+        print("radarhound: commit %s is ambiguous; %d commits or tags in "
+              "this clone start with it, so give more of the id"
+              % (name, commits), file=sys.stderr)
         raise SystemExit(2)
     print("radarhound: commit %s is not in this clone; run git fetch "
           "here, or push the branch first, then run the review again"
@@ -3525,9 +3533,19 @@ def _commit_parent(root, head_ref):
         except gitutil.GitError:
             header = ""
         if "\nparent " in header:
+            try:
+                shallow = gitutil.run(
+                    ["rev-parse", "--is-shallow-repository"],
+                    cwd=root).strip() == "true"
+            except gitutil.GitError:
+                shallow = False
             print("radarhound: --scope commit needs the parent of %s, "
-                  "which this shallow clone does not hold; run "
-                  "git fetch --deepen=1 first" % head_ref,
+                  "which this %s" % (
+                      head_ref,
+                      "shallow clone does not hold; run "
+                      "git fetch --deepen=1 first" if shallow else
+                      "clone does not hold although it is not shallow; "
+                      "run git fsck to see what is missing"),
                   file=sys.stderr)
             raise SystemExit(2)
         print("radarhound: --scope commit needs a head commit with a "
@@ -4835,7 +4853,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
-                _started2 = (data2 or {}).get("started", 0)
+                _started2 = _review_lock_since(lock_path, data2)
                 _when2 = "%s, %s" % (_review_lock_hhmm(_started2),
                                      _review_lock_age(_started2))
                 _holder2 = _review_lock_holder(data2)
