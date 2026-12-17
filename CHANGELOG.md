@@ -75,8 +75,9 @@ change behaviour.
   a value that does not load, instead of "restored"; a failed restore no
   longer leaves an empty config (#316).
 - A tag with the name of the reviewed branch no longer changes the key that
-  the last reviewed head is stored under, and `rh setup` finds the default
-  branch beside such a tag (#316).
+  the last reviewed head is stored under, a review of a tag has a key of
+  its own (tags/<name>), and `rh setup` finds the default branch beside
+  such a tag (#316).
 - A review that ends on a git error also says that no report was written
   (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no

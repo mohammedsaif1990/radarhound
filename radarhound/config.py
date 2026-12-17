@@ -1148,7 +1148,8 @@ def set_value(root, key, value):
     or at the end. The write is atomic (temp file in the same dir plus
     ``os.replace``, retried briefly on a Windows file lock); when the
     post-write ``load`` fails, the old bytes are
-    restored, with an atomic write too, and a ``ValueError`` is raised.
+    restored, with an atomic write too (or in place when the file stays
+    locked), and a ``ValueError`` is raised.
     Two writers running at once
     can still lose one update: each reads the file, then replaces it,
     and the later replace wins.
@@ -1209,7 +1210,12 @@ def set_value(root, key, value):
         load(root)
     except (SystemExit, Exception) as load_exc:
         try:
-            _write_atomic(path, old_bytes)
+            try:
+                _write_atomic(path, old_bytes)
+            except PermissionError:
+                # On Windows a program that holds the file open blocks the
+                # replace, but often not a write into the file.
+                path.write_bytes(old_bytes)
         except OSError as exc:
             # ``load`` prints its own message before a SystemExit. The bad
             # line need not be the one just set.

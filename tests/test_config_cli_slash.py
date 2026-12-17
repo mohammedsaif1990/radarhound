@@ -202,6 +202,31 @@ class SetValueTest(unittest.TestCase):
                 self.assertEqual(
                     [p.name for p in path.parent.iterdir()], ["config.toml"])
 
+    def test_a_locked_file_is_restored_in_place(self):
+        _write_config(self.tmp, self._fixture())
+        path = self.tmp / ".radarhound" / "config.toml"
+        before = path.read_bytes()
+        real = os.replace
+        replaced = []
+
+        def replace(src, dst):
+            replaced.append(dst)
+            if len(replaced) > 1:
+                raise PermissionError("held open")
+            return real(src, dst)
+
+        with mock.patch.object(config_mod, "load", side_effect=SystemExit(2)), \
+                mock.patch.object(config_mod.os, "replace", replace), \
+                mock.patch.object(config_mod.time, "sleep"):
+            with self.assertRaises(ValueError) as ctx:
+                config_mod.set_value(self.tmp, "report_mode", "scout")
+        self.assertEqual(
+            str(ctx.exception),
+            "config would not load after setting report_mode; restored")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(
+            [p.name for p in path.parent.iterdir()], ["config.toml"])
+
     def test_missing_file(self):
         with self.assertRaises(ValueError) as raised:
             config_mod.set_value(self.tmp, "report_mode", "scout")

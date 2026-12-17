@@ -439,11 +439,13 @@ class StateKeyB13Test(unittest.TestCase):
         _git(self.repo, "update-ref", "refs/remotes/origin/feat", sha)
         _git(self.repo, "tag", "v1")
         names = {"HEAD": "feat", "refs/heads/feat": "feat",
-                 "refs/remotes/origin/feat": "origin/feat", "v1": "v1"}
+                 "refs/remotes/origin/feat": "origin/feat", "v1": "tags/v1"}
         for tagged in (False, True):
             if tagged:
                 _git(self.repo, "tag", "feat")
                 _git(self.repo, "tag", "origin/feat")
+                # A review of the tag must not move the branch's entry.
+                names["refs/tags/feat"] = "tags/feat"
             for head, key in names.items():
                 with self.subTest(head=head, tagged=tagged):
                     self.assertEqual(
