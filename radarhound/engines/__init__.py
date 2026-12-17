@@ -11,6 +11,7 @@ calls file and review id).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -90,17 +91,28 @@ _NETWORK_MARKERS = (
     "network is unreachable", "unable to connect", "connection error",
 )
 
+# How an answer that is an engine's own error starts (#316): "API Error:
+# ...", "Unable to connect ...", or a JSON object with an "error" key. A
+# sentence about the code that quotes ECONNRESET starts otherwise.
+_ERROR_ANSWER = re.compile(
+    r"\W*(?:(?:[\w.-]+\s+){0,3}[\w.]*error\s*[:(]"
+    r"|unable to connect\b|could not resolve host\b"
+    r"|connection error\W*$|(?:getaddrinfo|connect)\s+e[a-z_]+\b)"
+    r"|\{.*\"error\"", re.IGNORECASE)
+
 
 def _network_failure(line, answer=""):
     """True when the engine's last stderr line, or a one-line answer,
     names a DNS or connection error, which no retry inside the run can
     fix (#320). A JSON-mode engine puts its error in the answer. Earlier
-    stderr lines and longer answers are not searched: a recovered retry
-    or quoted code is not the cause."""
+    stderr lines, longer answers and answers that do not start like an
+    error are not searched: a recovered retry or quoted code is not the
+    cause."""
     try:
         text = str(line or "")
         short = str(answer or "").strip()
-        if len(short) <= 300 and "\n" not in short:
+        if (len(short) <= 300 and "\n" not in short
+                and _ERROR_ANSWER.match(short)):
             text += "\n" + short
         text = text.lower()
         return any(marker in text for marker in _NETWORK_MARKERS)
