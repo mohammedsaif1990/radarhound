@@ -72,17 +72,25 @@ class QuestionOutcomeTest(unittest.TestCase):
                 self.assertEqual(
                     self._line(_q(1, found=1), **{key: [_f("T", 1)]}),
                     "found, %s: T" % where)
+                self.assertEqual(
+                    self._line(_q(1, found=1),
+                               **{key: [_f("T", 1, "UNSURE")]}),
+                    "not proven either way, %s: T" % where)
 
     def test_a_finding_that_left_the_report_is_said(self):
         self.assertTrue(self._line(_q(1, found=1)).startswith(
             "found, but not listed on its own"))
 
     def test_no_answer_is_said(self):
-        self.assertEqual(self._line(_q(1)), "not answered")
+        self.assertEqual(self._line(_q(1, None)), "not answered")
         for status in ("skipped", "failed", "unparsed"):
             with self.subTest(status=status):
                 self.assertEqual(self._line(_q(1, status)),
                                  "not answered (probe %s)" % status)
+
+    def test_an_answer_with_no_reason_is_not_called_unanswered(self):
+        self.assertEqual(self._line(_q(1)),
+                         "no defect reported (the probe gave no reason)")
 
 
 if __name__ == "__main__":

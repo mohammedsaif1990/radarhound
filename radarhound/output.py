@@ -990,7 +990,8 @@ def _question_outcome(question, rank, payload):
 
     Looks for the question's findings in every list of the payload, so a
     finding that was refuted, hidden or set aside never reads as a bare
-    "ok", and a probe that gave no result says "not answered".
+    "ok", a probe that gave no result says "not answered", and one that
+    answered with neither a finding nor a reason says so.
     """
     def mine(key):
         found = []
@@ -1003,17 +1004,19 @@ def _question_outcome(question, rank, payload):
                 found.append(finding)
         return found
 
+    def word(finding):
+        return ("not proven either way"
+                if finding.get("verdict") == "UNSURE" else "found")
+
     parts = []
     for finding in mine("findings"):
-        word = ("not proven either way"
-                if finding.get("verdict") == "UNSURE" else "found")
-        parts.append("%s: %s" % (word, finding.get("title", "")))
+        parts.append("%s: %s" % (word(finding), finding.get("title", "")))
     for key, where in (("mode_hidden", "hidden by the report mode"),
                        ("tracked", "already in the backlog"),
                        ("suppressed", "declined before")):
         for finding in mine(key):
-            parts.append("found, %s: %s" % (
-                where, finding.get("title", "")))
+            parts.append("%s, %s: %s" % (
+                word(finding), where, finding.get("title", "")))
     for finding in mine("refuted"):
         parts.append("refuted: %s" % finding.get("title", ""))
     if parts:
@@ -1025,7 +1028,9 @@ def _question_outcome(question, rank, payload):
         return ("found, but not listed on its own (merged into another "
                 "finding, pre-existing or filtered out)")
     status = str(question.get("probe_status") or "")
-    if status and status != "ok":
+    if status == "ok":
+        return "no defect reported (the probe gave no reason)"
+    if status:
         return "not answered (probe %s)" % status
     return "not answered"
 
