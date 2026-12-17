@@ -199,7 +199,8 @@ def _prose_cite_in_text(path, number, text):
             continue
         written = _cite_path(match.group("after") or match.group("before"))
         if (not written or ("/" + path).endswith("/" + written)
-                or not (_is_file_name(written) or written.rpartition(".")[2]
+                or not (_is_file_name(written, bool(match.group("after")))
+                        or written.rpartition(".")[2]
                         == path.rpartition(".")[2])):
             return True
     return False

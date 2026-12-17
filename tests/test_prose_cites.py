@@ -41,7 +41,7 @@ class ProseCiteTest(unittest.TestCase):
                 encoding="utf-8")
         # A file with no suffix and a second app.py, both long enough.
         (self.tmp / "src" / "b").mkdir()
-        for path in ("Dockerfile", "run", "src/b/app.py"):
+        for path in ("Dockerfile", "run", "justfile", "src/b/app.py"):
             (self.tmp / path).write_text("x" + NL * 600, encoding="utf-8")
 
     def flag(self, body, **extra):
@@ -223,6 +223,68 @@ class ProseCiteTest(unittest.TestCase):
             [finding], {1: ["src/big.py", OWN]},
             {"src/big.py": big, OWN: diff}, self.tmp), 0)
         self.assertEqual(finding, before)
+
+    def test_a_list_ends_only_at_a_number_that_counts_something(self):
+        for body in ("Lines 47, 90 drop it.",
+                     "Lines 12, 90 of the file are wrong.",
+                     "Lines 47 and 90 always drop it.",
+                     "Lines 12 and 90 miss the check."):
+            self.assertEqual(self.flag(body).get("bad_cites"),
+                             [_bad(OWN, 90)], body)
+        for body in ("Lines 12-15 and 500-600 rows are lost.",
+                     "Lines 12, 500 rows are lost.",
+                     "Lines 12 and 500 bytes each are lost."):
+            self.assertNotIn("bad_cites", self.flag(body), body)
+
+    def test_a_list_cut_by_a_count_is_relocated_whole(self):
+        finding = {"chunk": 1, "file": OWN, "line_start": 47, "line_end": 50,
+                   "evidence": [], "body": "Lines 656, 657 drop it."}
+        self.assertEqual(self.relocate(finding), 1)
+        self.assertEqual(finding["body"], "Lines 46, 47 drop it.")
+        finding = {"chunk": 1, "file": OWN, "line_start": 47, "line_end": 50,
+                   "evidence": [], "body": "Lines 656 and 657 always fail."}
+        self.assertEqual(self.relocate(finding), 1)
+        self.assertEqual(finding["body"], "Lines 46 and 47 always fail.")
+
+    def test_stray_cite_groups_agree_with_each_other(self):
+        chunk = ["src/lib.py", OWN]
+        diffs = {path: _new_file_diff(path, SIZES[path]) for path in chunk}
+        finding = {"chunk": 1, "file": OWN, "line_start": 80, "line_end": 82,
+                   "evidence": [],
+                   "body": "Line 75 is stale. Lines 14 and 75 drop it."}
+        self.assertEqual(findings_mod.relocate_diff_positions(
+            [finding], {1: chunk}, diffs, self.tmp), 1)
+        # Line 75 moves once, with the first group; the second group would
+        # have moved it again, so it stays as written.
+        self.assertEqual(finding["body"],
+                         "Line 5 is stale. Lines 14 and 75 drop it.")
+
+    def test_code_names_and_products_are_no_files(self):
+        for body in ("`console.log` at line 90 prints stale state.",
+                     "`response.json` at line 90 is stale.",
+                     "Unlike Node.js, this reads it twice. Line 90 drops it.",
+                     "Vue.js renders it. Line 90 is too late."):
+            self.assertEqual(self.flag(body).get("bad_cites"),
+                             [_bad(OWN, 90)], body)
+        for body in ("It fails at line 90 of data.json.",
+                     "It fails at line 90 of notes.log."):
+            self.assertNotIn("bad_cites", self.flag(body), body)
+        finding = self.flag("See line 90 of data.json.",
+                            evidence=[_at(OWN, 90)])
+        self.assertEqual(finding.get("bad_cites"), [_bad(OWN, 90)])
+        self.assertIsNone(output_mod.bad_cites_line(finding))
+
+    def test_a_bare_file_name_and_a_path_name_a_file(self):
+        for body in ("justfile calls it. Line 90 is too late.",
+                     "./run starts it. Line 90 is too late."):
+            self.assertNotIn("bad_cites", self.flag(body), body)
+        self.assertEqual(self.flag("Then we run it. Line 90 drops it.")
+                         .get("bad_cites"), [_bad(OWN, 90)])
+
+    def test_an_evidence_cite_speaks_for_its_own_lines_only(self):
+        item = _at("src/big.py", 12) + " reads it; line 90 is stale"
+        finding = self.flag("Fine.", evidence=[item])
+        self.assertEqual(finding.get("bad_cites"), [_bad(OWN, 90)])
 
 
 if __name__ == "__main__":

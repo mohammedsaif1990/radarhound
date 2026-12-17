@@ -961,10 +961,14 @@ _TO = r"(?:\s*(?:-|\u2013|to\b|through\b)\s*\d+)?"
 # "lines" may head a list ("lines 12, 15 and 20-22"), but a number that
 # counts something is no line: "lines 12-15, 500 rows", "lines 12 and 500
 # rows". "line 12 of the CSV" is not a line of a file in the tree.
-_MORE = (r"(?:\s*(?:,\s*(?:and|or)\b|and\b|or\b|&)\s*\d+" + _TO
-         + r"(?!\w|\.\d|\s+[a-z]+s\b)"
-         + r"|\s*,\s*\d+" + _TO + r"(?!\w|\.\d)(?=\s*(?:[,.;:)\]&]|$"
-         + r"|(?:and|or)\b|(?:of|in)\s+`?" + _CITE_PATH + r")))*")
+_MORE = (r"(?:\s*(?:,\s*(?:and|or)\b|,|and\b|or\b|&)\s*\d+" + _TO
+         + r"(?!\w|\.\d|\s*(?:-|\u2013)\s*\d))*")
+# What a number may count ("lines 12 and 500 rows"): it ends the list.
+_COUNTED = re.compile(
+    r"\s+(?:rows?|items?|entries|entry|bytes?|chars?|characters?|words?|"
+    r"times|files?|records?|columns?|cells?|tokens?|elements?|calls?|"
+    r"errors?|matches|hits?|results?|bugs?|lines|samples?|requests?|"
+    r"users?|tests?|cases?)\b", re.IGNORECASE)
 _PROSE_CITE_RE = re.compile(
     r"(?:(?<![\w/.\\-])(?P<before>" + _CITE_PATH + r")`?"
     r"(?:,|:|\s+at|\s+on)?\s+)?"
@@ -982,20 +986,43 @@ _FILE_SUFFIXES = frozenset(
     " java js json jsx kt kts less log lua md mjs php pl proto ps1"
     " py pyi rb rs rst scala scss sh sql svg swift tf toml ts tsv tsx txt vue"
     " xml yaml yml".split())
+# "console.log" and "response.json" are code names: these suffixes count
+# only when the tree has files like them. "Node.js" is a product.
+_CODE_SUFFIXES = frozenset(("log", "json"))
+_BARE_FILES = frozenset(
+    "justfile gradlew mvnw configure makefile dockerfile procfile rakefile"
+    " gemfile vagrantfile jenkinsfile brewfile".split())
+_PRODUCTS = frozenset(
+    "node.js vue.js next.js nuxt.js express.js three.js d3.js react.js"
+    " angular.js ember.js backbone.js".split())
 
 
-def _is_file_name(name):
+def _is_file_name(name, written=False):
     """Whether ``name`` ends like a file ("data.csv"), in the tree or not;
-    "obj.method" and "self.log" are code names."""
+    "obj.method" and "self.log" are code names. One that is written as a
+    file ("line 9 of data.json") may end in log or json too."""
+    suffix = name.rpartition(".")[2].lower()
     return (not name.startswith(("self.", "this.", "cls."))
-            and name.rpartition(".")[2].lower() in _FILE_SUFFIXES)
+            and name.lower() not in _PRODUCTS
+            and suffix in (_FILE_SUFFIXES if written
+                           else _FILE_SUFFIXES - _CODE_SUFFIXES))
 
 
 def _prose_numbers(match):
     """``[(number, start, end)]`` of a cite in words, in text order."""
     start, end = match.span("many" if match.group("many") else "one")
-    return [(int(found.group()), found.start(), found.end()) for found
-            in re.compile(r"\d+").finditer(match.string, start, end)]
+    out = []
+    for found in re.compile(r"\d+(?:\s*(?:-|\u2013|to\b|through\b)\s*\d+)?"
+                            ).finditer(match.string, start, end):
+        # A number that counts something ("500 rows") ends the list.
+        if out and _COUNTED.match(match.string, found.end()):
+            break
+        out.extend((int(num.group()), found.start() + num.start(),
+                    found.start() + num.end())
+                   for num in re.finditer(r"\d+", found.group()))
+        if _COUNTED.match(match.string, found.end()):
+            break
+    return out
 
 
 class _CiteReader:
@@ -1037,10 +1064,10 @@ class _CiteReader:
         found = self.names().get(path) or []
         return found[0] if len(found) == 1 else None
 
-    def _is_source(self, name):
+    def _is_source(self, name, written=False):
         """Whether ``name`` ends like a file, or like one of the tree
         ("x.test.py"), so it is no code name ("self.total")."""
-        if _is_file_name(name):
+        if _is_file_name(name, written):
             return True
         if self._kinds is None:
             self._kinds = {entry.rsplit(".", 1)[-1] for entry in self.names()
@@ -1062,11 +1089,14 @@ class _CiteReader:
         said, evidence = context
         for match in _NAMED_RE.finditer(
                 said + " " + _CITE_RE.sub(near, evidence)):
-            written = _cite_path(match.group(0).strip("`").rstrip(".("))
+            raw = match.group(0).strip("`").rstrip(".(")
+            written = _cite_path(raw)
             if not written or ("/" + own).endswith("/" + written):
                 continue
-            # "we run the test" names no file called run or test.
-            if not match.group("tick") and re.fullmatch("[a-z]+", written):
+            # "we run the test" names no file called run or test; "./run"
+            # and "justfile" do.
+            if (not match.group("tick") and re.fullmatch("[a-z]+", raw)
+                    and raw not in _BARE_FILES):
                 continue
             name = written.rsplit("/", 1)[-1]
             found = [path for path in names.get(name) or []
@@ -1095,7 +1125,8 @@ class _CiteReader:
             written = match.group("after") or match.group("before")
             path = self.resolve(written, own) if written else None
             if not path and own and not (
-                    written and self._is_source(written)) and (
+                    written and self._is_source(
+                        written, bool(match.group("after")))) and (
                     not self._may_mean_another(
                         context, own, max(cite[0] for cite in numbers))):
                 path = own
@@ -1124,8 +1155,8 @@ def _cite_context(finding, text):
     for lines near its own: one of line 12 does not explain "line 90"."""
     said = [str(finding.get(key) or "")
             for key in ("title", "body", "why_call")]
-    return (" ".join(said + [str(text)]),
-            str(finding.get("evidence") or ""))
+    return (" ".join(said),
+            str(finding.get("evidence") or "") + " " + str(text))
 
 
 def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
@@ -1712,13 +1743,15 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                 return None
             return new
 
+        agreed = dict(mapping)
         for group in strays:
             for maps_pair in position_maps(finding):
                 tried = attempt(maps_pair, group)
                 if tried and rising(group, tried) and all(
-                        mapping.get(cite, new) == new
+                        agreed.get(cite, new) == new
                         for cite, new in tried.items()):
                     loose[tuple(group)] = tried
+                    agreed.update(tried)
                     break
         if not mapping and not loose:
             continue
