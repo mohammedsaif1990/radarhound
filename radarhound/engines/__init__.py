@@ -92,11 +92,14 @@ _NETWORK_MARKERS = (
 )
 
 # How an answer that is an engine's own error starts (#316): "API Error:
-# ...", "Unable to connect ...", or a JSON object with an "error" key. A
-# sentence about the code that quotes ECONNRESET starts otherwise.
+# ...", "[ERROR] ...", "Failed to connect ...", or a JSON object with an
+# "error" key. A sentence about the code that quotes ECONNRESET starts
+# otherwise; so at most one word besides "API" may stand before "error:".
 _ERROR_ANSWER = re.compile(
-    r"\W*(?:(?:[\w.-]+\s+){0,3}[\w.]*error\s*[:(]"
-    r"|unable to connect\b|could not resolve host\b"
+    r"\W*(?:(?:api\s+)?(?:[\w.-]+\s+)?(?:api\s+)?[\w.]*error\s*[:(\]]"
+    r"|error connecting\b|failed to (?:connect|fetch)\b|fetch failed\b"
+    r"|unable to connect\b|network is unreachable\b|dial tcp\b"
+    r"|request to \S+ failed\b|(?:curl: \(\d+\) )?could not resolve host\b"
     r"|connection error\W*$|(?:getaddrinfo|connect)\s+e[a-z_]+\b)"
     r"|\{.*\"error\"", re.IGNORECASE)
 

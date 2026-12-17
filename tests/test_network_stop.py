@@ -34,6 +34,17 @@ class NetworkReasonTest(unittest.TestCase):
         for text in ("TypeError: fetch failed (ECONNREFUSED)",
                      "Connection error.",
                      "getaddrinfo EAI_AGAIN api.example.com",
+                     "Failed to connect to api.example.com: ECONNREFUSED",
+                     "Error connecting to api.example.com: ETIMEDOUT",
+                     "fetch failed: ENOTFOUND",
+                     "[ERROR] getaddrinfo ENOTFOUND api.example.com",
+                     "Network is unreachable",
+                     "dial tcp 192.0.2.1:443: network is unreachable",
+                     "request to https://api.example.com/v1 failed, "
+                     "reason: ECONNRESET",
+                     "curl: (6) Could not resolve host: api.example.com",
+                     "Claude API error: ENOTFOUND",
+                     "API connection error: ECONNRESET",
                      '{"type":"error","error":{"message":"ETIMEDOUT"}}'):
             with self.subTest(text=text):
                 self.assertEqual(
@@ -44,7 +55,8 @@ class NetworkReasonTest(unittest.TestCase):
         for text in ("Checking how client.py handles ECONNRESET.",
                      "The retry loop swallows every connection error it "
                      "gets.",
-                     "Error handling for ETIMEDOUT is missing here."):
+                     "Error handling for ETIMEDOUT is missing here.",
+                     "Swallowed connection error: ECONNRESET is ignored."):
             with self.subTest(text=text):
                 self.assertEqual(
                     failure_reason(EngineResult(text=text, rc=1)),
