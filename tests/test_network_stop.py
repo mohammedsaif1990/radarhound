@@ -45,6 +45,10 @@ class NetworkReasonTest(unittest.TestCase):
                      "curl: (6) Could not resolve host: api.example.com",
                      "Claude API error: ENOTFOUND",
                      "API connection error: ECONNRESET",
+                     "OpenAI API connection error: ECONNRESET",
+                     "API stream error: ECONNRESET",
+                     "Unexpected network error: ETIMEDOUT",
+                     "Failed to fetch https://api.example.com: ENOTFOUND",
                      '{"type":"error","error":{"message":"ETIMEDOUT"}}'):
             with self.subTest(text=text):
                 self.assertEqual(
@@ -56,7 +60,9 @@ class NetworkReasonTest(unittest.TestCase):
                      "The retry loop swallows every connection error it "
                      "gets.",
                      "Error handling for ETIMEDOUT is missing here.",
-                     "Swallowed connection error: ECONNRESET is ignored."):
+                     "Swallowed connection error: ECONNRESET is ignored.",
+                     "Wrapped API connection error: ECONNRESET is lost.",
+                     "The network error: ETIMEDOUT case is not handled."):
             with self.subTest(text=text):
                 self.assertEqual(
                     failure_reason(EngineResult(text=text, rc=1)),
@@ -125,11 +131,32 @@ class NetworkStreakTest(unittest.TestCase):
             budget.note_outcome(1, 0, error=NET, seconds=180.0,
                                 started=1021.0)
             self.assertEqual(budget.net_streak, 1)
-            self.assertEqual(budget.fail_streak, 2)
+            self.assertEqual(budget.fail_streak, 1)
             clock.return_value = 1400.0
             budget.note_outcome(1, 0, error=NET, seconds=198.0,
                                 started=1202.0)
             self.assertEqual(budget.net_streak, 2)
+
+    def test_calls_noted_late_count_by_their_own_times(self):
+        # The sibling step notes its calls after the last one is in.
+        budget = self._budget()
+        with mock.patch.object(budget_mod.time, "perf_counter",
+                               mock.Mock(return_value=1500.0)):
+            budget.note_outcome(1, 0, error=NET, seconds=200.0,
+                                started=1000.0)
+            budget.note_outcome(1, 0, error=NET, seconds=180.0,
+                                started=1250.0)
+        self.assertEqual(budget.net_streak, 2)
+        self.assertIsNotNone(budget.check())
+
+    def test_failing_leaves_calls_and_minutes_out(self):
+        budget = budget_mod.Budget(1, 60, fail_streak_limit=2)
+        budget.note_call()
+        self.assertIn("max_calls_per_review", budget.check())
+        self.assertIsNone(budget.failing())
+        budget.note_outcome(1, 0)
+        budget.note_outcome(1, 0)
+        self.assertIn("engine failing: 2 calls", budget.failing())
 
     def test_a_mixed_streak_does_not_stop_early(self):
         budget = self._budget()

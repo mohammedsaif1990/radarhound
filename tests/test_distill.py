@@ -341,6 +341,31 @@ class DistillTest(unittest.TestCase):
                 .read_text(encoding="utf-8").splitlines()[-1])
             self.assertEqual(record["error"], want)
 
+    def test_a_failing_engine_stops_the_batches_left(self):
+        from contextlib import redirect_stdout
+
+        cfg = default_config()
+        cfg.distill_batch = 1
+        cfg.engine_fail_streak = 2
+        feedback_mod.save_feedback(
+            self.repo, [_item("accepted", "app/a%d.py" % index, index)
+                        for index in range(5)])
+        lessons_mod.save_lessons(self.repo, [])
+        engine = FakeEngine(responses={"*": ""})
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            summary = distill_mod.run_distillation(
+                self.repo, cfg, engine=engine)
+        self.assertEqual(len(engine.calls), 2)
+        self.assertEqual(summary["failed"], 2)
+        self.assertEqual(summary["not_tried"], 3)
+        self.assertIn("distilled 0 items in 2 batches: ", out.getvalue())
+        self.assertIn("calls.jsonl); 3 batches not tried: engine failing: "
+                      "2 calls in a row failed", out.getvalue())
+        self.assertFalse(any(
+            item["distilled"]
+            for item in feedback_mod.load_feedback(self.repo)))
+
     def test_failed_call_leaves_batch_undistilled(self):
         items = [_item("accepted", "app/zero.py", 0),
                  _item("accepted", "app/one.py", 1)]

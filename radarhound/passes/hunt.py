@@ -1116,6 +1116,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                 "conclusion in the output contract above: "
                                 "JSON lines only, then the done line.\n\n"
                                 + (_repair_cut or ""))
+                            repair_started = time.perf_counter()
                             try:
                                 repair_result = use_eng.run(
                                     repair_task, snapshot, "none",
@@ -1160,7 +1161,9 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                             try:
                                 budget.note_outcome(
                                     repair_rc, len(repair_answer),
-                                    error=_why_repair)
+                                    error=_why_repair,
+                                    seconds=repair_seconds,
+                                    started=repair_started)
                             except Exception:
                                 pass
                             call_records.append({
