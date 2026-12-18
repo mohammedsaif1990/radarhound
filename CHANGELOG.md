@@ -35,6 +35,9 @@ change behaviour.
   rename briefly when Windows holds the file, as `rh config set` did, and a
   `PermissionError` that still escapes ends the command with a plain message
   instead of a traceback (#333).
+- `rh running` leaves out runs on a repository in the system temp folder
+  unless `RADARHOUND_RUNNING_DIR` is set, so a test suite no longer holds
+  back a real review (#341).
 - Calls that one network drop cuts off side by side count once, also the
   quick ones, so a short drop no longer stops the review (#316).
 - The sibling step skips its queued searches once the engine keeps
