@@ -339,19 +339,27 @@ class Budget:
                 network = str(error or "").startswith("network error")
                 slow = (network and isinstance(seconds, (int, float))
                         and seconds >= NETWORK_SLOW_S)
-                if (slow and self.net_streak and started is not None
+                # When the call ended, never later than now: a pass may
+                # note its calls only after the last one is in.
+                ended = time.perf_counter()
+                if (started is not None
+                        and isinstance(seconds, (int, float))):
+                    ended = min(ended, started + seconds)
+                if (network and started is not None
+                        and self._net_noted_at is not None
                         and started < self._net_noted_at):
+                    # The drop that is counted already cut this one off.
+                    if slow and not self.net_streak:
+                        self.net_streak = 1
+                        self._net_noted_at = ended
                     return
                 self.fail_streak = self.fail_streak + 1
                 if not network:
                     self.net_streak = 0
-                elif slow:
-                    self.net_streak = self.net_streak + 1
-                    # When the call ended, never later than now: a pass may
-                    # note its calls only after the last one is in.
-                    ended = time.perf_counter()
-                    if started is not None:
-                        ended = min(ended, started + seconds)
+                    self._net_noted_at = None
+                else:
+                    if slow:
+                        self.net_streak = self.net_streak + 1
                     self._net_noted_at = ended
                 if error:
                     # Only the kind ("timed out", "exit 2") goes into the
@@ -361,6 +369,7 @@ class Budget:
             else:
                 self.fail_streak = 0
                 self.net_streak = 0
+                self._net_noted_at = None
                 self.last_failure = None
         except Exception:
             pass

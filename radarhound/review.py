@@ -5365,6 +5365,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
         _eval_summary = None
     return {
         "payload": payload,
+        "failing": budget.failing(),
         "unanswered": _eval_summary[0] if _eval_summary else 0,
         "asked": _eval_summary[1] if _eval_summary else 0,
         "unit": _eval_summary[2] if _eval_summary else None,

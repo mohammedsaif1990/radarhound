@@ -18,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -444,14 +445,20 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     Writes ``.radarhound/eval/<run_id>/<mr>-r<k>.json`` + ``.md``,
     one line per repeat to ``.radarhound/eval.jsonl``, sampled
     ``extras.md``, and prints a per-MR table plus the mean and spread
-    of recall. Exits 2/3 on key/sha/leakage problems. ``context_file``
-    is an optional per-MR title/description JSON file (B4).
+    of recall. Exits 2/3 on key/sha/leakage problems, and 1 when an
+    engine keeps failing: the run stops there, and the repeat it was in
+    gets no recall (#316). ``context_file`` is an optional per-MR
+    title/description JSON file (B4).
     """
+    from threading import Lock
+
+    from . import budget as budget_mod
     from . import calllog
     from . import config as config_mod
     from . import lessons as lessons_mod
     from . import output as output_mod
     from . import review as review_mod
+    from .engines import failure_reason
 
     root = Path(root)
     if cfg is None:
@@ -550,6 +557,12 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     eval_jsonl = root / ".radarhound" / "eval.jsonl"
     recalls = []
     all_extras = []
+    # Only the failure stop of a review's budget, for the matcher calls.
+    streak = budget_mod.Budget(
+        repeat * len(entries), 0,
+        fail_streak_limit=getattr(cfg, "engine_fail_streak", 6))
+    streak_lock = Lock()
+    stopped = []
     for rep in range(1, repeat + 1):
         per_mr = {}
         total_real = 0
@@ -558,6 +571,9 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         total_calls = 0
 
         def _run_one(mr_key, entry):
+            """Review and score one MR; None when an engine is failing."""
+            if stopped:
+                return None
             base = entry.get("base") or ""
             head = entry.get("head") or ""
             review_id = "%s-r%d" % (mr_key, rep)
@@ -576,12 +592,16 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             rh_findings = result["findings"]
             json_path, md_path = output_mod.write_review(
                 eval_dir, review_id, payload, chunks, scope)
+            if result.get("failing"):
+                stopped.append("MR %s: %s" % (mr_key, result["failing"]))
+                return None
             # Matcher call on verify_engine, tools off.
             key_findings = key_all[mr_key]
             task = build_eval_matcher_task(key_findings, rh_findings)
             workdir = tempfile.mkdtemp(prefix="rh-eval-")
             try:
                 engine = _matcher_engine()
+                call_started = time.perf_counter()
                 try:
                     mresult = engine.run(
                         task, workdir, "none", None, None,
@@ -592,6 +612,10 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                     mresult = EngineResult(
                         text="", seconds=0.0, rc=1,
                         stderr_tail=str(exc)[-2000:])
+                call_ended = time.perf_counter()
+                text = getattr(mresult, "text", "") or ""
+                why = failure_reason(
+                    mresult, getattr(mresult, "rc", 0), text)
                 calllog.record(
                     root / ".radarhound" / "calls.jsonl",
                     engine=getattr(engine, "name", verify_name),
@@ -601,13 +625,28 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                     seconds=getattr(mresult, "seconds", 0.0),
                     rc=getattr(mresult, "rc", 0),
                     task_chars=len(task),
-                    answer_chars=len(
-                        getattr(mresult, "text", "") or ""),
+                    answer_chars=len(text),
                     review_id=review_id,
                     pass_name="match",
                     usage=getattr(mresult, "usage", None),
+                    error=why,
                 )
-                text = getattr(mresult, "text", "") or ""
+                try:
+                    if float(getattr(mresult, "seconds", 0.0)) > 0:
+                        call_started = max(
+                            call_started,
+                            call_ended - float(mresult.seconds))
+                except (TypeError, ValueError):
+                    pass
+                with streak_lock:
+                    streak.note_outcome(
+                        getattr(mresult, "rc", 0), len(text), error=why,
+                        seconds=getattr(mresult, "seconds", None),
+                        started=call_started)
+                    failing = streak.failing()
+                if failing:
+                    stopped.append("MR %s, matcher: %s" % (mr_key, failing))
+                    return None
                 if getattr(mresult, "rc", 0) == 0:
                     mapping = parse_eval_matches(
                         text, len(key_findings), len(rh_findings))
@@ -799,8 +838,10 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         ordered_results = {}
         if parallel_mrs <= 1:
             for mr_key, entry in entries:
-                _key, _entry_result, _extras, _real, _score, _mins, _calls = _run_one(
-                    mr_key, entry)
+                scored = _run_one(mr_key, entry)
+                if scored is None:
+                    break
+                _key, _entry_result, _extras, _real, _score, _mins, _calls = scored
                 ordered_results[str(mr_key)] = (
                     _entry_result, _extras, _real, _score, _mins, _calls)
         else:
@@ -812,13 +853,20 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                 }
                 tmp_results = {}
                 for future, mr_key in list(future_by_key.items()):
-                    _key, _entry_result, _extras, _real, _score, _mins, _calls = future.result()
+                    scored = future.result()
+                    if scored is None:
+                        continue
+                    _key, _entry_result, _extras, _real, _score, _mins, _calls = scored
                     tmp_results[str(_key)] = (
                         _entry_result, _extras, _real, _score, _mins, _calls)
                 for mr_key, _entry in entries:
-                    ordered_results[str(mr_key)] = tmp_results[str(mr_key)]
+                    if str(mr_key) in tmp_results:
+                        ordered_results[str(mr_key)] = tmp_results[str(mr_key)]
             finally:
                 pool.shutdown(wait=True)
+        if stopped:
+            # A recall over some of the MRs would compare with nothing.
+            break
         for mr_key in selected:
             _entry_result, _extras, _real, _score, _mins, _calls = ordered_results[str(mr_key)]
             per_mr[str(mr_key)] = _entry_result
@@ -889,11 +937,12 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     print("eval %s key %s memory %s lessons %d" % (
         run_id, key_path, "on" if use_memory else "off", lessons_active))
     last_line = None
-    try:
-        last_line = json.loads(
-            eval_jsonl.read_text(encoding="utf-8").strip().splitlines()[-1])
-    except (OSError, ValueError, IndexError):
-        last_line = None
+    if recalls:
+        try:
+            last_line = json.loads(eval_jsonl.read_text(
+                encoding="utf-8").strip().splitlines()[-1])
+        except (OSError, ValueError, IndexError):
+            last_line = None
     if last_line is not None:
         for mr_key in selected:
             info = (last_line.get("per_mr") or {}).get(str(mr_key)) or {}
@@ -922,10 +971,14 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         except Exception:
             incomplete = []
         print("incomplete MRs: [%s]" % ", ".join(incomplete))
-    mean_recall = sum(recalls) / len(recalls) if recalls else 0.0
-    spread = (max(recalls) - min(recalls)) if recalls else 0.0
-    print("mean recall %.3f spread %.3f over %d repeats" % (
-        mean_recall, spread, len(recalls)))
+    if recalls:
+        print("mean recall %.3f spread %.3f over %d repeats" % (
+            sum(recalls) / len(recalls), max(recalls) - min(recalls),
+            len(recalls)))
+    if stopped:
+        print("radarhound: eval stopped (%s); %d of %d repeats finished"
+              % (stopped[0], len(recalls), repeat), file=sys.stderr)
+        raise SystemExit(1)
     return run_id, recalls
 
 
