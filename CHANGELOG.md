@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- A JSON, YAML or TOML file under a docs folder (for example
+  `docs/fingerprint.json`) is reviewed as code, not skipped as prose,
+  unless a docs glob ending in its extension matches it; when the whole
+  review is skipped the header says "nothing reviewed" next to the zero (#336).
 - Every file `rh` rewrites in place (feedback, findings, lessons, canary,
   the page, review state and learned merge requests) now retries the final
   rename briefly when Windows holds the file, as `rh config set` did, and a
