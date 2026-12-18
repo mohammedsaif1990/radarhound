@@ -26,6 +26,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import fsutil
+
 SEVERITIES = ("Critical", "Major", "Minor")
 ALL_SEVERITIES = ("Critical", "Major", "Minor", "Trivial", "Nitpick")
 SEVERITY_RE = re.compile(r"Critical|Major|Minor|Trivial|Nitpick")
@@ -477,13 +479,11 @@ def load_learned(root, memory_dir=None):
 
 def save_learned(root, learned, memory_dir=None):
     """Rewrite ``learned_mrs.json`` atomically."""
-    import os
-
     path = learned_path(root, memory_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(learned, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fsutil.replace_retry(tmp, path)
 
 
 def _bump_lesson_accepted(root, lesson_ids, memory_dir=None):

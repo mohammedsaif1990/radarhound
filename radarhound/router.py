@@ -30,16 +30,39 @@ def is_agent_doc(path):
         return True
     return ".claude" in parts
 
+_DATA_EXTENSIONS = (".json", ".yaml", ".yml", ".toml")
+
+
+def _is_data_file(path, globs):
+    """True for a JSON, YAML or TOML file that no docs glob ending in its
+    extension matches: a data file a program reads is not prose (#336)."""
+    from .config import match_glob
+
+    text = str(path).lower()
+    for extension in _DATA_EXTENSIONS:
+        if text.endswith(extension):
+            return not any(
+                str(glob).lower().endswith(extension)
+                and match_glob(str(path), glob) for glob in globs)
+    return False
+
 
 def is_docs_file(path, cfg):
-    """True when a path counts as docs (honours ``review_agent_docs``)."""
+    """True when a path counts as docs (honours ``review_agent_docs``).
+
+    A data file (JSON, YAML, TOML) under a folder glob such as
+    ``docs/**`` is code to review, unless a docs glob names its
+    extension."""
     from .config import matches_any
 
     if is_agent_doc(path):
         if bool(getattr(cfg, "review_agent_docs", False)):
             return False
         return True
-    return matches_any(str(path), getattr(cfg, "docs_globs", []))
+    globs = getattr(cfg, "docs_globs", [])
+    if _is_data_file(path, globs):
+        return False
+    return matches_any(str(path), globs)
 
 
 def is_test_file(path, cfg):

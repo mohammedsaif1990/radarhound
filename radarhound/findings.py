@@ -23,6 +23,8 @@ import os
 import re
 from pathlib import Path
 
+from . import fsutil
+
 STORE_FILE = ".radarhound/findings.jsonl"
 
 STATUSES = ("open", "accepted", "declined", "fixed")
@@ -885,7 +887,7 @@ def save_store(path, store):
     with open(tmp, "w", encoding="utf-8") as handle:
         for fp in sorted(store):
             handle.write(json.dumps(store[fp]) + "\n")
-    os.replace(tmp, store_path)
+    fsutil.replace_retry(tmp, store_path)
 
 
 def record_groups(store_path, findings, review_id):
