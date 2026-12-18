@@ -135,6 +135,13 @@ rh stats                       # reviews, findings, time and money
 
 `rh <command> --help` lists every flag.
 
+A review reads a branch from the clone's remotes, so a branch that exists
+only on your machine is not seen by a review clone: push it to `origin`,
+then run `rh review --head my-branch`. When the clone has no local
+`my-branch` but a remote has it, rh fetches it, says "no local branch
+my-branch; reviewing origin/my-branch" and reviews that. `--branch` only
+names the state key; it never chooses what is reviewed.
+
 ## Use from your coding agent
 
 `rh setup` installs a `radarhound` skill for the agent you choose: in

@@ -68,7 +68,10 @@ def build_parser():
     )
     review = sub.add_parser("review", help="review the current change scope")
     review.add_argument("--base", default=None, help="base ref (default: config)")
-    review.add_argument("--head", default=None, help="head ref (default: HEAD)")
+    review.add_argument(
+        "--head", default=None,
+        help="head ref (default: HEAD); a branch name this clone lacks is fetched from the remote that has it (origin when it is the only remote) and reviewed as <remote>/<name>",
+    )
     review.add_argument(
         "--no-fetch", action="store_true",
         help="review against the local copy of the base without fetching it first",

@@ -30,6 +30,9 @@ change behaviour.
 
 ### Fixed
 
+- The README and `rh review --help` say how to get a branch into the review
+  clone: push it to the remote and pass `--head <name>`, which is fetched
+  from the remote that has it; `--branch` stays the state key (#344).
 - Calls that one network drop cuts off side by side count once, also the
   quick ones, so a short drop no longer stops the review (#316).
 - The sibling step skips its queued searches once the engine keeps
