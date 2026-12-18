@@ -57,3 +57,24 @@ def run(args, cwd=None, env=None, timeout=None):
             returncode=completed.returncode,
         )
     return completed.stdout
+
+
+def short_name(ref):
+    """The short name of a full ref: ``refs/heads/a/b`` gives ``a/b``,
+    ``refs/remotes/origin/a`` gives ``origin/a`` and ``refs/tags/v1`` gives
+    ``tags/v1``, so a tag never has the name of a branch. Git's own short
+    name changes when a tag has the same name (``heads/a/b``,
+    ``remotes/origin/a``), this one does not (#316). Any other text comes
+    back unchanged."""
+    for prefix in ("refs/heads/", "refs/remotes/", "refs/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix):]
+    return ref
+
+
+def checked_out_branch(cwd):
+    """The name of the branch checked out in ``cwd``, also when a tag has
+    the same name; raises :class:`GitError` when the checkout is
+    detached."""
+    return short_name(
+        run(["symbolic-ref", "-q", "HEAD"], cwd=str(cwd)).strip())

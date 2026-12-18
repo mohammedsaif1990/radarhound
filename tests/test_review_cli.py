@@ -178,7 +178,7 @@ class ReviewCliTest(unittest.TestCase):
             "radarhound: no report was written by this run", err.getvalue()
         )
 
-    def test_a_git_error_keeps_its_message_and_no_extra_line(self):
+    def test_a_git_error_also_says_no_report_was_written(self):
         err = io.StringIO()
         with redirect_stderr(err), mock.patch(
             "radarhound.review.run_review",
@@ -186,8 +186,10 @@ class ReviewCliTest(unittest.TestCase):
         ):
             code = main(["review"])
         self.assertEqual(code, 2)
-        self.assertIn("radarhound: git error: boom", err.getvalue())
-        self.assertNotIn("no report was written", err.getvalue())
+        self.assertEqual(
+            err.getvalue(),
+            "radarhound: git error: boom\n"
+            "radarhound: no report was written by this run\n")
 
     def test_a_zero_system_exit_adds_no_line(self):
         err = io.StringIO()

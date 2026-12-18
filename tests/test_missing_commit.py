@@ -36,6 +36,18 @@ class MissingCommitTest(unittest.TestCase):
         self.assertIn("is not in this clone", err.getvalue())
         self.assertNotIn("ambiguous argument", err.getvalue())
 
+    def test_an_unknown_commit_is_refused_before_any_fetch(self):
+        with mock.patch.object(review_mod, "_ensure_head_fresh") as head, \
+                mock.patch.object(review_mod, "_ensure_base_fresh") as base:
+            with redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit) as ctx:
+                review_mod.run_review(repo=self.repo, base="main",
+                                      head="1234567890ab", dry_run=True)
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("is not in this clone", err.getvalue())
+        head.assert_not_called()
+        base.assert_not_called()
+
     def test_known_commits_names_and_none_pass(self):
         sha = _git(self.repo, "rev-parse", "HEAD").strip()
         self.assertIsNone(

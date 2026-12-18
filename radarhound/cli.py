@@ -475,6 +475,8 @@ def _main(argv):
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)
+            print("radarhound: no report was written by this run",
+                  file=sys.stderr)
             return 2
         except SystemExit as exc:
             if exc.code not in (0, None):

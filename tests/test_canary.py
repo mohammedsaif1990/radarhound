@@ -128,8 +128,9 @@ class CanaryReviewRefusalTest(unittest.TestCase):
         self.repo = _make_repo()
         self.old_cwd = Path.cwd()
         os.chdir(self.repo)
-        self.addCleanup(os.chdir, self.old_cwd)
+        # Cleanups run last first: leave the folder, then remove it.
         self.addCleanup(shutil.rmtree, str(self.repo), True)
+        self.addCleanup(os.chdir, self.old_cwd)
         from radarhound.cli import main
 
         self.assertEqual(main(["init"]), 0)

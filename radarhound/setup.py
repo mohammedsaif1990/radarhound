@@ -101,8 +101,8 @@ def default_branch(root):
     from . import gitutil
 
     try:
-        ref = gitutil.run(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                          cwd=root).strip()
+        ref = gitutil.short_name(gitutil.run(
+            ["symbolic-ref", "refs/remotes/origin/HEAD"], cwd=root).strip())
         if ref:
             return ref.split("/", 1)[1] if "/" in ref else ref
     except Exception:
@@ -115,8 +115,8 @@ def default_branch(root):
         except Exception:
             continue
     try:
-        branches = gitutil.run(["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-                               cwd=root).split()
+        branches = gitutil.run(["for-each-ref", "--format=%(refname:lstrip=2)",
+                                "refs/heads"], cwd=root).split()
     except Exception:
         branches = []
     return branches[0] if len(branches) == 1 else None

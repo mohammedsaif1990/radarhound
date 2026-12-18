@@ -71,6 +71,20 @@ change behaviour.
 - A review lock whose start time is missing, unusable or in the future is
   judged and shown by the lock file's own time, so an old one is replaced
   and `--wait` no longer waits its full limit behind it (#316).
+- A lock start up to a minute ahead is believed, so a holder on another
+  machine whose clock runs a little fast keeps its lock (#316).
+- A tag with the same name as the checked-out branch no longer makes
+  `review --branch` refuse that branch or hides the note for a checkout
+  behind its upstream (#316).
+- `rh config set` says so when it could not put the old config back after
+  a value that does not load, instead of "restored"; a failed restore no
+  longer leaves an empty config (#316).
+- A tag with the name of the reviewed branch no longer changes the key that
+  the last reviewed head is stored under, a review of a tag has a key of
+  its own (tags/<name>), and `rh setup` finds the default branch beside
+  such a tag (#316).
+- A review that ends on a git error also says that no report was written
+  (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).

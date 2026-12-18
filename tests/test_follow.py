@@ -259,15 +259,20 @@ class FollowOnceTest(unittest.TestCase):
 
     def test_checked_out_branch_refuses_before_loop(self):
         _git(self.follower, "checkout", "feat")
-        calls = []
-        buf = io.StringIO()
-        code = self.run_follow(
-            repo=self.follower, source=str(self.src), branch="feat",
-            once=True, review_fn=_stub(calls), out=buf)
-        self.assertEqual(code, 2)
-        self.assertIn("check out another branch first", buf.getvalue())
-        self.assertEqual(calls, [])
-        self.assertFalse(self._lock().exists())
+        for tagged in (False, True):
+            with self.subTest(tagged=tagged):
+                if tagged:
+                    _git(self.follower, "tag", "feat")
+                calls = []
+                buf = io.StringIO()
+                code = self.run_follow(
+                    repo=self.follower, source=str(self.src), branch="feat",
+                    once=True, review_fn=_stub(calls), out=buf)
+                self.assertEqual(code, 2)
+                self.assertIn("check out another branch first",
+                              buf.getvalue())
+                self.assertEqual(calls, [])
+                self.assertFalse(self._lock().exists())
 
     def test_a_first_fetch_failure_stops_with_exit_2(self):
         # #118 review: a wrong --source or --branch looped (or exited 0

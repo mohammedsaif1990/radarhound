@@ -100,6 +100,19 @@ class SetupTest(unittest.TestCase):
             code = setup_mod.run(stream=stream, cwd=str(self.root), **kwargs)
         return code, stream.getvalue()
 
+    def test_the_default_branch_is_found_beside_a_tag_of_its_name(self):
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.root)] + list(args),
+                           check=True)
+
+        git("tag", "trunk")
+        self.assertEqual(setup_mod.default_branch(self.root), "trunk")
+        git("update-ref", "refs/remotes/origin/dev", "HEAD")
+        git("symbolic-ref", "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/dev")
+        git("tag", "origin/dev")
+        self.assertEqual(setup_mod.default_branch(self.root), "dev")
+
     def test_without_claude_code_it_says_not_ready(self):
         code, out = self._run(claude=False, agent="claude-code", yes=True, canary=False)
         self.assertEqual(code, 1)

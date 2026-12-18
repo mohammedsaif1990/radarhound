@@ -267,6 +267,23 @@ class BranchKeyTest(unittest.TestCase):
             msg = self._refuse("feature", None)
         self.assertIn("--head <remote>/feature", msg)
 
+    def test_a_tag_named_like_the_branch_changes_nothing(self):
+        _git(self.clone, "tag", "main")
+        self.assertEqual(gitutil.checked_out_branch(self.clone), "main")
+        for name in ("main", "refs/heads/main", "origin/main"):
+            review_mod._refuse_branch_not_checked_out(self.clone, name, None)
+        self.assertEqual(
+            review_mod._move_base_hint(self.clone, "main", "origin/main", 0),
+            "move it with `git merge --ff-only origin/main`")
+        self.assertEqual(
+            review_mod._update_hint(self.clone, "main", "origin", "main"),
+            "run `git pull --ff-only` in that checkout")
+
+    def test_a_detached_checkout_has_no_branch_name(self):
+        _git(self.clone, "checkout", "-q", "--detach")
+        with self.assertRaises(gitutil.GitError):
+            gitutil.checked_out_branch(self.clone)
+
     def test_an_unreadable_checkout_passes(self):
         from radarhound import gitutil
 
@@ -370,6 +387,13 @@ class CheckoutBehindTest(unittest.TestCase):
             note = review_mod._warn_if_checkout_behind(self.clone)
         self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head refs/remotes/origin/main)")
         self.assertIn("radarhound: %s\n" % note, err.getvalue())
+
+    def test_a_tag_named_like_the_branch_does_not_hide_the_note(self):
+        _git(self.clone, "tag", "main")
+        _commit(self.upstream, "c.txt", "c\n")
+        with redirect_stderr(io.StringIO()):
+            note = review_mod._warn_if_checkout_behind(self.clone)
+        self.assertIn("the checkout main is 1 commit behind origin/main;", note)
 
     def test_the_upstream_fetch_is_quiet_and_bounded(self):
         _commit(self.upstream, "c.txt", "c\n")

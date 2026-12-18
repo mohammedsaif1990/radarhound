@@ -433,6 +433,24 @@ class StateKeyB13Test(unittest.TestCase):
         _git(self.repo, "branch", "third", sha)
         self.assertEqual(scope_mod.state_key(self.repo, sha, sha), sha)
 
+    def test_a_tag_of_the_same_name_does_not_change_the_key(self):
+        _git(self.repo, "checkout", "-b", "feat")
+        sha = _commit(self.repo, "a.py", "print('a')\n")
+        _git(self.repo, "update-ref", "refs/remotes/origin/feat", sha)
+        _git(self.repo, "tag", "v1")
+        names = {"HEAD": "feat", "refs/heads/feat": "feat",
+                 "refs/remotes/origin/feat": "origin/feat", "v1": "tags/v1"}
+        for tagged in (False, True):
+            if tagged:
+                _git(self.repo, "tag", "feat")
+                _git(self.repo, "tag", "origin/feat")
+                # A review of the tag must not move the branch's entry.
+                names["refs/tags/feat"] = "tags/feat"
+            for head, key in names.items():
+                with self.subTest(head=head, tagged=tagged):
+                    self.assertEqual(
+                        scope_mod.state_key(self.repo, head, sha), key)
+
     def test_branch_wins_and_names_key(self):
         from radarhound.review import run_review
         _chdir_init(self.repo)
