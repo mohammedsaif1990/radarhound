@@ -71,6 +71,13 @@ class VerifyRetryTest(unittest.TestCase):
         self.assertEqual([item["failed"] for item in records], [True, False])
         self.assertFalse(any(item.get("recovered") for item in records))
 
+    def test_a_retry_answering_an_index_out_of_range_is_not_a_recovery(self):
+        findings = [_finding("First defect"), _finding("Second defect")]
+        kept, records, seen = self._run(
+            ["", _line(0) + "\n" + _line(5)], findings)
+        self.assertEqual([item["failed"] for item in records], [True, False])
+        self.assertFalse(any(item.get("recovered") for item in records))
+
     def test_only_the_findings_without_a_verdict_are_asked_again(self):
         findings = [_finding("First defect"), _finding("Second defect")]
         kept, records, seen = self._run(

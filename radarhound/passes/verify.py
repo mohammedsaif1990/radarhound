@@ -875,7 +875,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 original, indexes = retry_of[number]
                 for place, index in enumerate(indexes):
                     entries_by_batch[original - 1][index] = entries[place]
-                if len(present) == len(batch):
+                if all(i in present for i in range(len(batch))):
                     record_by_batch[original - 1]["failed"] = False
                     record_by_batch[original - 1]["recovered"] = True
                 continue
