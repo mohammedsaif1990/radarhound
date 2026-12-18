@@ -1265,6 +1265,20 @@ def render_markdown(payload, chunks, scope):
                      "(%s)" % (len(_verify_skipped), _verify_total,
                                _verify_why))
     try:
+        _verify_failed = [
+            item for item in _verify_findings
+            if isinstance(item, dict)
+            and str(item.get("unsure_why") or "").startswith(
+                "verify failed")]
+    except Exception:
+        _verify_failed = []
+    if _verify_failed:
+        lines.append("Verify failed: %d of %d findings were not verified "
+                     "(%s)" % (
+                         len(_verify_failed), len(_verify_findings),
+                         str(_verify_failed[0].get("unsure_why") or "")[
+                             len("verify failed:"):].strip()))
+    try:
         _overrun = payload.get("budget_overrun_minutes")
     except Exception:
         _overrun = None

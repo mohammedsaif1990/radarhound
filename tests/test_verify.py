@@ -120,8 +120,10 @@ class VerifyRunTest(unittest.TestCase):
         self.assertEqual([item["verdict"] for item in kept],
                          ["CONFIRMED", "UNSURE", "UNSURE", "CONFIRMED",
                           "CONFIRMED"])
-        self.assertEqual(len(engine.calls), 5)
-        self.assertEqual(budget.calls_made, 5)
+        # T2 failed first, so it was asked once more (#343); T3 failed
+        # when the engine was already failing, so it was not.
+        self.assertEqual(len(engine.calls), 6)
+        self.assertEqual(budget.calls_made, 6)
         self.assertIsNone(budget.hit)
 
     def test_an_early_answer_starts_the_next_batch_in_order(self):

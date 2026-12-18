@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- A verify call that returns nothing, or no verdict for some findings, is
+  asked once more for those findings, when the budget and the engine allow
+  it. A finding still without a verdict says "verify failed" with the
+  reason and "after a retry", and the header counts them (#343).
 - Calls that one network drop cuts off side by side count once, also the
   quick ones, so a short drop no longer stops the review (#316).
 - The sibling step skips its queued searches once the engine keeps
