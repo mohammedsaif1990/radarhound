@@ -17,6 +17,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import fsutil
+
 FEEDBACK_FILE = "memory/feedback.jsonl"
 
 KINDS = ("accepted", "declined", "miss", "bot_accepted", "bot_declined")
@@ -100,8 +102,6 @@ def annotate_declined(items, reasons):
 
 def save_feedback(root_or_path, items, memory_dir=None):
     """Rewrite ``feedback.jsonl`` atomically."""
-    import os
-
     candidate = Path(root_or_path)
     if candidate.suffix == ".jsonl" and "feedback" in candidate.name:
         path = candidate
@@ -113,7 +113,7 @@ def save_feedback(root_or_path, items, memory_dir=None):
     with open(tmp, "w", encoding="utf-8") as handle:
         for item in items:
             handle.write(json.dumps(item) + "\n")
-    os.replace(tmp, path)
+    fsutil.replace_retry(tmp, path)
     return path
 
 

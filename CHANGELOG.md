@@ -30,6 +30,11 @@ change behaviour.
 
 ### Fixed
 
+- Every file `rh` rewrites in place (feedback, findings, lessons, canary,
+  the page, review state and learned merge requests) now retries the final
+  rename briefly when Windows holds the file, as `rh config set` did, and a
+  `PermissionError` that still escapes ends the command with a plain message
+  instead of a traceback (#333).
 - Calls that one network drop cuts off side by side count once, also the
   quick ones, so a short drop no longer stops the review (#316).
 - The sibling step skips its queued searches once the engine keeps
