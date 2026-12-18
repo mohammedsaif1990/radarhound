@@ -88,7 +88,7 @@ def findings_breakdown(payload):
     old = sum(1 for item in code if _head_is_preexisting(item))
     other = len(heads) - len(code)
     if not items and (payload.get("decision") or {}).get("review") is False:
-        return "Findings: 0 (nothing reviewed: all changed files were skipped)"
+        return "Findings: 0 (nothing reviewed, see Reason)"
     if not grouped and not old and not other:
         return "Findings: %d" % len(items)
     parts = ["%d code" % len(code)

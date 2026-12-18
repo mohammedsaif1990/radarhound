@@ -37,13 +37,21 @@ class DataFileTest(unittest.TestCase):
         self.assertTrue(
             router_mod.is_docs_file("docs/fingerprint.json", self.cfg))
 
+    def test_a_docs_glob_for_one_file_keeps_only_that_file_docs(self):
+        self.cfg.docs_globs = (list(self.cfg.docs_globs)
+                               + ["docs/openapi.json"])
+        self.assertTrue(
+            router_mod.is_docs_file("docs/openapi.json", self.cfg))
+        self.assertFalse(
+            router_mod.is_docs_file("docs/fingerprint.json", self.cfg))
+
 
 class NothingReviewedTest(unittest.TestCase):
     def test_the_header_says_nothing_was_reviewed(self):
         payload = {"findings": [], "decision": {"review": False}}
         self.assertEqual(
             output_mod.findings_breakdown(payload),
-            "Findings: 0 (nothing reviewed: all changed files were skipped)")
+            "Findings: 0 (nothing reviewed, see Reason)")
         payload = {"findings": [], "decision": {"review": True}}
         self.assertEqual(output_mod.findings_breakdown(payload),
                          "Findings: 0")

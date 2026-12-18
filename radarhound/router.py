@@ -34,13 +34,16 @@ _DATA_EXTENSIONS = (".json", ".yaml", ".yml", ".toml")
 
 
 def _is_data_file(path, globs):
-    """True for a JSON, YAML or TOML file that no docs glob names by its
-    extension: a data file that a program reads is not prose (#336)."""
+    """True for a JSON, YAML or TOML file that no docs glob ending in its
+    extension matches: a data file a program reads is not prose (#336)."""
+    from .config import match_glob
+
     text = str(path).lower()
     for extension in _DATA_EXTENSIONS:
         if text.endswith(extension):
             return not any(
-                str(glob).lower().endswith(extension) for glob in globs)
+                str(glob).lower().endswith(extension)
+                and match_glob(str(path), glob) for glob in globs)
     return False
 
 
