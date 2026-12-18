@@ -21,6 +21,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import fsutil
+
 
 def _read_state(state_file):
     if not state_file.exists():
@@ -35,7 +37,7 @@ def _read_state(state_file):
 def _write_state(state_file, state):
     tmp = state_file.with_name(state_file.name + ".tmp")
     tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, state_file)
+    fsutil.replace_retry(tmp, state_file)
 
 
 def _state_key_for(root, mr_branch, branch, head_ref, head_sha):
@@ -1247,7 +1249,7 @@ def _write_pending(root, data):
             return True
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        fsutil.replace_retry(tmp, path)
         return True
     except OSError as exc:
         print("radarhound: could not write %s: %s" % (path, exc),

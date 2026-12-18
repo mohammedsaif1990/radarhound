@@ -30,6 +30,11 @@ change behaviour.
 
 ### Fixed
 
+- Every file `rh` rewrites in place (feedback, findings, lessons, canary,
+  the page, review state and learned merge requests) now retries the final
+  rename briefly when Windows holds the file, as `rh config set` did, and a
+  `PermissionError` that still escapes ends the command with a plain message
+  instead of a traceback (#333).
 - `rh running` leaves out runs on a repository in the system temp folder
   unless `RADARHOUND_RUNNING_DIR` is set, so a test suite no longer holds
   back a real review (#341).
