@@ -133,6 +133,22 @@ class RunningTest(unittest.TestCase):
         self.assertEqual(len(seen["live"]), 1)
         self.assertEqual(running_mod.live(), [])
 
+    def test_a_run_in_a_temp_repo_does_not_hold_back_a_real_review(self):
+        # #341: a test suite registers its temp repos in the shared folder.
+        temp = Path(tempfile.gettempdir())
+        temp_repo = temp / "rh-test-some-repo"
+        real_repo = Path(temp.anchor) / "rh-real-repo"
+        running_mod.register(temp_repo).rename(self.dir / "1-1.json")
+        running_mod.register(real_repo)
+        self.assertEqual(len(running_mod.live()), 2)
+        with mock.patch.dict(os.environ):
+            del os.environ[running_mod.ENV_DIR]
+            with mock.patch.object(running_mod, "folder",
+                                   return_value=self.dir):
+                repos = [item["repo"] for item in running_mod.live()]
+        self.assertEqual(repos, [str(real_repo)])
+        self.assertTrue((self.dir / "1-1.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
