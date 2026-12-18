@@ -185,6 +185,27 @@ def _cite_in_text(path, number, text):
     return re.search(pattern, text.replace("\\", "/")) is not None
 
 
+def _prose_cite_in_text(path, number, text):
+    """Whether ``text`` cites line ``number`` of ``path`` in words (#325):
+    "lines 5-9 of app.py", or "line 9" with no file. A code name
+    ("self.total at line 9") says nothing of the file."""
+    from .findings import (_PROSE_CITE_RE, _cite_path, _is_file_name,
+                           _prose_numbers)
+
+    for match in _PROSE_CITE_RE.finditer(text):
+        if (match.group("other") or match.group("outside")
+                or int(number) not in [cite[0] for cite in
+                                       _prose_numbers(match)]):
+            continue
+        written = _cite_path(match.group("after") or match.group("before"))
+        if (not written or ("/" + path).endswith("/" + written)
+                or not (_is_file_name(written, bool(match.group("after")))
+                        or written.rpartition(".")[2]
+                        == path.rpartition(".")[2])):
+            return True
+    return False
+
+
 def relocated_cites_line(finding):
     """The note for cites mapped from diff positions to file lines
     (#114) and for a finding moved to its verifier's cause (#248), or
@@ -316,7 +337,8 @@ def bad_cites_line(finding):
             number = number.lstrip("0") or "0"
         in_view = (
             (path and number.isdigit()
-             and _cite_in_text(path, number, visible))
+             and (_cite_in_text(path, number, visible)
+                  or _prose_cite_in_text(path, number, visible)))
             or (path == own_file and number.isdigit()
                 and int(number) in own))
         if not in_view:
