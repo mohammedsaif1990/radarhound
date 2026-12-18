@@ -406,6 +406,20 @@ class IncompleteWarningTest(unittest.TestCase):
         text = output_mod.render_markdown(payload, chunks, scope)
         self.assertNotIn("Verify failed:", text)
 
+    def test_header_names_every_distinct_verify_failure_cause(self):
+        payload, chunks, scope = self._questions_payload()
+        payload["findings"] = [
+            {"unsure_why": "verify failed: empty answer (after a retry)"},
+            {"unsure_why": "verify failed: timed out"},
+            {"unsure_why": "verify failed: empty answer (after a retry)"},
+        ]
+        text = output_mod.render_markdown(payload, chunks, scope)
+        self.assertIn(
+            "Verify failed: 3 of 3 findings were not verified "
+            "(empty answer (after a retry); timed out)",
+            text,
+        )
+
     def test_header_says_how_far_over_budget_the_run_went(self):
         payload, chunks, scope = self._questions_payload()
         payload["budget_overrun_minutes"] = 7.8

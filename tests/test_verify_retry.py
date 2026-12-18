@@ -38,12 +38,13 @@ class VerifyRetryTest(unittest.TestCase):
             seen.append(task)
             return answers[min(len(seen), len(answers)) - 1]
 
+        self.calls = self.tmp / "calls.jsonl"
         engine = FakeEngine(responses=respond)
         cfg = config_mod.default_config()
         kept, refuted, records = verify_mod.run_verify(
             findings, "light", engine, "fake", cfg, self.tmp,
             budget or budget_mod.Budget(40, 30),
-            self.tmp / "calls.jsonl", "r1")
+            self.calls, "r1")
         return kept, records, seen
 
     def test_an_empty_answer_is_asked_again_once(self):
@@ -54,7 +55,21 @@ class VerifyRetryTest(unittest.TestCase):
         self.assertEqual([item["verdict"] for item in kept],
                          ["CONFIRMED", "CONFIRMED"])
         self.assertEqual([item["retry"] for item in records], [False, True])
+        self.assertEqual([item["failed"] for item in records], [False, False])
+        self.assertEqual([item.get("recovered") for item in records],
+                         [True, None])
+
+    def test_the_retry_call_is_marked_in_the_call_log(self):
+        self._run(["", _line(0)], [_finding("A defect")])
+        lines = self.calls.read_text(encoding="utf-8").splitlines()
+        stages = [json.loads(line).get("stage") for line in lines]
+        self.assertEqual(stages, [None, "verify-retry"])
+
+    def test_a_retry_that_still_misses_a_verdict_keeps_the_batch_failed(self):
+        findings = [_finding("First defect"), _finding("Second defect")]
+        kept, records, seen = self._run(["", _line(0)], findings)
         self.assertEqual([item["failed"] for item in records], [True, False])
+        self.assertFalse(any(item.get("recovered") for item in records))
 
     def test_only_the_findings_without_a_verdict_are_asked_again(self):
         findings = [_finding("First defect"), _finding("Second defect")]

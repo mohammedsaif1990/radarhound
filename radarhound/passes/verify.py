@@ -822,6 +822,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 _why = _failure_reason(result, rc, answer)
             except Exception:
                 _why = None
+            is_retry = number in retry_of
             calllog_mod.record(
                 calls_file,
                 engine=engine_name,
@@ -834,6 +835,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 answer_chars=len(answer),
                 review_id=review_id,
                 pass_name="verify",
+                stage="verify-retry" if is_retry else None,
                 usage=getattr(result, "usage", None),
                 error=_why if failed else None,
             )
@@ -844,7 +846,6 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                                     started=call_started)
             except Exception:
                 pass
-            is_retry = number in retry_of
             record_by_batch[number - 1] = {
                 "engine": engine_name,
                 "model": model,
@@ -874,6 +875,9 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 original, indexes = retry_of[number]
                 for place, index in enumerate(indexes):
                     entries_by_batch[original - 1][index] = entries[place]
+                if len(present) == len(batch):
+                    record_by_batch[original - 1]["failed"] = False
+                    record_by_batch[original - 1]["recovered"] = True
                 continue
             entries_by_batch[number - 1] = entries
             missing = [i for i in range(len(batch)) if i not in present]
