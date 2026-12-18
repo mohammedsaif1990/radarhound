@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- Each line under "Questions checked" states that question's own outcome
+  (found, not proven either way, refuted, no defect, not answered). A
+  finding a grouped probe gave without a claim number no longer shows as
+  the result of the group's first question (#326).
 - A line cite in words ("lines 574-576", "line 87 of lib.py") is checked
   against the length of the file like `path:line`. One that is a position
   in the diff is mapped back to the line of the file, and one past the
@@ -38,7 +42,15 @@ change behaviour.
 - A run stops after two engine calls in a row each spend 30 seconds or
   more and fail on a DNS or connection error, and the INCOMPLETE banner
   says "last: network error", instead of spending the full timeout on
-  every probe (#320).
+  every probe (#320). Calls running side by side that one short drop
+  cuts off count once, so the fallback engine still gets its try, and a
+  one-line answer about the code that only quotes a connection error is
+  no longer taken for one (#316).
+- A failing engine stops more of the work it would waste: the verify
+  step no longer starts the batches still waiting, `rh learn` leaves the
+  batches after `engine_fail_streak` failed calls in a row for the next
+  run and says how many, and `rh eval` follows `engine_fail_streak` too
+  (#316).
 - The refusal for a missing canary names the directory it looked in,
   says canary results are kept per directory, and names another
   worktree of the repository that has a passing one, so a review in a
@@ -55,9 +67,23 @@ change behaviour.
   reviews the whole parent range again; it does not move the branch's
   last-reviewed head, also when it finds a saved review of the same commit;
   a shallow clone gets a git fetch --deepen=1 hint (#286).
+- That hint shows only when the head commit has a parent the shallow
+  clone does not hold: a mistyped --head, a root commit and a full clone
+  with a missing parent are now named for what they are (#316).
+- A short commit id that fits several commits, or a commit and a tag, is
+  called ambiguous by `review --head`, instead of "not in this clone"
+  (#316).
+- A review lock whose start time is missing, unusable or in the future is
+  judged and shown by the lock file's own time, so an old one is replaced
+  and `--wait` no longer waits its full limit behind it (#316).
 - A --base ref under refs/remotes whose remote is not configured, so no
   fetch can refresh it, is now named on stderr and in the report as
   possibly behind its source, instead of being reviewed silently (#292).
+- That note no longer shows when a tag has the same name as the --base
+  ref, because git reads the tag (#316).
+- `rh setup` names a config.toml it cannot write, because another program
+  holds it open or its permissions forbid it, and goes on with the other
+  steps, instead of stopping with a traceback (#316).
 - `review --head <commit>` with a commit the clone does not have says
   the commit is not in this clone and to fetch or push it, instead of
   git's raw "ambiguous argument" error (#283).
@@ -69,8 +95,6 @@ change behaviour.
   reporting an empty clean range; a CI merge checkout of X, or a
   checkout at X's remote copy, or a shallow checkout whose parents git
   cannot show, still keeps the key (#298).
-  checkout at X's remote copy, still keeps the key (#298).
-  reporting an empty clean range (#298).
 - Time budget edge cases (#288): a NaN minutes_per_question or ceiling
   no longer makes the budget NaN, a bad overrun_grace_minutes warns
   once before falling back to 5.0, a resumed review keeps the larger

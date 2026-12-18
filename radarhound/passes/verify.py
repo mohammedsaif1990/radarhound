@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
 
@@ -705,7 +706,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             else:
                 kept.append(entry)
 
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import (
+        FIRST_COMPLETED, ThreadPoolExecutor, wait)
 
     try:
         workers = int(getattr(cfg, "parallel", 3))
@@ -739,31 +741,60 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             out.append(clean)
         return out
 
-    # Submit in batch order, checking the budget before each submit.
-    scheduled = []
+    def _skip(number, batch, reason):
+        kept_by_batch[number - 1] = _unsure_batch(
+            batch, "verify skipped: %s" % reason)
+        refuted_by_batch[number - 1] = []
+        budget.note_hit(reason)
+
+    def _run_batch(task):
+        started = time.perf_counter()
+        try:
+            result = engine.run(task, snapshot, "readonly", model, effort)
+        except Exception as exc:
+            from .hunt import _failed_result as _hunt_failed_result
+
+            result = _hunt_failed_result(exc)
+        return result, started
+
+    def _finished():
+        """Yield each batch when its call ends, and start the next one
+        after its outcome is noted, so a failing engine stops the
+        batches that have not started (#316). They are given up only when
+        no call runs any more: one that still runs may succeed."""
+        running = {}
+        while planned or running:
+            while planned and len(running) < workers:
+                reason = budget.failing()
+                if reason is not None and running:
+                    break
+                number, batch = planned.pop(0)
+                if reason is not None:
+                    budget.calls_made -= 1  # counted below, never made
+                    _skip(number, batch, reason)
+                    continue
+                task = build_task(batch, context, base_available)
+                future = pool.submit(_run_batch, task)
+                running[future] = (number, batch, task)
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=lambda item: running[item][0]):
+                yield running.pop(future) + (future,)
+
+    # Calls and minutes are judged for every batch before the first one
+    # runs, so a long verify is not cut short halfway.
+    planned = []
+    for number, batch in enumerate(batches, 1):
+        reason = budget.check(0)
+        if reason is not None:
+            _skip(number, batch, reason)
+            continue
+        budget.note_call()
+        planned.append((number, batch))
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        for number, batch in enumerate(batches, 1):
-            reason = budget.check(0)
-            if reason is not None:
-                kept_by_batch[number - 1] = _unsure_batch(
-                    batch, "verify skipped: %s" % reason)
-                refuted_by_batch[number - 1] = []
-                budget.note_hit(reason)
-                continue
-            task = build_task(batch, context, base_available)
-            future = pool.submit(
-                engine.run, task, snapshot, "readonly", model, effort)
-            budget.note_call()
-            scheduled.append((number, batch, task, future))
-        # Apply in batch order so kept/refuted order matches serial.
-        for number, batch, task, future in scheduled:
-            try:
-                result = future.result()
-            except Exception as exc:
-                from .hunt import _failed_result as _hunt_failed_result
-
-                result = _hunt_failed_result(exc)
+        # Results are kept by batch number, so their order matches serial.
+        for number, batch, task, future in _finished():
+            result, call_started = future.result()
             answer = getattr(result, "text", "") or ""
             rc = getattr(result, "rc", 0)
             failed = (len(answer.strip()) == 0) or (
@@ -791,7 +822,9 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             )
             try:
                 budget.note_outcome(1 if failed else 0, 0 if failed else 1,
-                                    error=_why if failed else None)
+                                    error=_why if failed else None,
+                                    seconds=getattr(result, "seconds", None),
+                                    started=call_started)
             except Exception:
                 pass
             record_by_batch[number - 1] = {

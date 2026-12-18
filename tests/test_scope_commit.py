@@ -10,6 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from radarhound import gitutil
 from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _chdir_init, _commit, _git, _make_repo
 
@@ -83,7 +84,7 @@ class ScopeCommitTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn(
             "radarhound: --scope commit needs a head commit with a "
-            "parent; HEAD has none or does not resolve",
+            "parent; HEAD has none\n",
             err.getvalue())
         _commit(self.repo, "f.py", "f = 1\n")
         with redirect_stderr(io.StringIO()):
@@ -198,7 +199,83 @@ class ScopeCommitTest(unittest.TestCase):
                 review_mod._commit_parent(str(clone), "HEAD")
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("git fetch --deepen=1", err.getvalue())
-        self.assertNotIn("has none or does not resolve", err.getvalue())
+        self.assertNotIn("has none", err.getvalue())
+
+    def test_a_missing_parent_in_a_full_clone_gets_no_deepen_hint(self):
+        _commit(self.repo, "f.py", "f = 1\n")
+        parent = _git(self.repo, "rev-parse", "HEAD^").strip()
+        loose = Path(self.repo) / ".git" / "objects" / parent[:2] / parent[2:]
+        loose.chmod(0o600)
+        loose.unlink()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod._commit_parent(str(self.repo), "HEAD")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("needs the parent of HEAD, which this clone does not "
+                      "hold although it is not shallow; run git fsck",
+                      err.getvalue())
+        self.assertNotIn("git fetch --deepen=1", err.getvalue())
+
+    def test_an_unknown_shallow_state_names_both_fixes(self):
+        _commit(self.repo, "f.py", "f = 1\n")
+        parent = _git(self.repo, "rev-parse", "HEAD^").strip()
+        loose = Path(self.repo) / ".git" / "objects" / parent[:2] / parent[2:]
+        loose.chmod(0o600)
+        loose.unlink()
+        real_run = gitutil.run
+        for answer in (gitutil.GitError("unknown option"),
+                       "--is-shallow-repository\n"):
+
+            def run(args, cwd=None, **kwargs):
+                if "--is-shallow-repository" not in args:
+                    return real_run(args, cwd=cwd, **kwargs)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            err = io.StringIO()
+            with self.subTest(answer=answer), redirect_stderr(err), \
+                    mock.patch.object(gitutil, "run", run):
+                with self.assertRaises(SystemExit) as ctx:
+                    review_mod._commit_parent(str(self.repo), "HEAD")
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("git fetch --deepen=1 if it is shallow, else "
+                              "git fsck", err.getvalue())
+                self.assertNotIn("not shallow", err.getvalue())
+
+    def test_a_mistyped_head_in_a_shallow_clone_is_named(self):
+        _commit(self.repo, "f.py", "f = 1\n")
+        dest = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(dest), True)
+        clone = dest / "shallow"
+        _git(self.repo, "clone", "-q", "--depth", "1", self.repo.resolve().as_uri(), str(clone))
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod._commit_parent(str(clone), "no-such-head")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("no-such-head does not resolve in this clone", err.getvalue())
+        self.assertNotIn("git fetch --deepen=1", err.getvalue())
+
+    def test_a_root_commit_in_a_shallow_clone_gets_no_deepen_hint(self):
+        root_sha = _git(self.repo, "rev-parse", "HEAD").strip()
+        _git(self.repo, "checkout", "-q", "-b", "side")
+        _commit(self.repo, "f.py", "f = 1\n")
+        _commit(self.repo, "g.py", "g = 1\n")
+        _git(self.repo, "branch", "start", root_sha)
+        dest = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(dest), True)
+        clone = dest / "shallow"
+        _git(self.repo, "clone", "-q", "--depth", "1", "--no-single-branch", self.repo.resolve().as_uri(), str(clone))
+        self.assertEqual(_git(clone, "rev-parse", "--is-shallow-repository").strip(), "true")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                review_mod._commit_parent(str(clone), "origin/start")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("parent; origin/start has none", err.getvalue())
+        self.assertNotIn("git fetch --deepen=1", err.getvalue())
 
     def test_docs_name_scope_commit(self):
         root = Path(__file__).resolve().parent.parent

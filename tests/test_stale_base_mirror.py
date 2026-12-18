@@ -157,6 +157,36 @@ class StaleBaseMirrorTest(unittest.TestCase):
         self.assertIsNone(
             _unfetched_base_note(self.repo, "refs/remotes/spare/main"))
 
+    def test_a_tag_or_local_branch_of_the_same_name_gives_no_note(self):
+        # git reads the tag, then the local branch, before the copied ref.
+        from radarhound.review import _unfetched_base_note
+        _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
+        for kind in ("tags", "heads"):
+            ref = "refs/%s/spare/main" % kind
+            with self.subTest(kind=kind):
+                _git(self.repo, "update-ref", ref, "HEAD")
+                self.assertIsNone(
+                    _unfetched_base_note(self.repo, "spare/main"))
+                _git(self.repo, "update-ref", "-d", ref)
+                self.assertIn(
+                    "base spare/main was not fetched",
+                    _unfetched_base_note(self.repo, "spare/main"))
+
+    def test_no_fetch_leaves_the_note_out_of_the_report(self):
+        _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "feat = 1\n")
+        _chdir_init(self.repo)
+        _write_config_canary(self.repo)
+        from radarhound.review import run_review
+        with redirect_stderr(io.StringIO()):
+            info = run_review(repo=self.repo, base="spare/main", head="feat",
+                              no_fetch=True, engines=_empty_engines())
+        self.assertNotIn("was not fetched",
+                         str(_payload_of(info).get("scope_note")))
+        self.assertNotIn("was not fetched",
+                         Path(info["md"]).read_text(encoding="utf-8"))
+
     def test_unfetched_base_is_named_on_stderr(self):
         _git(self.repo, "update-ref", "refs/remotes/spare/main", "HEAD")
         _git(self.repo, "checkout", "-q", "-b", "feat")

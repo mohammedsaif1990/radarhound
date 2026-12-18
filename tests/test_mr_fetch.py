@@ -144,6 +144,28 @@ class MrFetchTest(unittest.TestCase):
                        engines=_empty_engines(), scope_choice="mr")
         self.assertEqual(seen.get("target_branch"), "release/2")
 
+    def test_nothing_new_on_an_mr_exits_4_without_the_github_hint(self):
+        from radarhound.review import run_review
+
+        def _review():
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                try:
+                    run_review(repo=self.repo, mr=10,
+                               client=FakeGlab(self._mr()),
+                               engines=_empty_engines())
+                except SystemExit as exc:
+                    return exc.code, err.getvalue()
+            return 0, err.getvalue()
+
+        self.assertEqual(_review()[0], 0)
+        code, err = _review()
+        self.assertEqual(code, 4)
+        self.assertIn("no new commits since the last review of", err)
+        self.assertIn("(head %s)" % self.head[:7], err)
+        self.assertNotIn("GitHub", err)
+
+
 class StaleBaseTest(unittest.TestCase):
     """The base is behind the same branch on another remote (#40)."""
 

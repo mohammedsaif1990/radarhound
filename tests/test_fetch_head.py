@@ -186,7 +186,8 @@ class BranchKeyTest(unittest.TestCase):
         _git(self.clone, "fetch", "-q", "origin")
         _git(self.clone, "checkout", "-q", "--detach")
         msg = self._refuse("feature", None)
-        self.assertIn("the checkout is detached at", msg)
+        self.assertIn("the checkout is detached at %s"
+                      % _git(self.clone, "rev-parse", "HEAD").strip()[:7], msg)
         self.assertIn("not at feature", msg)
         self.assertIn("--head origin/feature", msg)
 
@@ -305,7 +306,8 @@ class BranchKeyTest(unittest.TestCase):
         _git(self.clone, "checkout", "-q", "--detach", "main")
         _git(self.clone, "merge", "-q", "--no-ff", "--no-edit", "other")
         msg = self._refuse("feature", None)
-        self.assertIn("the checkout is detached at", msg)
+        self.assertIn("the checkout is detached at %s"
+                      % _git(self.clone, "rev-parse", "HEAD").strip()[:7], msg)
 
     def test_a_shallow_ci_merge_checkout_keeps_the_key(self):
         _git(self.clone, "fetch", "-q", "origin")
@@ -324,6 +326,20 @@ class BranchKeyTest(unittest.TestCase):
         review_mod._refuse_branch_not_checked_out(
             self.clone, "feature", None)
 
+    def test_a_shallow_checkout_of_an_unrelated_commit_passes(self):
+        # Its parents are hidden, so it cannot be told from a CI merge of
+        # the branch; the same commit in a full clone is refused.
+        _git(self.clone, "fetch", "-q", "origin")
+        _git(self.clone, "checkout", "-q", "--detach", "main")
+        _commit(self.clone, "d.txt", "d\n")
+        sha = _git(self.clone, "rev-parse", "HEAD").strip()
+        self.assertIn("the checkout is detached at %s" % sha[:7],
+                      self._refuse("feature", None))
+        (Path(self.clone) / ".git" / "shallow").write_bytes(
+            (sha + "\n").encode("ascii"))
+        review_mod._refuse_branch_not_checked_out(
+            self.clone, "feature", None)
+
     def test_a_full_clone_plain_commit_is_still_refused_when_not_shallow(self):
         _git(self.clone, "fetch", "-q", "origin")
         _git(self.clone, "checkout", "-q", "--detach", "main")
@@ -332,7 +348,8 @@ class BranchKeyTest(unittest.TestCase):
             _git(self.clone, "rev-parse",
                  "--is-shallow-repository").strip(), "false")
         msg = self._refuse("feature", None)
-        self.assertIn("the checkout is detached at", msg)
+        self.assertIn("the checkout is detached at %s"
+                      % _git(self.clone, "rev-parse", "HEAD").strip()[:7], msg)
 
     def test_changelog_names_the_shallow_checkout(self):
         text = (Path(__file__).resolve().parent.parent
@@ -352,7 +369,7 @@ class CheckoutBehindTest(unittest.TestCase):
         with redirect_stderr(err):
             note = review_mod._warn_if_checkout_behind(self.clone)
         self.assertEqual(note, "the checkout main is 1 commit behind origin/main; reviewed the checkout as it is (run git pull, or pass --head refs/remotes/origin/main)")
-        self.assertIn("radarhound: the checkout main is 1 commit behind origin/main", err.getvalue())
+        self.assertIn("radarhound: %s\n" % note, err.getvalue())
 
     def test_the_upstream_fetch_is_quiet_and_bounded(self):
         _commit(self.upstream, "c.txt", "c\n")
@@ -400,6 +417,23 @@ class CheckoutBehindTest(unittest.TestCase):
         _commit(self.upstream, "c.txt", "c\n")
         _git(self.clone, "checkout", "-q", "--detach")
         self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
+
+    def test_a_failing_count_after_the_fetch_gives_no_note(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        real = gitutil.run
+        counts = []
+
+        def fake(args, **kwargs):
+            if args[:2] == ["rev-list", "--count"]:
+                counts.append(args)
+                raise gitutil.GitError("bad revision")
+            return real(args, **kwargs)
+
+        err = io.StringIO()
+        with mock.patch("radarhound.gitutil.run", side_effect=fake), redirect_stderr(err):
+            self.assertIsNone(review_mod._warn_if_checkout_behind(self.clone))
+        self.assertEqual(len(counts), 1)
+        self.assertEqual(err.getvalue(), "")
 
     def test_two_commits_behind_is_plural(self):
         _commit(self.upstream, "c.txt", "c\n")

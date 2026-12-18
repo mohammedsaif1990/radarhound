@@ -8,6 +8,7 @@ access.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 SIBLING_GUARDS_PER_CHUNK = 3
@@ -1859,6 +1860,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     _parallel_n = 1
                 from concurrent.futures import ThreadPoolExecutor as _SibPool
                 def _run_one(_job):
+                    _started = time.perf_counter()
                     try:
                         _res = ask_use_engine.run(
                             _job["task"], snapshot, _job["tools"],
@@ -1866,8 +1868,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                             "sibling-%d.md" % int(_job["gn"]))
                     except Exception as _exc:
                         _res = hunt_mod._failed_result(_exc)
-                    return _job["gn"], _res
+                    return _job["gn"], _res, _started
                 _sib_results = {}
+                _sib_started = {}
                 try:
                     _pool = _SibPool(max_workers=max(1, int(_parallel_n)))
                 except Exception:
@@ -1877,11 +1880,12 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                                 for _job in list(_sibling_jobs)]
                     for _fut in _futures:
                         try:
-                            _gn_done, _res_done = _fut.result()
+                            _gn_done, _res_done, _begun = _fut.result()
                         except Exception:
                             continue
                         try:
                             _sib_results[int(_gn_done)] = _res_done
+                            _sib_started[int(_gn_done)] = _begun
                         except Exception:
                             continue
                 finally:
@@ -1889,6 +1893,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _pool.shutdown(wait=True)
                     except Exception:
                         pass
+                _sib_outcomes = []
                 for _job in list(_sibling_jobs):
                     try:
                         _gn = int(_job.get("gn", 0) or 0)
@@ -1953,12 +1958,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         )
                     except Exception:
                         pass
-                    try:
-                        budget.note_outcome(
-                            _sibling_rc, len(_sibling_answer),
-                            error=_why_sibling)
-                    except Exception:
-                        pass
+                    _sib_outcomes.append((
+                        _sibling_rc, len(_sibling_answer), _why_sibling,
+                        _sibling_seconds, _sib_started.get(_gn)))
                     sibling_records.append({
                         "engine": ask_use_name,
                         "model": _sibling_model,
@@ -2082,6 +2084,13 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         except Exception:
                             continue
                         all_questions.append(_claim)
+                # In the order the calls ended, so that two separate
+                # network drops count as two (#316).
+                for _rc_n, _chars_n, _why_n, _secs_n, _start_n in sorted(
+                        _sib_outcomes,
+                        key=lambda item: (item[4] or 0.0) + (item[3] or 0.0)):
+                    budget.note_outcome(_rc_n, _chars_n, error=_why_n,
+                                        seconds=_secs_n, started=_start_n)
     try:
         triage_pair = tuple(triage_engine) if triage_engine is not None else None
     except Exception:
@@ -2123,6 +2132,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     triage_eng)
             except Exception:
                 triage_model, triage_effort = None, None
+            triage_started = time.perf_counter()
             try:
                 triage_result = triage_eng.run(
                     triage_task, snapshot, "none", triage_model,
@@ -2169,7 +2179,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 pass
             try:
                 budget.note_outcome(triage_rc, len(triage_answer),
-                                    error=_why_triage)
+                                    error=_why_triage,
+                                    seconds=triage_seconds,
+                                    started=triage_started)
             except Exception:
                 pass
             triage_records.append({
@@ -2503,6 +2515,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 pass
             probe_chunks.append(_pc)
         findings = []
+        _unnumbered = []
         probe_counts = {}
         for _rank, _item in enumerate(kept, 1):
             _lst = list(_per_rank_findings.get(int(_rank), []) or [])[:2]
@@ -2535,9 +2548,11 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _unnumbered_by_group.get(int(_fgi), []) or []):
                     _uentry = dict(_ufinding)
                     _uentry.pop("claim", None)
-                    _uentry["question"] = int(_rank)
                     _uentry["chunk"] = int(_sn)
-                    findings.append(_uentry)
+                    _unnumbered.append(_uentry)
+        # A finding without a claim number answers no known question, so
+        # it carries none and never shows as a question's result (#326).
+        findings.extend(_unnumbered)
     questions = []
     dropped_by_id = {id(item): item for item in dropped}
     # Map dropped entries back to their source by (file, line, q, chunk, order).

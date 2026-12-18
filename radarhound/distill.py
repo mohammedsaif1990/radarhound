@@ -16,6 +16,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -501,6 +502,7 @@ def run_distillation(root, cfg=None, engine=None, memory_dir=None):
 
 
 def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
+    from . import budget as budget_mod
     from . import calllog
     from . import canary as canary_mod
     from . import config as config_mod
@@ -539,11 +541,19 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
     batches = (
         (len(pending) + batch_size - 1) // batch_size if pending else 0)
     calls_file = root / ".radarhound" / "calls.jsonl"
+    # Only the failure stop of a review's budget (#316).
+    streak = budget_mod.Budget(
+        batches, 0, fail_streak_limit=getattr(cfg, "engine_fail_streak", 6))
+    not_tried = 0
     for start in range(0, len(pending), batch_size):
+        if streak.failing():
+            not_tried = batches - start // batch_size
+            break
         batch = pending[start: start + batch_size]
         refs = lessons_for_items(lessons, batch)
         task = build_distill_task(batch, refs)
         workdir = tempfile.mkdtemp(prefix="rh-learn-")
+        call_started = time.perf_counter()
         try:
             try:
                 result = engine.run(
@@ -573,7 +583,11 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
                 usage=getattr(result, "usage", None),
                 error=_why,
             )
-            if getattr(result, "rc", 0) != 0 or not done:
+            bad = getattr(result, "rc", 0) != 0 or not done
+            streak.note_outcome(1 if bad else 0, 1, error=_why,
+                                seconds=getattr(result, "seconds", None),
+                                started=call_started)
+            if bad:
                 failed += 1
                 if not first_error:
                     # Scrubbed last line with "exit N"/"timed out", as
@@ -610,13 +624,17 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
                 (first_error or "failed")[:200], engine_name)
     else:
         err_part = "none"
+    stop_part = ""
+    if not_tried:
+        stop_part = "; %d batches not tried: %s" % (
+            not_tried, streak.failing())
     print(
         "distilled %d items in %d batches: +%d lessons, %d strengthened, "
-        "%d edited, %d skipped; %d batches failed (first error: %s); "
+        "%d edited, %d skipped; %d batches failed (first error: %s)%s; "
         "%d ops dropped (%s)"
-        % (distilled, batches, total_added, total_strengthened,
-           total_edited, total_skipped, failed, err_part, total_dropped,
-           reasons)
+        % (distilled, batches - not_tried, total_added, total_strengthened,
+           total_edited, total_skipped, failed, err_part, stop_part,
+           total_dropped, reasons)
     )
     return {
         "distilled": distilled,
@@ -627,6 +645,7 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
         "skipped": total_skipped,
         "failed": failed,
         "first_error": first_error,
+        "not_tried": not_tried,
         "dropped": total_dropped,
         "dropped_by_reason": dict(dropped_by_reason),
     }
