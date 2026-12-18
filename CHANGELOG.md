@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- A JSON, YAML or TOML file under a docs folder (for example
+  `docs/fingerprint.json`) is reviewed as code, not skipped as prose,
+  unless a docs glob names its extension; when every changed file is
+  skipped the header says "nothing reviewed" next to the zero (#336).
 - Calls that one network drop cuts off side by side count once, also the
   quick ones, so a short drop no longer stops the review (#316).
 - The sibling step skips its queued searches once the engine keeps
