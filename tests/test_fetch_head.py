@@ -12,6 +12,86 @@ from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _commit, _git, _make_repo
 
 
+class TagNamedLikeABranchTest(unittest.TestCase):
+    """#316: git takes the tag for a short name that a branch has too."""
+
+    def setUp(self):
+        self.upstream = _make_repo()
+        self.addCleanup(shutil.rmtree, str(self.upstream), True)
+        self.clone = Path(str(self.upstream) + "-clone")
+        _git(self.upstream.parent, "clone", "-q", str(self.upstream),
+             str(self.clone))
+        self.addCleanup(shutil.rmtree, str(self.clone), True)
+
+    def _refused(self, **kwargs):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            review_mod.run_review(repo=self.clone, dry_run=True, **kwargs)
+        self.assertEqual(ctx.exception.code, 2)
+        return err.getvalue()
+
+    def test_a_base_or_head_that_is_also_a_tag_is_refused(self):
+        _git(self.clone, "branch", "20240101")
+        _git(self.clone, "tag", "20240101")
+        _git(self.clone, "tag", "main")
+        _git(self.clone, "tag", "origin/main")
+        # Not fetched yet, so only the tag has these names here.
+        for name in ("new", "newer"):
+            _git(self.upstream, "branch", name)
+            _git(self.clone, "tag", "origin/" + name)
+        for kwargs, name, full in (
+                ({"base": "main"}, "main", "refs/heads/main"),
+                ({"base": "origin/main"}, "origin/main",
+                 "refs/remotes/origin/main"),
+                ({"base": "HEAD", "head": "origin/new"}, "origin/new",
+                 "refs/remotes/origin/new"),
+                ({"base": "origin/newer"}, "origin/newer",
+                 "refs/remotes/origin/newer"),
+                ({"base": "20240101"}, "20240101", "refs/heads/20240101"),
+                ({"base": "main", "no_fetch": True}, "main",
+                 "refs/heads/main")):
+            with self.subTest(**kwargs):
+                text = self._refused(**kwargs)
+                self.assertIn("radarhound: %s is the name of a tag and of "
+                              "a branch" % name, text)
+                self.assertIn("pass refs/tags/%s or %s" % (name, full), text)
+                _git(self.clone, "rev-parse", "--verify", full)
+
+    def test_other_names_pass(self):
+        for tag in ("main", "v1", "release/1", "origin/1.2.0"):
+            _git(self.clone, "tag", tag)
+        for name in (None, "", "HEAD", "v1", "release/1", "origin/main",
+                     "origin/1.2.0",
+                     "refs/heads/main", "refs/tags/main", "1234567890ab"):
+            with self.subTest(name=name):
+                review_mod._refuse_tag_named_like_branch(self.clone, name)
+
+    def test_a_tag_named_like_the_upstream_is_refused(self):
+        _git(self.clone, "tag", "origin/main")
+        _commit(self.upstream, "c.txt", "c\n")
+        self.assertIn("origin/main is the name of a tag",
+                      self._refused(base="main"))
+
+    def test_a_tag_does_not_hide_a_newer_other_remote(self):
+        hosting = Path(str(self.upstream) + "-hosting")
+        _git(self.upstream.parent, "clone", "-q", str(self.upstream),
+             str(hosting))
+        self.addCleanup(shutil.rmtree, str(hosting), True)
+        _git(hosting, "config", "user.name", "RH Test")
+        _git(hosting, "config", "user.email", "rh-test@example.com")
+        _git(self.clone, "remote", "add", "hosting", str(hosting))
+        _git(self.clone, "fetch", "-q", "hosting")
+        _git(self.clone, "tag", "hosting/main")
+        _commit(hosting, "c.txt", "c\n")
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit):
+            review_mod._refuse_if_behind_other_remote(
+                self.clone, "origin/main", "origin", "main",
+                ["origin", "hosting"])
+        self.assertIn("origin/main is 1 commits behind hosting/main",
+                      err.getvalue())
+
+
 class FetchHeadTest(unittest.TestCase):
     def setUp(self):
         # upstream: the hosting remote; clone: the review clone, fetched

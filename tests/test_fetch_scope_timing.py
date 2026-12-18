@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from radarhound.engines.fake import FakeEngine
@@ -552,6 +552,37 @@ class MrScopeTest(unittest.TestCase):
         self.assertEqual(info["scope"].range_from, self.base)
         payload = _payload_of(info)
         self.assertEqual(payload["scope_choice"], "latest")
+
+    def test_mr_resume_reads_the_commit_not_the_branch_name(self):
+        # #316: the branch is missing here, or a tag has its name.
+        from radarhound.review import run_review
+        source = {
+            "id": "20260102-000000-%s" % self.head[:7],
+            "status": "incomplete", "hunt_mode": "questions",
+            "head_sha": self.head, "base_sha": self.base,
+            "range": "%s..%s" % (self.base, self.head),
+            "range_from": self.base, "scope_choice": "auto",
+            "chunks": [{"files": ["app.py"], "diff_lines": 2}],
+            "questions": [{"q": "claim", "file": "app.py", "line": 1,
+                           "risk": 3, "kept": True, "rank": 1, "chunk": 1,
+                           "order": 0, "probe_status": "failed"}]}
+        reviews = self.repo / ".radarhound" / "reviews"
+        reviews.mkdir(parents=True, exist_ok=True)
+        (reviews / (source["id"] + ".json")).write_text(
+            json.dumps(source), encoding="utf-8")
+        _git(self.repo, "checkout", "-q", "--detach", self.head)
+        _git(self.repo, "branch", "-D", "feat-mr")
+        for tagged in (False, True):
+            with self.subTest(tagged=tagged):
+                if tagged:
+                    _git(self.repo, "tag", "feat-mr", self.base)
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    run_review(repo=self.repo, mr=10, dry_run=True,
+                               client=FakeGlab(self._mr()), resume=True,
+                               engines=_empty_engines())
+                self.assertIn("would resume %s" % source["id"],
+                              out.getvalue())
 
     def test_mr_latest_without_source_branch_exits_2(self):
         from radarhound.review import run_review

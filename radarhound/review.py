@@ -1848,6 +1848,47 @@ def _unfetched_base_note(root, base):
             "--no-fetch to review it as it is" % (base, name))
 
 
+def _branch_hidden_by_tag(root, name):
+    """The full ref of the branch ``name`` when a tag has that name too,
+    else "" (#316). Git takes the tag for the short name while the fetch
+    moves the branch. Full refs and full commit ids are left alone; a
+    shorter hex name is looked up, because git tries refs first for it."""
+    from . import gitutil
+
+    name = str(name or "")
+    if not name or name.startswith("refs/") or re.match(
+            r"^[0-9a-fA-F]{40}$", name):
+        return ""
+
+    def _exists(ref):
+        try:
+            gitutil.run(["rev-parse", "--verify", "-q", ref + "^{commit}"],
+                        cwd=str(root))
+            return True
+        except gitutil.GitError:
+            return False
+
+    if _exists("refs/tags/" + name):
+        for full in ("refs/heads/" + name, "refs/remotes/" + name):
+            if _exists(full):
+                return full
+    return ""
+
+
+def _refuse_tag_named_like_branch(root, name):
+    """Exit 2 when ``name`` is a tag and also a branch (#316): the range
+    would not be the one the report names. Called before the fetch, and
+    after it for a remote branch that the clone did not have yet."""
+    full = _branch_hidden_by_tag(root, name)
+    if not full:
+        return
+    print("radarhound: %s is the name of a tag and of a branch, and git "
+          "takes the tag; delete or rename the tag in this clone, or pass "
+          "refs/tags/%s or %s (neither is fetched first)"
+          % (name, name, full), file=sys.stderr)
+    raise SystemExit(2)
+
+
 def _ensure_base_fresh(root, base, no_fetch, head=None,
                        follow_upstream=False):
     """Fetch the base first (B11).
@@ -1903,17 +1944,24 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
                     file=sys.stderr,
                 )
                 raise SystemExit(2)
+            _refuse_tag_named_like_branch(root, base)
             _refuse_if_behind_other_remote(
                 root, base, maybe_remote, maybe_branch, remotes, head)
             return
     try:
         upstream = gitutil.run(
-            ["rev-parse", "--abbrev-ref", "%s@{upstream}" % base],
+            ["rev-parse", "--symbolic-full-name", "%s@{upstream}" % base],
             cwd=str(root)).strip()
     except gitutil.GitError:
         return
+    # The full name: the short one changes when a tag has it too (#316).
+    for prefix in ("refs/heads/", "refs/remotes/"):
+        if upstream.startswith(prefix):
+            upstream = upstream[len(prefix):]
+            break
     if "/" not in upstream:
         return
+    _refuse_tag_named_like_branch(root, upstream)
     up_remote, up_branch = upstream.split("/", 1)
     if up_remote in remotes:
         args = _fetch_args(root, up_remote, up_branch)
@@ -2098,6 +2146,7 @@ def _ensure_head_fresh(root, head):
             file=sys.stderr,
         )
         raise SystemExit(2)
+    _refuse_tag_named_like_branch(root, head)
     return True
 
 
@@ -2423,12 +2472,14 @@ def _refuse_if_behind_other_remote(root, base, remote, branch, remotes,
         except gitutil.GitError:
             continue
         try:
-            gitutil.run(["merge-base", "--is-ancestor", base, ref],
+            # The full name: a tag may have the short one (#316).
+            full_ref = "refs/remotes/%s" % ref
+            gitutil.run(["merge-base", "--is-ancestor", base, full_ref],
                         cwd=str(root))
         except gitutil.GitError:
             continue
         try:
-            behind = _merged_in_range(root, base, ref, head)
+            behind = _merged_in_range(root, base, full_ref, head)
         except (gitutil.GitError, TypeError, ValueError):
             continue
         if behind > 0:
@@ -3039,8 +3090,10 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         _fail("cannot resume %s: cannot rebuild the scope of the source "
               "review" % source.get("id"), code=2)
     try:
+        # The commit, not the name: a merge request's branch may be
+        # missing here, and a tag of that name would win (#316).
         scope = scope_mod.resolve(
-            root, None, head_ref, False, {key: source_range_from},
+            root, None, scope.head_sha, False, {key: source_range_from},
             key=key)
     except Exception:
         _fail("cannot resume %s: cannot rebuild the scope of the source "
@@ -3776,6 +3829,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                               % (_asked_head, head))
         _refuse_branch_not_checked_out(root, branch, head)
         _refuse_missing_commit(root, head)
+        _refuse_tag_named_like_branch(root, head)
+        if _scope_choice_str != "commit":
+            _refuse_tag_named_like_branch(root, _base_for_fetch)
         if not no_fetch:
             # The head first: the stale-base checks ask whether the
             # range would take in newer base commits (#182 review).

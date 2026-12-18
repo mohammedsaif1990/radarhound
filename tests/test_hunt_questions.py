@@ -947,12 +947,42 @@ class UnreadWhyB270Test(unittest.TestCase):
         self.assertEqual(f({"unread": ["", "  "]}, "ok"), "ok")
         self.assertEqual(f("not a dict", "ok"), "ok")
 
-    def test_repair_loops_keep_unread(self):
-        text = (Path(__file__).resolve().parent.parent / "radarhound"
-                / "passes" / "hunt.py").read_text(encoding="utf-8")
-        self.assertIn("_rw_s = _why_with_unread(_ro, _rw_s)", text)
-        self.assertIn(
-            "repair_why = _why_with_unread(_ro, repair_why)", text)
+    def _repaired(self, questions, lines):
+        """The hunt meta of a probe whose first answer is prose and whose
+        repair answers with ``lines``."""
+        from radarhound.passes import hunt as hunt_mod
+
+        tmp = Path(tempfile.mkdtemp(prefix="rh-test-unread-")).resolve()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        chunks = [Chunk(files=["a.py"], diff_lines=5)]
+        answer = "\n".join(json.dumps(line) for line in
+                           lines + [{"done": True, "files_read": 1}])
+        engine = _RcEngine([("I found nothing wrong.", 0), (answer, 0)])
+        hunt_mod.run_hunt(
+            chunks, {"a.py": "d"}, _scope_for(["a.py"]), engine, "fake",
+            _cfg(), tmp, budget_mod.Budget(40, 30), tmp / "c.jsonl", "r1",
+            root=None, stage="probe", probe_questions=[questions])
+        self.assertEqual([c["tools"] for c in engine.calls],
+                         ["readonly", "none"])
+        return chunks[0].hunt
+
+    def test_repaired_answers_name_the_unread_files(self):
+        def question(line):
+            return {"q": "claim %d" % line, "file": "a.py", "line": line,
+                    "risk": 5, "lens": "", "look_at": []}
+
+        single = self._repaired(question(10), [
+            {"no_defect": True, "why": "guarded", "unread": ["../x.sh"]}])
+        self.assertEqual(single["status"], "ok")
+        self.assertEqual(single["no_defect_why"],
+                         "guarded (could not read ../x.sh)")
+        group = self._repaired([question(10), question(40)], [
+            {"claim": 1, "no_defect": True, "why": "one",
+             "unread": ["../x.sh"]},
+            {"claim": 2, "no_defect": True, "unread": ["../y.sh"]}])
+        self.assertEqual(
+            [group["claims"][n]["no_defect_why"] for n in (1, 2)],
+            ["one (could not read ../x.sh)", "could not read ../y.sh"])
 
 
 if __name__ == "__main__":

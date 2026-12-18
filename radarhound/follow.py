@@ -164,6 +164,14 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
                 if "timed out" in str(exc):
                     return "fetch timed out"
                 return "fetch failed"
+            # After the fetch, which may bring the branch or the tag. The
+            # review would refuse the name on every tick (#316).
+            for name in (branch, check):
+                if review_mod._branch_hidden_by_tag(root, name):
+                    _emit(out, "radarhound: %s is the name of a tag and of "
+                               "a branch, and git takes the tag; delete or "
+                               "rename the tag in this clone" % name)
+                    return "tag and branch"
             try:
                 # refs/heads/: a tag of the same name must not win.
                 head = gitutil.run(
@@ -244,7 +252,7 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
         first = _tick()
         if first == "stopped":
             return 0
-        if first == "reinstalled":
+        if first in ("reinstalled", "tag and branch"):
             return 2
         if first == "fetch timed out":
             _emit(out, "radarhound: the fetch of %s from %s took more than "
