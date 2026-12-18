@@ -13,11 +13,11 @@ from __future__ import annotations
 import html
 import json
 import math
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config as config_mod
+from . import fsutil
 
 
 def _short_range(value):
@@ -376,5 +376,5 @@ def write_page(root, limit=30) -> Path:
     tmp = rh_dir / "page.html.tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
         handle.write(text)
-    os.replace(tmp, target)
+    fsutil.replace_retry(tmp, target)
     return target

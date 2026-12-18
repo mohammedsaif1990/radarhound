@@ -18,10 +18,11 @@ only by ``rh lessons retire`` or by a distill ``retire`` op.
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import fsutil
 
 LESSONS_FILE = "memory/lessons.jsonl"
 LESSONS_MD = "memory/lessons.md"
@@ -115,7 +116,7 @@ def save_lessons(root_or_path, lessons, memory_dir=None):
     with open(tmp, "w", encoding="utf-8") as handle:
         for lesson in sorted(lessons, key=lambda item: item.get("id", "")):
             handle.write(json.dumps(lesson) + "\n")
-    os.replace(tmp, path)
+    fsutil.replace_retry(tmp, path)
     return path
 
 

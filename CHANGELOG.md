@@ -34,6 +34,14 @@ change behaviour.
   `docs/fingerprint.json`) is reviewed as code, not skipped as prose,
   unless a docs glob ending in its extension matches it; when the whole
   review is skipped the header says "nothing reviewed" next to the zero (#336).
+- Every file `rh` rewrites in place (feedback, findings, lessons, canary,
+  the page, review state and learned merge requests) now retries the final
+  rename briefly when Windows holds the file, as `rh config set` did, and a
+  `PermissionError` that still escapes ends the command with a plain message
+  instead of a traceback (#333).
+- `rh running` leaves out runs on a repository in the system temp folder
+  unless `RADARHOUND_RUNNING_DIR` is set, so a test suite no longer holds
+  back a real review (#341).
 - Calls that one network drop cuts off side by side count once, also the
   quick ones, so a short drop no longer stops the review (#316).
 - The sibling step skips its queued searches once the engine keeps
