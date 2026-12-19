@@ -30,6 +30,9 @@ change behaviour.
 
 ### Fixed
 
+- The README and `rh review --help` say how to get a branch into the review
+  clone: push it to the remote and pass `--head <name>`, which is fetched
+  from the remote that has it; `--branch` stays the state key (#344).
 - A verify call that returns nothing, or no verdict for some findings, is
   asked once more for those findings, when the budget and the engine allow
   it. A finding still without a verdict says "verify failed" with the
