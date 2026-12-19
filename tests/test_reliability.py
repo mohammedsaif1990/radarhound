@@ -720,7 +720,15 @@ class RawB5Test(unittest.TestCase):
 
         raw_text = _answer(_finding(file="app.py", line=1,
                                     title="Raw defect"))
-        engines_mod.register("fake", FakeEngine(responses={"*": raw_text}))
+        def respond(task, workdir, tools, model, effort):
+            if "Match each key finding" in task:
+                return ""
+            if task.startswith("## Findings under review"):
+                return json.dumps({"index": 0, "verdict": "CONFIRMED",
+                                   "why": "yes", "evidence": []})
+            return raw_text
+
+        engines_mod.register("fake", FakeEngine(responses=respond))
         try:
             out = io.StringIO()
             import contextlib

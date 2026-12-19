@@ -8,6 +8,7 @@ from pathlib import Path
 
 from radarhound import budget as budget_mod
 from radarhound import config as config_mod
+from radarhound import review as review_mod
 from radarhound.engines.fake import FakeEngine
 from radarhound.passes import verify as verify_mod
 
@@ -104,6 +105,22 @@ class VerifyRetryTest(unittest.TestCase):
         self.assertEqual(
             by_title["Second defect"]["unsure_why"],
             "verify failed: empty answer (after a retry)")
+
+    def test_a_verdict_still_missing_after_the_retry_fails_the_batch(self):
+        findings = [_finding("First defect"), _finding("Second defect")]
+        kept, records, seen = self._run([_line(0), _line(5)], findings)
+        self.assertEqual([item["failed"] for item in records], [True, False])
+        self.assertEqual(review_mod._review_status([], records)[0],
+                         "incomplete")
+
+    def test_a_partial_answer_with_no_retry_allowed_fails_the_batch(self):
+        findings = [_finding("First defect"), _finding("Second defect")]
+        kept, records, seen = self._run(
+            [_line(0)], findings, budget=budget_mod.Budget(1, 30))
+        self.assertEqual(len(seen), 1)
+        self.assertEqual([item["failed"] for item in records], [True])
+        self.assertEqual(review_mod._review_status([], records)[0],
+                         "incomplete")
 
     def test_no_retry_when_the_call_budget_is_spent(self):
         kept, records, seen = self._run(
