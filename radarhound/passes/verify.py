@@ -724,6 +724,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     refuted_by_batch = [None] * len(batches)
     record_by_batch = [None] * len(batches)
     raw_by_batch = [None] * len(batches)
+    entries_by_batch = [None] * len(batches)
+    retry_of = {}
 
     def _unsure_batch(batch, why):
         out = []
@@ -771,7 +773,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 number, batch = planned.pop(0)
                 if reason is not None:
                     budget.calls_made -= 1  # counted below, never made
-                    _skip(number, batch, reason)
+                    if number not in retry_of:
+                        _skip(number, batch, reason)
                     continue
                 task = build_task(batch, context, base_available)
                 future = pool.submit(_run_batch, task)
@@ -779,6 +782,20 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             done, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in sorted(done, key=lambda item: running[item][0]):
                 yield running.pop(future) + (future,)
+
+    def _queue_retry(number, indexes):
+        """Ask once more for the findings of batch ``number`` that got no
+        verdict, when the budget and the engine allow it (#343)."""
+        if budget.check(0) is not None or budget.failing() is not None:
+            return False
+        budget.note_call()
+        retry_number = len(record_by_batch) + 1
+        retry_of[retry_number] = (number, indexes)
+        record_by_batch.append(None)
+        raw_by_batch.append(None)
+        planned.append(
+            (retry_number, [batches[number - 1][i] for i in indexes]))
+        return True
 
     # Calls and minutes are judged for every batch before the first one
     # runs, so a long verify is not cut short halfway.
@@ -805,6 +822,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 _why = _failure_reason(result, rc, answer)
             except Exception:
                 _why = None
+            is_retry = number in retry_of
             calllog_mod.record(
                 calls_file,
                 engine=engine_name,
@@ -817,6 +835,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 answer_chars=len(answer),
                 review_id=review_id,
                 pass_name="verify",
+                stage="verify-retry" if is_retry else None,
                 usage=getattr(result, "usage", None),
                 error=_why if failed else None,
             )
@@ -836,33 +855,48 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 "pass": "verify",
                 "batch": number,
                 "failed": bool(failed),
+                "retry": is_retry,
             }
             raw_by_batch[number - 1] = answer
-            if failed:
-                kept_by_batch[number - 1] = _unsure_batch(
-                    batch, "verify failed: rc %s" % int(rc or 0))
-                refuted_by_batch[number - 1] = []
-                continue
-            verdicts = parse_verdicts(answer, len(batch))
-            local_kept = []
-            local_refuted = []
-            for finding, verdict in zip(batch, verdicts):
-                kind, entry = _split_verdict(finding, verdict)
-                if kind == "refuted":
-                    local_refuted.append(entry)
+            present = set() if failed else set(_verdict_lines(answer))
+            verdicts = [] if failed else parse_verdicts(answer, len(batch))
+            text = "verify failed: %s%s" % (
+                (_why or "rc %s" % int(rc or 0)) if failed
+                else "no verdict returned",
+                " (after a retry)" if is_retry else "")
+            entries = []
+            for index, finding in enumerate(batch):
+                if index in present:
+                    entries.append(_split_verdict(finding, verdicts[index]))
                 else:
-                    local_kept.append(entry)
-            kept_by_batch[number - 1] = local_kept
-            refuted_by_batch[number - 1] = local_refuted
+                    entries.append(
+                        ("kept", _unsure_batch([finding], text)[0]))
+            if is_retry:
+                original, indexes = retry_of[number]
+                for place, index in enumerate(indexes):
+                    entries_by_batch[original - 1][index] = entries[place]
+                if all(i in present for i in range(len(batch))):
+                    record_by_batch[original - 1]["failed"] = False
+                    record_by_batch[original - 1]["recovered"] = True
+                continue
+            entries_by_batch[number - 1] = entries
+            missing = [i for i in range(len(batch)) if i not in present]
+            if missing:
+                _queue_retry(number, missing)
     finally:
         pool.shutdown(wait=True)
-    for number in range(1, len(batches) + 1):
+    for number in range(1, len(record_by_batch) + 1):
         if raw_by_batch[number - 1] is not None:
             _write_raw_verify(raw_dir, number, raw_by_batch[number - 1])
-        for entry in kept_by_batch[number - 1] or []:
-            kept.append(entry)
-        for entry in refuted_by_batch[number - 1] or []:
-            refuted.append(entry)
+        if number <= len(batches):
+            if entries_by_batch[number - 1] is not None:
+                for kind, entry in entries_by_batch[number - 1]:
+                    (refuted if kind == "refuted" else kept).append(entry)
+            else:
+                for entry in kept_by_batch[number - 1] or []:
+                    kept.append(entry)
+                for entry in refuted_by_batch[number - 1] or []:
+                    refuted.append(entry)
         if record_by_batch[number - 1] is not None:
             call_records.append(record_by_batch[number - 1])
     return kept, refuted, call_records

@@ -575,8 +575,10 @@ class ParallelVerifyB5Test(unittest.TestCase):
             findings, "light", E(), "fake", cfg, self.tmp, budget,
             self.tmp / "calls.jsonl", "r1")
         failed = [r for r in records if r.get("failed")]
-        self.assertEqual(len(failed), 1)
+        # the failed call is asked once more (#343), so two records fail
+        self.assertEqual(len(failed), 2)
         self.assertEqual(failed[0]["batch"], 2)
+        self.assertTrue(failed[1]["retry"])
         from radarhound import review as review_mod
 
         chunks = [Chunk(files=["f1.py"], diff_lines=1),

@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- A verify call that returns nothing, or no verdict for some findings, is
+  asked once more for those findings, when the budget and the engine allow
+  it. A finding still without a verdict says "verify failed" with the
+  reason and "after a retry", and the header counts them (#343).
 - A JSON, YAML or TOML file under a docs folder (for example
   `docs/fingerprint.json`) is reviewed as code, not skipped as prose,
   unless a docs glob ending in its extension matches it; when the whole
