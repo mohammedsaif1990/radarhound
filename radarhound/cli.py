@@ -406,6 +406,12 @@ def main(argv=None):
             from . import review as _review_mod
             _review_mod._preload_modules()
         return _main(argv)
+    except PermissionError as exc:
+        shown = exc.filename2 or exc.filename or "a file"
+        print("radarhound: permission denied for %s; another program may "
+              "hold it open. Close it and run the command again" % (shown,),
+              file=sys.stderr)
+        return 1
     except (ImportError, FileNotFoundError) as exc:
         package = str(_Path(__file__).resolve().parent)
         if isinstance(exc, FileNotFoundError) and not str(

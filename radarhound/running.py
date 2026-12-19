@@ -7,12 +7,16 @@ lists the live ones, and ``rh running --wait`` waits until there are
 none, so a script can upgrade radarhound without pulling its files out
 from under a run. A file whose process is gone (a run that was killed),
 or that is older than the limit it was written with (a reboot, another
-machine sharing the folder), is removed when read.
+machine sharing the folder), is removed when read. A run on a repository
+in the system temp folder is left out of the list, unless the folder is set
+with RADARHOUND_RUNNING_DIR, so a test suite never holds back a real review
+(#341).
 """
 
 import json
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -67,6 +71,18 @@ def unregister(path):
         pass
 
 
+def _under_temp(repo):
+    """True when ``repo`` lies in the system temp folder (#341)."""
+    if not repo:
+        return False
+    try:
+        base = Path(tempfile.gettempdir()).resolve()
+        Path(str(repo)).resolve().relative_to(base)
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return True
+
+
 def live():
     """The running reviews, oldest first; files of finished processes, and
     files older than their limit, are removed."""
@@ -92,6 +108,8 @@ def live():
         limit = _number(data.get("limit_s"), DEFAULT_LIMIT_S) or DEFAULT_LIMIT_S
         if time.time() - started > limit:
             unregister(path)
+            continue
+        if _under_temp(data.get("repo")) and not os.environ.get(ENV_DIR):
             continue
         out.append(data)
     out.sort(key=lambda item: _number(item.get("started")))

@@ -87,6 +87,8 @@ def findings_breakdown(payload):
     code = [item for item in heads if _is_code_finding(item)]
     old = sum(1 for item in code if _head_is_preexisting(item))
     other = len(heads) - len(code)
+    if not items and (payload.get("decision") or {}).get("review") is False:
+        return "Findings: 0 (nothing reviewed, see Reason)"
     if not grouped and not old and not other:
         return "Findings: %d" % len(items)
     parts = ["%d code" % len(code)
@@ -1264,6 +1266,25 @@ def render_markdown(payload, chunks, scope):
         lines.append("Verify skipped: %d of %d findings were not checked "
                      "(%s)" % (len(_verify_skipped), _verify_total,
                                _verify_why))
+    try:
+        _verify_failed = [
+            item for item in _verify_findings
+            if isinstance(item, dict)
+            and str(item.get("unsure_why") or "").startswith(
+                "verify failed")]
+    except Exception:
+        _verify_failed = []
+    if _verify_failed:
+        _verify_causes = []
+        for _item in _verify_failed:
+            _cause = str(_item.get("unsure_why") or "")[
+                len("verify failed:"):].strip()
+            if _cause not in _verify_causes:
+                _verify_causes.append(_cause)
+        lines.append("Verify failed: %d of %d findings were not verified "
+                     "(%s)" % (
+                         len(_verify_failed), len(_verify_findings),
+                         "; ".join(_verify_causes)))
     try:
         _overrun = payload.get("budget_overrun_minutes")
     except Exception:

@@ -1,0 +1,116 @@
+"""#333: one replace-with-retry for every state writer."""
+
+import io
+import os
+import re
+import shutil
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest import mock
+
+from radarhound import (canary, cli, feedback, findings, fsutil, gitlab,
+                        lessons, page, review)
+
+PACKAGE = Path(__file__).resolve().parent.parent / "radarhound"
+
+
+class ReplaceRetryTest(unittest.TestCase):
+    def test_retries_permission_error_then_succeeds(self):
+        with mock.patch.object(
+                fsutil.os, "replace",
+                side_effect=[PermissionError(), None]) as replace_mock:
+            with mock.patch.object(fsutil.time, "sleep") as sleep_mock:
+                fsutil.replace_retry("a", "b")
+        self.assertEqual(replace_mock.call_count, 2)
+        self.assertEqual(sleep_mock.call_count, 1)
+
+    def test_the_last_permission_error_propagates(self):
+        with mock.patch.object(
+                fsutil.os, "replace",
+                side_effect=PermissionError("locked")) as replace_mock:
+            with mock.patch.object(fsutil.time, "sleep"):
+                with self.assertRaises(PermissionError):
+                    fsutil.replace_retry("a", "b", attempts=3)
+        self.assertEqual(replace_mock.call_count, 3)
+
+    def test_another_error_is_not_retried(self):
+        with mock.patch.object(
+                fsutil.os, "replace",
+                side_effect=FileNotFoundError("gone")) as replace_mock:
+            with self.assertRaises(FileNotFoundError):
+                fsutil.replace_retry("a", "b", attempts=3)
+        self.assertEqual(replace_mock.call_count, 1)
+
+    def test_the_config_helper_is_this_one(self):
+        from radarhound import config as config_mod
+
+        self.assertIs(config_mod._replace_retry, fsutil.replace_retry)
+
+
+class WritersTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="rh-test-fsutil-"))
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+
+    def test_every_state_writer_retries_a_locked_file(self):
+        root = self.dir
+        writers = {
+            "feedback": lambda: feedback.save_feedback(
+                root, [{"fingerprint": "x"}]),
+            "findings": lambda: findings.save_store(
+                root / "findings.jsonl", {"x": {"fingerprint": "x"}}),
+            "lessons": lambda: lessons.save_lessons(
+                root, [{"id": "L1"}]),
+            "gitlab": lambda: gitlab.save_learned(root, {"1": 2}),
+            "canary": lambda: canary.write_canary(
+                root, {"engine": {"ok": True}}),
+            "review": lambda: review._write_state(
+                root / "state.json", {"a": 1}),
+            "page": lambda: page.write_page(root),
+        }
+        real = os.replace
+        for name, write in writers.items():
+            with self.subTest(writer=name):
+                calls = []
+
+                def flaky(src, dst):
+                    calls.append(dst)
+                    if len(calls) == 1:
+                        raise PermissionError(13, "locked", str(src))
+                    real(src, dst)
+
+                with mock.patch.object(fsutil.os, "replace", flaky), \
+                        mock.patch.object(fsutil.time, "sleep"):
+                    write()
+                self.assertEqual(len(calls), 2)
+
+    def test_no_module_calls_os_replace_directly(self):
+        direct = re.compile(r"\bos\.replace\(")
+        offenders = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            if path.name in ("fsutil.py", "project.py"):
+                continue
+            if direct.search(path.read_text(encoding="utf-8")):
+                offenders.append(path.name)
+        self.assertEqual(offenders, [])
+
+
+class MainPermissionTest(unittest.TestCase):
+    def test_a_locked_file_gives_a_plain_message_not_a_traceback(self):
+        err = PermissionError(13, "Access is denied", "state.tmp")
+        err.filename2 = "state.json"
+        buffer = io.StringIO()
+        with mock.patch.object(cli, "_main", side_effect=err), \
+                redirect_stderr(buffer):
+            code = cli.main(["status"])
+        self.assertEqual(code, 1)
+        text = buffer.getvalue()
+        self.assertIn("permission denied for state.json", text)
+        self.assertIn("run the command again", text)
+        self.assertNotIn("Traceback", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

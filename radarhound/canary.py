@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -42,6 +41,8 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import fsutil
 
 #: Words collected from help lines mentioning effort/variant.
 EFFORT_WORDS = ("minimal", "low", "medium", "high", "xhigh", "max")
@@ -534,7 +535,7 @@ def write_canary(root, entries):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fsutil.replace_retry(tmp, path)
     return merged
 
 
