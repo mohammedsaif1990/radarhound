@@ -35,6 +35,15 @@ class ReplaceRetryTest(unittest.TestCase):
                     fsutil.replace_retry("a", "b", attempts=3)
         self.assertEqual(replace_mock.call_count, 3)
 
+    def test_the_last_permission_error_is_marked_as_a_lock(self):
+        error = PermissionError(13, "locked", "a.tmp", None, "a.json")
+        with mock.patch.object(fsutil.os, "replace", side_effect=error):
+            with mock.patch.object(fsutil.time, "sleep"):
+                with self.assertRaises(PermissionError) as caught:
+                    fsutil.replace_retry("a.tmp", "a.json", attempts=2)
+        self.assertIs(caught.exception, error)
+        self.assertTrue(error.rh_locked)
+
     def test_another_error_is_not_retried(self):
         with mock.patch.object(
                 fsutil.os, "replace",
@@ -69,7 +78,10 @@ class WritersTest(unittest.TestCase):
             "review": lambda: review._write_state(
                 root / "state.json", {"a": 1}),
             "page": lambda: page.write_page(root),
+            "pending": lambda: review._write_pending(
+                root, {"https://example.test/pr/1": ["a.json"]}),
         }
+        (root / ".radarhound").mkdir(exist_ok=True)
         real = os.replace
         for name, write in writers.items():
             with self.subTest(writer=name):
@@ -98,18 +110,30 @@ class WritersTest(unittest.TestCase):
 
 
 class MainPermissionTest(unittest.TestCase):
-    def test_a_locked_file_gives_a_plain_message_not_a_traceback(self):
-        err = PermissionError(13, "Access is denied", "state.tmp")
-        err.filename2 = "state.json"
+    def _message(self, err):
         buffer = io.StringIO()
         with mock.patch.object(cli, "_main", side_effect=err), \
                 redirect_stderr(buffer):
             code = cli.main(["status"])
         self.assertEqual(code, 1)
-        text = buffer.getvalue()
-        self.assertIn("permission denied for state.json", text)
+        self.assertNotIn("Traceback", buffer.getvalue())
+        return buffer.getvalue()
+
+    def test_a_locked_file_names_both_paths_and_blames_a_program(self):
+        err = PermissionError(13, "Access is denied", "state.tmp", None,
+                              "state.json")
+        err.rh_locked = True
+        text = self._message(err)
+        self.assertIn("permission denied for state.tmp and state.json", text)
+        self.assertIn("another program may hold one of them open", text)
         self.assertIn("run the command again", text)
-        self.assertNotIn("Traceback", text)
+
+    def test_another_permission_error_does_not_blame_a_program(self):
+        err = PermissionError(13, "Permission denied", "/usr/bin/engine")
+        text = self._message(err)
+        self.assertIn("permission denied for /usr/bin/engine", text)
+        self.assertNotIn("another program", text)
+        self.assertIn("check that you may read, write or run it", text)
 
 
 if __name__ == "__main__":
