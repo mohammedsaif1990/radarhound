@@ -128,6 +128,13 @@ class MainPermissionTest(unittest.TestCase):
         self.assertIn("another program may hold one of them open", text)
         self.assertIn("run the command again", text)
 
+    def test_a_sharing_violation_opening_a_file_blames_a_program(self):
+        err = PermissionError(13, "in use", "state.json.tmp")
+        err.winerror = 32
+        text = self._message(err)
+        self.assertIn("permission denied for state.json.tmp", text)
+        self.assertIn("another program may hold it open", text)
+
     def test_another_permission_error_does_not_blame_a_program(self):
         err = PermissionError(13, "Permission denied", "/usr/bin/engine")
         text = self._message(err)
