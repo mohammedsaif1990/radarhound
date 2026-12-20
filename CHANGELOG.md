@@ -30,6 +30,10 @@ change behaviour.
 
 ### Fixed
 
+- The message for a locked state file names both the file and its new
+  copy and blames another program only when a replace was refused after
+  its retries or Windows reports a sharing violation; any other
+  permission error says to check its permissions (#349).
 - The README and `rh review --help` say how to get a branch into the review
   clone: push it to the remote and pass `--head <name>`, which is fetched
   from the remote that has it; `--branch` stays the state key (#344).

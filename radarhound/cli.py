@@ -407,10 +407,21 @@ def main(argv=None):
             _review_mod._preload_modules()
         return _main(argv)
     except PermissionError as exc:
-        shown = exc.filename2 or exc.filename or "a file"
-        print("radarhound: permission denied for %s; another program may "
-              "hold it open. Close it and run the command again" % (shown,),
-              file=sys.stderr)
+        names = [str(name) for name in (exc.filename, exc.filename2) if name]
+        shown = " and ".join(names) or "a file"
+        # A sharing violation (Windows error 32 or 33) opening a tmp file
+        # is a lock too, though it never went through replace_retry.
+        locked = getattr(exc, "rh_locked", False) or getattr(
+            exc, "winerror", None) in (32, 33)
+        if locked:
+            print("radarhound: permission denied for %s; another program "
+                  "may hold %s open. Close that program and run the "
+                  "command again"
+                  % (shown, "one of them" if len(names) > 1 else "it"),
+                  file=sys.stderr)
+        else:
+            print("radarhound: permission denied for %s; check that you "
+                  "may read, write or run it" % (shown,), file=sys.stderr)
         return 1
     except (ImportError, FileNotFoundError) as exc:
         package = str(_Path(__file__).resolve().parent)
