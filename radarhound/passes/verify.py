@@ -726,6 +726,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     raw_by_batch = [None] * len(batches)
     entries_by_batch = [None] * len(batches)
     retry_of = {}
+    unanswered = {}
 
     def _unsure_batch(batch, why):
         out = []
@@ -875,6 +876,9 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 original, indexes = retry_of[number]
                 for place, index in enumerate(indexes):
                     entries_by_batch[original - 1][index] = entries[place]
+                for place, index in enumerate(indexes):
+                    if place in present:
+                        unanswered[original].discard(index)
                 if all(i in present for i in range(len(batch))):
                     record_by_batch[original - 1]["failed"] = False
                     record_by_batch[original - 1]["recovered"] = True
@@ -882,9 +886,15 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             entries_by_batch[number - 1] = entries
             missing = [i for i in range(len(batch)) if i not in present]
             if missing:
+                unanswered[number] = set(missing)
                 _queue_retry(number, missing)
     finally:
         pool.shutdown(wait=True)
+    # A finding still without a verdict, after its retry or with none
+    # allowed, makes its batch count as failed (#352).
+    for number, left in unanswered.items():
+        if left:
+            record_by_batch[number - 1]["failed"] = True
     for number in range(1, len(record_by_batch) + 1):
         if raw_by_batch[number - 1] is not None:
             _write_raw_verify(raw_dir, number, raw_by_batch[number - 1])
