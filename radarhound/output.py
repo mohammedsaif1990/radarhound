@@ -625,7 +625,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   history_dropped=0, report_mode="hound",
                   mode_hidden=None, structure_pins=0, tokens=None,
                   budget_overrun_minutes=None,
-                  merge_policy="ask"):
+                  merge_policy="ask", head_ref=None):
     """Build the ``reviews/<id>.json`` payload dict.
 
     ``branch`` is the B1a ``scope.state_key()`` of the head (B2: used by
@@ -712,6 +712,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "structure_pins": int(structure_pins or 0),
         "report_mode": str(report_mode or "hound"),
         "merge_policy": str(merge_policy or "ask"),
+        "head_ref": str(head_ref or ""),
         "mode_hidden": list(mode_hidden or []),
         "call_budget_base": call_budget_base,
         "calls_per_file": calls_per_file,
@@ -1076,6 +1077,12 @@ def render_markdown(payload, chunks, scope):
         payload["range"],
         "incremental" if payload["incremental"] else "merge-base",
     ))
+    # The ref the user gave, so a report says which commit it reviewed
+    # (#359); a bare sha already says it.
+    _head_ref = str(payload.get("head_ref") or "")
+    if _head_ref and not re.fullmatch(r"[0-9a-fA-F]{7,40}", _head_ref):
+        lines.append("Head: %s (%s)" % (
+            _head_ref, str(payload.get("head_sha") or "")[:7]))
     _scope_choice = payload.get("scope_choice", "auto")
     _state_key = payload.get("branch", "")
     if _scope_choice == "auto":

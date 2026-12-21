@@ -30,6 +30,9 @@ change behaviour.
 
 ### Fixed
 
+- The report header gains a `Head:` line with the ref you passed to `--head` and
+  the commit it resolved to, so a branch name that is behind your fix is visible;
+  the report name's hash suffix is that commit (#359).
 - The message for a locked state file names both the file and its new
   copy and blames another program only when a replace was refused after
   its retries or Windows reports a sharing violation; any other
