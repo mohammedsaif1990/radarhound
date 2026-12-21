@@ -1078,9 +1078,10 @@ def render_markdown(payload, chunks, scope):
         "incremental" if payload["incremental"] else "merge-base",
     ))
     # The ref the user gave, so a report says which commit it reviewed
-    # (#359); a bare sha already says it.
+    # (#359); a bare sha already says it, and the default HEAD was not given.
     _head_ref = str(payload.get("head_ref") or "")
-    if _head_ref and not re.fullmatch(r"[0-9a-fA-F]{7,40}", _head_ref):
+    if (_head_ref and _head_ref != "HEAD"
+            and not re.fullmatch(r"[0-9a-fA-F]{7,40}", _head_ref)):
         lines.append("Head: %s (%s)" % (
             _head_ref, str(payload.get("head_sha") or "")[:7]))
     _scope_choice = payload.get("scope_choice", "auto")
