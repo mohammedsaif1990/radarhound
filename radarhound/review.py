@@ -3352,6 +3352,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 pass
             findings_mod.annotate_calls(kept)
             kept, _history_dropped = _drop_history_findings(kept, cfg)
+            findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
             _carry_from = set(_branch_review_ids or set())
             _carry_from.discard(str(source.get("id") or ""))
             folded = findings_mod.apply_review(
@@ -4459,6 +4460,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         except Exception as exc:
             print("radarhound: structure pins failed: %s" % exc,
                   file=sys.stderr)
+        findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
         _pre_range = "%s..%s" % (scope.range_from, scope.head_sha)
         if not _pre_existing_on:
             append_pre_existing_md(
@@ -5014,10 +5016,11 @@ def _finding_md_block(finding):
         "" if _out._is_code_finding(finding) else _out._label_notes(finding)))
     lines.append("")
     if finding.get("file"):
-        lines.append("%s:%s-%s" % (
+        lines.append("%s:%s-%s%s" % (
             finding.get("file", ""),
             finding.get("line_start", ""),
             finding.get("line_end", ""),
+            _out.line_mark(finding),
         ))
     else:
         lines.append("(no file location)")
@@ -5338,6 +5341,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             pass
         findings_mod.annotate_calls(kept)
         kept, history_dropped = _drop_history_findings(kept, cfg)
+        findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
         from .passes import group as group_mod
 
         _grouped, grouping, group_calls = group_mod.group_findings(

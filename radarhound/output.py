@@ -377,6 +377,20 @@ def _where(finding):
     return "%s:%s" % (path, line) if line else str(path)
 
 
+def line_mark(finding):
+    """`` (changed line)`` or `` (unchanged line)`` for the place a test or
+    doc finding cites (#360). "" when the review could not tell, and for a
+    code finding, which is listed by whether the change introduced it."""
+    mark = finding.get("in_diff")
+    if mark is None or _is_code_finding(finding):
+        return ""
+    return " (changed line)" if mark else " (unchanged line)"
+
+
+def _where_marked(finding):
+    return _where(finding) + line_mark(finding)
+
+
 def _label_notes(finding):
     """`` (docs)``, `` (tests, pre-existing)`` or "": the notes a finding's
     heading and its verdict line both carry (#164)."""
@@ -1567,10 +1581,11 @@ def render_markdown(payload, chunks, scope):
         ))
         lines.append("")
         if finding.get("file"):
-            lines.append("%s:%s-%s" % (
+            lines.append("%s:%s-%s%s" % (
                 finding.get("file", ""),
                 finding.get("line_start", ""),
                 finding.get("line_end", ""),
+                line_mark(finding),
             ))
         else:
             # #164: say so rather than print ":-" or nothing.
@@ -1826,7 +1841,7 @@ def render_markdown(payload, chunks, scope):
                 _td_count = 0
             _td_line = "- %s %s %s" % (
                 _td_sev,
-                _where(finding),
+                _where_marked(finding),
                 finding.get("title", ""),
             )
             if _td_count:
@@ -1845,7 +1860,7 @@ def render_markdown(payload, chunks, scope):
                     _doc_count = 0
                 _doc_line = "  - %s %s %s" % (
                     _doc_sev,
-                    _where(finding),
+                    _where_marked(finding),
                     finding.get("title", ""),
                 )
                 if _doc_count:
