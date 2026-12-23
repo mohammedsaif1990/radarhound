@@ -1057,8 +1057,9 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
     files = scope_mod.changed_files(root, range_from, head_sha)
     base_only, starts = [], {}
     if incremental:
-        files, base_only, starts = scope_mod.drop_base_only(
-            root, files, base_sha, range_from, head_sha)
+        files, base_only, starts, baseline_note = (
+            scope_mod.drop_base_only(
+                root, files, base_sha, range_from, head_sha))
     return scope_mod.Scope(
         base_sha=base_sha,
         head_sha=head_sha,

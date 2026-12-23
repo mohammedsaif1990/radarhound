@@ -32,7 +32,9 @@ class Scope:
     # Files an incremental range left out because only a merge of the
     # base into the branch changed them since the last review (#187).
     base_only: list = field(default_factory=list)
-    # Why a stored baseline was not used (#66); "" when none was dropped.
+    # What to say about the start of the range: a stored baseline that was
+    # not used (#66), or what a merge of the base makes the review read
+    # (#201). "" when there is nothing to say.
     baseline_note: str = ""
     # After a merge of the base: what the diff of a file starts from, so
     # that it shows only the branch's own lines (#201).
@@ -46,6 +48,11 @@ class Scope:
 STALE_BASELINE_NOTE = (
     "the last review's commit is already in the base (a reused branch "
     "name, or the base moved past it), so the whole range")
+
+
+MERGE_UNREAD_NOTE = (
+    "git could not tell what merging the base brought into the branch (that "
+    "needs git 2.38 or newer); the review may also show changes of the base")
 
 
 def baseline_in_base(repo, candidate, merge_base, head_sha):
@@ -84,11 +91,11 @@ def _merged_tree(repo, last_sha, base_sha):
             return "", []
         out = exc.stdout
     tree, *conflicts = out.split("\0")
-    return tree, conflicts
+    return tree, [path for path in conflicts if path]
 
 
 def drop_base_only(repo, files, base_sha, last_sha, head_sha):
-    """``(kept, left_out, starts)``: when the base was merged into the
+    """``(kept, left_out, starts, note)``: when the base was merged into the
     branch after the review that ended at ``last_sha`` (the merge-base is
     not an ancestor of it), the range ``last_sha..head`` takes in all that
     the base changed. The branch's own work is what differs between
@@ -98,38 +105,52 @@ def drop_base_only(repo, files, base_sha, last_sha, head_sha):
     this is the base: its diff shows all of the branch's lines, also those
     from before ``last_sha``. A git that cannot merge like this leaves out
     the files that are the same as in the base, and on any other git error
-    the files are kept."""
+    the files are kept. ``note`` names the files that start from the base,
+    or says that git could not tell the changes of the base apart."""
     from . import gitutil
 
     if not base_sha or base_sha == head_sha:
         # The head is on the base itself: nothing to tell apart.
-        return list(files), [], {}
+        return list(files), [], {}, ""
     try:
         gitutil.run(["merge-base", "--is-ancestor", base_sha, last_sha],
                     cwd=str(repo))
-        return list(files), [], {}
+        return list(files), [], {}, ""
     except gitutil.GitError:
         pass
     tree, conflicts = _merged_tree(repo, last_sha, base_sha)
-    starts = {}
+    starts, note = {}, MERGE_UNREAD_NOTE
     try:
         own = changed_files(repo, base_sha, head_sha)
         if tree:
-            kept = [item for item in changed_files(repo, tree, head_sha)
-                    if item.path not in conflicts]
+            kept = changed_files(repo, tree, head_sha)
+            # A file with a conflict may have a new name in the head.
+            clash = set(conflicts)
+            clash |= {item.path for item in kept if item.old_path in clash}
+            again = [item for item in own
+                       if item.path in clash or item.old_path in clash]
+            clash |= {item.path for item in again}
+            kept = [item for item in kept if item.path not in clash]
             starts = {item.path: tree for item in kept}
-            again = [item for item in own if item.path in conflicts]
             starts.update((item.path, base_sha) for item in again)
             kept = sorted(kept + again, key=lambda item: item.path)
+            note = ""
+            if again:
+                note = ("%d file%s read from the base on, because merging "
+                        "the base into the last reviewed commit conflicts "
+                        "there: %s" % (
+                            len(again), "" if len(again) == 1 else "s",
+                            ", ".join(item.path for item in again[:5])
+                            + (", ..." if len(again) > 5 else "")))
         else:
             names = {item.path for item in own}
             kept = [item for item in files
                     if item.path in names or item.old_path in names]
     except gitutil.GitError:
-        return list(files), [], {}
+        return list(files), [], {}, MERGE_UNREAD_NOTE
     paths = {item.path for item in kept}
     return kept, [item.path for item in files
-                  if item.path not in paths], starts
+                    if item.path not in paths], starts, note
 
 
 def state_key(repo, head, head_sha):
@@ -365,7 +386,7 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
     files = changed_files(repo, range_from, head_sha)
     base_only, starts = [], {}
     if incremental:
-        files, base_only, starts = drop_base_only(
+        files, base_only, starts, baseline_note = drop_base_only(
             repo, files, merge_base, range_from, head_sha)
     return Scope(
         base_sha=merge_base,

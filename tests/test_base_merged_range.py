@@ -101,6 +101,15 @@ class BaseMergedRangeTest(unittest.TestCase):
         self.assertIn("1 file changed only by merging the base into the "
                       "branch left out: merged.py.", body)
 
+    def test_the_posted_comment_says_what_git_could_not_tell(self):
+        from radarhound import github as github_mod
+
+        payload = {"id": "r1", "findings": [], "scope_choice": "latest",
+                   "incremental": True,
+                   "scope_note": scope_mod.MERGE_UNREAD_NOTE}
+        self.assertIn("the review may also show changes of the base.",
+                      github_mod.comment_body(payload, "o/r", "a" * 40))
+
 
 class SharedFileTest(unittest.TestCase):
     """#201: the branch and the base both changed ``big.py``."""
@@ -147,6 +156,7 @@ class SharedFileTest(unittest.TestCase):
         for scope in self._scopes():
             self.assertEqual(self._files(scope), [("big.py", 1, 1, "M")])
             self.assertEqual(scope.range_from, self.last)
+            self.assertEqual(scope.baseline_note, "")
 
     def test_a_file_with_nothing_new_of_the_branch_is_left_out(self):
         self._merge()
@@ -161,6 +171,20 @@ class SharedFileTest(unittest.TestCase):
         for scope in self._scopes():
             self.assertEqual(self._files(scope), [("big.py", 1, 1, "M")])
             self.assertEqual(scope.start_of("big.py"), self.base)
+            self.assertEqual(
+                scope.baseline_note,
+                "1 file read from the base on, because merging the base into "
+                "the last reviewed commit conflicts there: big.py")
+
+    def test_a_renamed_file_with_a_conflict_starts_from_the_base_too(self):
+        self._merge(f5="ALSO_THE_BASE")
+        self._write(f5="SETTLED", f50="OF_THE_BASE")
+        _git(self.repo, "mv", "big.py", "large.py")
+        _git(self.repo, "commit", "-q", "-m", "rename")
+        for scope in self._scopes():
+            self.assertEqual(self._files(scope), [("large.py", 1, 1, "R")])
+            self.assertEqual(scope.start_of("large.py"), self.base)
+            self.assertIn("conflicts there: large.py", scope.baseline_note)
 
     def test_a_git_without_this_merge_reads_the_whole_range(self):
         self._merge()
@@ -175,6 +199,8 @@ class SharedFileTest(unittest.TestCase):
         with mock.patch.object(gitutil, "run", old_git):
             for scope in self._scopes():
                 self.assertEqual(self._files(scope), [("big.py", 2, 2, "M")])
+                self.assertIn("the review may also show changes of the base",
+                              scope.baseline_note)
 
     def _tasks(self, **kwargs):
         """What a review asks its engine, as one text."""
