@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 SEVERITY_ORDER = ("Critical", "Major", "Minor")
@@ -825,13 +826,24 @@ def cited_lessons(payload, lessons):
     return out
 
 
+def local_day(stamp):
+    """The day of the time ``stamp`` where the reader is, or ""."""
+    try:
+        moment = datetime.fromisoformat(str(stamp)).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return moment.date().isoformat()
+
+
 def fact_dates(ids, lessons):
     """``{id: "2026-12-01"}``, the day each ``fact`` among the lessons
-    ``ids`` was recorded: a change can be newer than the fact (#363)."""
-    return {lesson["id"]: str(lesson.get("created") or "")[:10]
+    ``ids`` was recorded: a change can be newer than the fact (#363). A
+    retired fact is left out, because there is nothing to replace."""
+    return {str(lesson.get("id")): local_day(lesson.get("created"))
             for lesson in lessons or []
             if isinstance(lesson, dict) and lesson.get("kind") == "fact"
-            and lesson.get("id") in ids}
+            and not lesson.get("retired")
+            and str(lesson.get("id")) in ids}
 
 
 def _lesson_sort_key(lesson_id):
