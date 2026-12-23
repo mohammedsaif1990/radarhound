@@ -128,6 +128,9 @@ class TaskLineTest(unittest.TestCase):
         finding, lines = self._run(
             ["a.py", "t.py"], 209,
             "t.py:<15> and <20> pin this, t.py:<34>-<42> too.")
+        # A list of lines is no cite in words.
+        self.assertIn("t.py:%d -> 20" % lines[20],
+                      finding["cites_relocated"])
         self.assertEqual(finding["body"],
                          "t.py:15 and 20 pin this, t.py:34-42 too.")
         self.assertEqual((finding["line_start"], finding["line_end"],
@@ -138,6 +141,42 @@ class TaskLineTest(unittest.TestCase):
             findings_mod.flag_bad_citations([finding], self.snap), 0)
         self.assertNotIn("diff_offset", finding)
 
+    def _two_readings(self, body, **more):
+        """A finding on n.py, a new file of 300 lines whose lines start
+        105 lines down in the chunk: line 359 of a task with 209 lines
+        before the diff is line 45 there, position 359 of the diff is
+        line 254."""
+        lines = ["n%d = %d" % (i, i) for i in range(1, 301)]
+        (self.snap / "n.py").write_text(NL.join(lines) + NL,
+                                        encoding="utf-8")
+        self.diffs["b.py"] = _new_file_diff("b.py", ["b"] * 93)
+        self.diffs["n.py"] = _new_file_diff("n.py", lines)
+        text = NL.join([self.diffs["b.py"], self.diffs["n.py"]]).split(NL)
+        self.assertEqual(text[359 - 209 - 1], "+n45 = 45")
+        self.assertEqual(text[359 - 1], "+n254 = 254")
+        finding = dict({"chunk": 1, "file": "n.py", "line_start": 359,
+                        "body": body, "diff_offset": 209}, **more)
+        findings_mod.relocate_diff_positions(
+            [finding], {1: ["b.py", "n.py"]}, self.diffs, self.snap)
+        return finding
+
+    def test_a_number_with_two_readings_stays(self):
+        # Task or diff: nothing says which one was counted.
+        finding = self._two_readings("Lines 359-360 say so.")
+        self.assertEqual(finding["line_start"], 359)
+        self.assertEqual(finding["body"], "Lines 359-360 say so.")
+        self.assertNotIn("cites_relocated", finding)
+
+    def test_the_quoted_code_settles_two_readings(self):
+        for number in (45, 254):
+            with self.subTest(number):
+                finding = self._two_readings(
+                    "`n%d = %d` is wrong, see lines 359-360."
+                    % (number, number))
+                self.assertEqual(finding["line_start"], number)
+                self.assertIn("lines %d-%d" % (number, number + 1),
+                              finding["body"])
+
     def test_the_cites_of_one_file_move_together(self):
         # <5> is a line that t.py has as well, <40> is past its end.
         finding, lines = self._run(["t.py"], 40, "See t.py:<5>-<40>.")
@@ -145,6 +184,22 @@ class TaskLineTest(unittest.TestCase):
         self.assertGreater(lines[40], 67)
         self.assertEqual(finding["body"], "See t.py:5-40.")
         self.assertEqual(finding["line_start"], 116)
+        # A cite inside the file that is no end of that range stays.
+        finding, lines = self._run(["t.py"], 40, "t.py:50, t.py:<5>-<40>.")
+        self.assertEqual(finding["body"], "t.py:50, t.py:5-40.")
+
+    def test_the_rest_of_a_list_moves_with_a_quoted_line(self):
+        # The own line is inside the file and moves because of the quote.
+        lines = self.diffs["t.py"].split(NL)
+        first = lines.index("+t9 = 9") + 1 + 40
+        last = lines.index("+t40 = 40") + 1 + 40
+        self.assertLess(first, 67)
+        finding = {"chunk": 1, "file": "t.py", "line_start": first,
+                   "body": "`t9 = 9`: t.py:%d and %d." % (first, last),
+                   "diff_offset": 40}
+        findings_mod.relocate_diff_positions(
+            [finding], {1: ["t.py"]}, self.diffs, self.snap)
+        self.assertEqual(finding["body"], "`t9 = 9`: t.py:9 and 40.")
 
     def test_a_number_that_is_no_line_stays(self):
         for tail in (" and 900", ", <20> rows", " and 3 more"):
