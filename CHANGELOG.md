@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- The verifier can remove a finding only when it names a line of code that shows the finding is wrong. A refutation without one, or with a line that does not exist, is kept as `UNSURE` with the verifier's reason. The review JSON keeps the lines of each refutation (#91).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

@@ -1190,6 +1190,58 @@ def _cite_context(finding, text):
             str(finding.get("evidence") or "") + " " + str(text))
 
 
+def _tree_line_count(root, path):
+    """How many lines ``path`` has, a regular file inside ``root``
+    (resolved, no symlink), or None when it is no such file."""
+    try:
+        parts = path.split("/")
+        target = os.path.realpath(os.path.join(root, *parts))
+        if (".." in parts or os.path.isabs(path)
+                or os.path.commonpath([root, target]) != root
+                or os.path.islink(os.path.join(root, *parts))
+                or not os.path.isfile(target)):
+            return None
+        with open(target, "rb") as handle:
+            data = handle.read()
+        return len(data.splitlines())
+    except (OSError, ValueError):
+        return None
+
+
+def opens_a_cite(evidence, snapshot_dir):
+    """Whether an entry of ``evidence`` names a line ("path:12") that a
+    file of the reviewed tree has (#91). The pre-change files under
+    ``.rh-base/`` count, so does an absolute path into the tree, and a
+    bare file name is any file of that name."""
+    try:
+        root = os.path.realpath(str(snapshot_dir))
+    except (OSError, ValueError):
+        return False
+    reader = _CiteReader(root, None)
+    for item in evidence or []:
+        text = str(item).replace("\\", "/")
+        for match in re.finditer(r":(\d{1,9})(?!\d)", text):
+            head = text[:match.start()].strip("`'\" ")
+            word = re.split(r"\s", head)[-1]
+            # A name may hold brackets itself: "app/(group)/[id].tsx".
+            for path in (head, word, word.lstrip("([<`'\""),
+                         re.split(r"[(\[<`'\"]", word)[-1]):
+                if os.path.isabs(path):
+                    try:
+                        path = os.path.relpath(os.path.realpath(path), root)
+                    except (OSError, ValueError):
+                        continue
+                    path = path.replace(os.sep, "/")
+                tried = [path, _cite_path(path)]
+                if "/" not in path:
+                    tried += reader.names().get(path) or []
+                if any(1 <= int(match.group(1))
+                       <= (_tree_line_count(root, name) or 0)
+                       for name in tried):
+                    return True
+    return False
+
+
 def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
     """Give each finding ``bad_cites``: every line it cites (its location,
     evidence, body, reason), as ``path:line`` or in words ("lines 5-9 of
@@ -1214,20 +1266,7 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
 
     def line_count(path):
         if path not in counts:
-            try:
-                parts = path.split("/")
-                target = os.path.realpath(os.path.join(root, *parts))
-                if (".." in parts or os.path.isabs(path)
-                        or os.path.commonpath([root, target]) != root
-                        or os.path.islink(os.path.join(root, *parts))
-                        or not os.path.isfile(target)):
-                    counts[path] = None
-                else:
-                    with open(target, "rb") as handle:
-                        data = handle.read()
-                    counts[path] = len(data.splitlines())
-            except (OSError, ValueError):
-                counts[path] = None
+            counts[path] = _tree_line_count(root, path)
         return counts[path]
 
     reader = _CiteReader(root, line_count)
