@@ -63,7 +63,8 @@ the report; `rh init` writes one. Without it, the job uses the defaults.
 - **Who can push a branch can read the key.** That is true of every secret in a
   workflow for pull requests. Use a key with a spending limit.
 - **Each review costs model calls.** `max_minutes` and `max_calls_per_review`
-  in the config limit them.
+  in the config limit them. A few more go to a check before each review, that
+  the newly installed engine cannot write files or run commands.
 - **State.** Between two pushes the job keeps the reviews of the pull request in
   the cache of the repository, so the next run knows what was reviewed. See
   [Privacy](PRIVACY.md).

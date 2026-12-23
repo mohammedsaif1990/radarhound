@@ -95,8 +95,12 @@ class JobTest(unittest.TestCase):
                          'hunt_engines = ["fake"]\n')
 
     def test_a_dry_run_checks_no_engine(self):
-        _code, checked, _out = self.ci("--dry-run")
-        self.assertEqual((checked, len(self.reviews)), ([], 1))
+        for option in ("--dry-run", "--dry", "--dr"):
+            with self.subTest(option):
+                self.reviews.clear()
+                _code, checked, _out = self.ci(option)
+                self.assertEqual((checked, len(self.reviews)), ([], 1))
+        self.assertIn("claude", self.ci("--d")[1])
 
     def test_a_failed_check_names_the_key_and_leaves_the_rest_to_the_review(self):
         self.review_ends = SystemExit(3)
@@ -134,10 +138,15 @@ class JobTest(unittest.TestCase):
                 self.assertEqual((code, checked, self.reviews), (2, [], []))
                 self.assertIn(text, out)
                 self.assertEqual(out.count("\n"), 1)
-        for text in ("{", "[]", '{"pull_request": {"number": 7}}'):
+        for text in ("{", "[]", '{"pull_request": {"number": 7}}', *(
+                '{"pull_request": {"number": %s, "head": {"repo": '
+                '{"full_name": "acme/widget"}}}}' % number
+                for number in ("Infinity", "true", "7.9", '"7"'))):
             with self.subTest(text):
                 self.event.write_text(text, encoding="utf-8")
-                self.assertEqual(self.ci()[0], 2)
+                code, _checked, out = self.ci()
+                self.assertEqual((code, self.reviews), (2, []))
+                self.assertIn("event file", out)
 
     def test_a_checkout_without_history_is_refused(self):
         (self.repo / ".git" / "shallow").write_text(
@@ -199,7 +208,9 @@ class ActionFileTest(unittest.TestCase):
         paths = re.findall(r"path: \|\n((?:          .*\n)+)", text)
         self.assertEqual(len(paths), 2)
         self.assertEqual(paths[0], paths[1])
+        # An engine is installed anew in each job, so its check is not kept.
         self.assertNotIn("config.toml", paths[0])
+        self.assertNotIn("canary.json", paths[0])
 
     def test_the_guide_shows_a_safe_workflow(self):
         text = (ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
@@ -214,7 +225,8 @@ class ActionFileTest(unittest.TestCase):
                 ).read_text(encoding="utf-8")
         for needle in ("\n  pull_request:\n", "uses: ./",
                        'engine-package: ""', "args: --dry-run",
-                       "fetch-depth: 0"):
+                       "fetch-depth: 0", "viewer{login}",
+                       "= 'github-actions[bot]'"):
             self.assertIn(needle, text)
         self.assertNotIn("write", text)
         self.assertNotIn("secrets.", text)

@@ -36,7 +36,9 @@ def pull_request(env):
     try:
         with open(env.get("GITHUB_EVENT_PATH") or "", encoding="utf-8") as handle:
             pull = json.load(handle)["pull_request"]
-        number = int(pull["number"])
+        number = pull["number"]
+        if type(number) is not int:
+            raise TypeError("its number is %r" % (number,))
         # The repository of a deleted fork is null.
         source = (pull["head"].get("repo") or {}).get("full_name") or ""
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -93,7 +95,9 @@ def run(review_args, env=None):
         code = project_mod.init(no_engine=True)
         if code:
             return code
-    if "--dry-run" not in review_args:
+    # argparse takes a shortened option too, but not "--d", which fits two.
+    if not any(len(arg) > 3 and "--dry-run".startswith(arg)
+               for arg in review_args):
         _check_engines(root)
     try:
         code = cli.main(["review", "--pr", str(number), "--post"]

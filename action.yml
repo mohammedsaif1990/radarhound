@@ -24,13 +24,13 @@ runs:
       with:
         python-version: "3.13"
         update-environment: false
-    # What the next push needs to be reviewed on its own. Not the config:
-    # it belongs to the repository.
+    # What the next push needs to be reviewed on its own. Not the config: it
+    # belongs to the repository. Not the check of the engine either: this job
+    # may install a newer one.
     - uses: actions/cache/restore@v6
       with:
         path: |
           .radarhound/state.json
-          .radarhound/canary.json
           .radarhound/post-pending.json
           .radarhound/findings.jsonl
           .radarhound/reviews
@@ -62,7 +62,6 @@ runs:
       with:
         path: |
           .radarhound/state.json
-          .radarhound/canary.json
           .radarhound/post-pending.json
           .radarhound/findings.jsonl
           .radarhound/reviews

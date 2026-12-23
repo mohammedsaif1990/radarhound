@@ -19,3 +19,7 @@ jobs:
         with:
           engine-package: ""
           args: --dry-run
+      # `--post` finds the comment of an earlier run by this name.
+      - run: test "$(gh api graphql -f query='{viewer{login}}' -q .data.viewer.login)" = 'github-actions[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
