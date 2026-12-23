@@ -82,6 +82,13 @@ class ReportMarkTest(docs_tests.FilterOrderTest):
                 self.assertRegex(marked[0], r"t_test\.py.* \(changed line\)$")
                 self.assertRegex(marked[1], r"d\.md.* \(unchanged line\)$")
 
+    def test_a_comment_shows_the_mark_before_the_similar_count(self):
+        payload, _scope = docs_tests._payload([docs_tests._finding(
+            "t_test.py", "test", "Major", in_diff=True,
+            also=[{"title": "Again", "origin": "introduced"}])])
+        self.assertIn("#L1) (changed line) (+1 similar)\n",
+                      github_mod.comment_body(payload, "o/r", "a" * 40))
+
     def test_a_review_marks_its_findings_and_the_structure_pins(self):
         self._fake_repo()
         cited = docs_tests._finding("app.py", "test", title="on the change")

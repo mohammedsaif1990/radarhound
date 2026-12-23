@@ -239,6 +239,16 @@ class SummaryTest(unittest.TestCase):
             "  [2Jr1  [31mreviewed, 1 files, 1.0 min, "
             "Critical 0, Major 0, Minor 0", self._page())
 
+    def test_an_option_and_an_unreadable_run_print_no_control_character(self):
+        _write_config(self.tmp, 'docs_globs = ["\\u009b2J/**"]\n')
+        reviews_dir = self.tmp / ".radarhound" / "reviews"
+        reviews_dir.mkdir(parents=True, exist_ok=True)
+        (reviews_dir / "zz\x9b2Jbad.json").write_text(
+            "{not json", encoding="utf-8")
+        lines = self._page()
+        self.assertIn('  docs_globs = [" 2J/**"]', lines)
+        self.assertIn("  zz 2Jbad  unreadable", lines)
+
     def test_print_writes_the_html_without_the_summary(self):
         _write_review(self.tmp, "2026-01-01t00", _payload("r1"))
         lines = self._page("--print")

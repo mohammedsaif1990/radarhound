@@ -132,12 +132,14 @@ class MainPermissionTest(unittest.TestCase):
         self.assertIn("another program may hold one of them open", text)
         self.assertIn("run the command again", text)
 
-    def test_a_sharing_violation_opening_a_file_blames_a_program(self):
-        err = PermissionError(13, "in use", "state.json.tmp")
-        err.winerror = 32
-        text = self._message(err)
-        self.assertIn("permission denied for state.json.tmp", text)
-        self.assertIn("another program may hold it open", text)
+    def test_a_sharing_violation_blames_a_program(self):
+        for code in (32, 33):
+            with self.subTest(winerror=code):
+                err = PermissionError(13, "in use", "state.json.tmp")
+                err.winerror = code
+                text = self._message(err)
+                self.assertIn("permission denied for state.json.tmp", text)
+                self.assertIn("another program may hold it open", text)
 
     def test_another_permission_error_does_not_blame_a_program(self):
         err = PermissionError(13, "Permission denied", "/usr/bin/engine")
@@ -145,6 +147,17 @@ class MainPermissionTest(unittest.TestCase):
         self.assertIn("permission denied for /usr/bin/engine", text)
         self.assertNotIn("another program", text)
         self.assertIn("check that you may read, write or run it", text)
+
+    def test_only_windows_adds_that_a_program_may_hold_the_file(self):
+        hint = " and that no other program holds it open"
+        for windows in (True, False):
+            with self.subTest(windows=windows), \
+                    mock.patch.object(fsutil, "_WINDOWS", windows):
+                text = self._message(
+                    PermissionError(13, "Permission denied", "state.json"))
+                self.assertTrue(text.endswith(
+                    "read, write or run it%s\n" % (hint if windows else "")),
+                    text)
 
 
 if __name__ == "__main__":

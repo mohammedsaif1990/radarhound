@@ -15,9 +15,17 @@ _WINDOWS = os.name == "nt"
 def is_lock_error(exc):
     """True when ``exc`` says that a program holds the file open: marked by
     :func:`replace_retry`, or a Windows sharing violation (error 32 or 33),
-    which opening a file raises too."""
+    which a rename or a delete raises. Opening a file does not tell: see
+    :func:`held_hint`."""
     return bool(getattr(exc, "rh_locked", False)
                 or getattr(exc, "winerror", None) in (32, 33))
+
+
+def held_hint():
+    """The end of a message that tells the user to check the permissions.
+    On Windows, Python reports a file that a program holds open as error 13
+    when it opens the file, the same as a denied permission (#316)."""
+    return " and that no other program holds it open" if _WINDOWS else ""
 
 
 def replace_retry(src, dst, attempts=5, delay=0.05):
