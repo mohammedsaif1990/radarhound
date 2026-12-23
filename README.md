@@ -185,7 +185,7 @@ questions, so run `rh setup` in a terminal.
 | `rh slash install` | Install `/rh-*` slash commands for Claude Code in this repo's `.claude/commands` (`--dir <dir>` for another folder) |
 | `rh slash install --user` | Install them once for every project: each runs in the repo it is typed in |
 | `rh --version` | Print the version and the folder it runs from |
-| `rh page` | Write a page showing every option and the recent runs |
+| `rh page` | Write a page showing every option and the recent runs; prints the changed options, the last few runs and, last, the path |
 
 Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused (a scope of more than `max_scope_files` files, unless `--force`) or git error, 3 an engine has no passing canary or another review is already running (`--wait` waits for it instead), 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again).
 

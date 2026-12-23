@@ -1078,6 +1078,7 @@ def _main_page(args):
             print(page_mod.build_page(root, limit=limit))
         else:
             path = page_mod.write_page(root, limit=limit)
+            print(page_mod.summary(root, limit=limit))
             print(str(path))
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2

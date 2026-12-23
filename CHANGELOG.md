@@ -44,6 +44,9 @@ change behaviour.
   asked once more for those findings, when the budget and the engine allow
   it. A finding still without a verdict says "verify failed" with the
   reason and "after a retry", and the header counts them (#343).
+- `rh page` (and `/rh-page`) prints the options that differ from their
+  default and the last few runs before the path of the page, not only the
+  path (#369).
 - A JSON, YAML or TOML file under a docs folder (for example
   `docs/fingerprint.json`) is reviewed as code, not skipped as prose,
   unless a docs glob ending in its extension matches it; when the whole

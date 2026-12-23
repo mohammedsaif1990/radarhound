@@ -167,6 +167,72 @@ class WritePageTest(unittest.TestCase):
         self.assertFalse(target.exists())
 
 
+class SummaryTest(unittest.TestCase):
+    """#369: the command says what is on the page, the path last."""
+
+    def setUp(self):
+        self.tmp = _workdir("rh-test-page-summary-")
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+
+    def _page(self, *argv):
+        with _chdir(self.tmp):
+            code, out, _err = _run_cli(["page"] + list(argv))
+        self.assertEqual(code, 0)
+        return out.splitlines()
+
+    def test_changed_options_then_runs_then_the_path(self):
+        _write_config(self.tmp, 'report_mode = "scout"\n')
+        _write_review(self.tmp, "2026-01-01t00",
+                      _payload("r1", status="incomplete"))
+        _write_review(self.tmp, "2026-01-02t00", _payload("r2", findings=[
+            {"title": "m1", "severity": "Major"}]))
+        lines = self._page()
+        total = len(config_mod.describe(self.tmp))
+        self.assertEqual(lines[:-1], [
+            "options: 1 of %d differ from the default:" % total,
+            '  report_mode = "scout"',
+            "recent runs (newest first):",
+            "  r2  reviewed, 1 files, 1.0 min, "
+            "Critical 0, Major 1, Minor 0",
+            "  r1  incomplete, 1 files, 1.0 min, "
+            "Critical 0, Major 0, Minor 0",
+        ])
+        self.assertEqual(
+            lines[-1], str(self.tmp / ".radarhound" / "page.html"))
+
+    def test_no_changes_and_no_runs_say_so(self):
+        lines = self._page()
+        total = len(config_mod.describe(self.tmp))
+        self.assertEqual(lines[:-1], [
+            "options: 0 of %d differ from the default" % total,
+            "recent runs: none",
+        ])
+
+    def test_at_most_five_runs_and_never_more_than_the_limit(self):
+        for number in range(7):
+            _write_review(self.tmp, "2026-01-0%dt00" % (number + 1),
+                          _payload("r%d" % number))
+        self.assertEqual(
+            sum(1 for line in self._page() if line.startswith("  r")), 5)
+        self.assertEqual(
+            sum(1 for line in self._page("--limit", "2")
+                if line.startswith("  r")), 2)
+
+    def test_an_unreadable_run_and_a_long_value_stay_one_short_line(self):
+        _write_config(self.tmp, "docs_globs = [%s]\n" % ", ".join(
+            '"folder%d/**"' % number for number in range(30)))
+        reviews_dir = self.tmp / ".radarhound" / "reviews"
+        reviews_dir.mkdir(parents=True, exist_ok=True)
+        (reviews_dir / "zzz-bad.json").write_text(
+            "{not json", encoding="utf-8")
+        lines = self._page()
+        self.assertIn("  zzz-bad  unreadable", lines)
+        globs = [line for line in lines if "docs_globs" in line]
+        self.assertEqual(len(globs), 1)
+        self.assertTrue(globs[0].endswith("..."))
+        self.assertLess(len(globs[0]), 80)
+
+
 class RefreshTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _workdir("rh-test-b34-refresh-")

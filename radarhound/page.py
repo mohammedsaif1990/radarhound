@@ -366,6 +366,46 @@ def build_page(root, limit=30) -> str:
     return "\n".join(parts) + "\n"
 
 
+def _cut(text, width):
+    """Return ``text`` on one line, cut to ``width`` characters."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= width else text[:width - 3] + "..."
+
+
+def summary(root, limit=30, runs=5) -> str:
+    """Return the page in a few plain lines (#369): the options that
+    differ from their default, then the newest runs (at most ``runs``,
+    and at most ``limit``)."""
+    root = Path(root)
+    options = config_mod.describe(root)
+    changed = [row for row in options if row["value"] != row["default"]]
+    lines = ["options: %d of %d differ from the default%s"
+             % (len(changed), len(options), ":" if changed else "")]
+    for row in changed:
+        lines.append("  %s = %s"
+                     % (row["key"],
+                        _cut(config_mod._fmt_value(row["value"]), 60)))
+    try:
+        count = min(max(0, int(limit)), runs)
+    except (TypeError, ValueError):
+        count = runs
+    reviews = _read_reviews(root, count)
+    if not reviews:
+        lines.append("recent runs: none")
+        return "\n".join(lines)
+    lines.append("recent runs (newest first):")
+    for row in reviews:
+        if row.get("unreadable"):
+            lines.append("  %s  unreadable" % _cut(row["id"], 80))
+            continue
+        lines.append(
+            "  %s  %s, %d files, %.1f min, Critical %d, Major %d, Minor %d"
+            % (_cut(row["id"], 80), _cut(row["status"], 20), row["files"],
+               row["minutes"], row["critical"], row["major"],
+               row["minor"]))
+    return "\n".join(lines)
+
+
 def write_page(root, limit=30) -> Path:
     """Write ``.radarhound/page.html`` for ``root`` and return its path."""
     root = Path(root)
