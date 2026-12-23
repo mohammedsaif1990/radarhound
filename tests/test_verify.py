@@ -247,6 +247,27 @@ class VerifyRunTest(unittest.TestCase):
                 self.assertEqual(refuted[0]["evidence"],
                                  [cite.replace("\\", "/")])
 
+    def test_a_line_outside_the_tree_shows_nothing(self):
+        # The file exists, so only the limits of the tree refuse it.
+        outside = Path(tempfile.mkdtemp(dir=self.tmp.parent)).resolve()
+        self.addCleanup(shutil.rmtree, str(outside), True)
+        (outside / "b.py").write_text("1\n", encoding="utf-8")
+        for folder in ("../" + outside.name, str(outside)):
+            with self.subTest(folder):
+                _engine, kept, refuted, _records = self._run(
+                    [_finding()], "light",
+                    {"*": _refute_line(0, [folder + "/b.py:1"])})
+                self.assertEqual(refuted, [])
+                self.assertEqual(kept[0]["verdict"], "UNSURE")
+
+    def test_a_path_from_the_top_of_the_tree_counts(self):
+        (self.tmp / "src").mkdir()
+        (self.tmp / "src" / "new.py").write_text("1\n", encoding="utf-8")
+        _engine, kept, refuted, _records = self._run(
+            [_finding()], "light", {"*": _refute_line(0, ["/src/new.py:1"])})
+        self.assertEqual(kept, [])
+        self.assertEqual(len(refuted), 1)
+
     def test_the_task_asks_a_refutation_for_its_line(self):
         task = verify_mod.build_task([_finding()])
         self.assertIn('so its "evidence" must name the line that shows',

@@ -1211,8 +1211,9 @@ def _tree_line_count(root, path):
 def opens_a_cite(evidence, snapshot_dir):
     """Whether an entry of ``evidence`` names a line ("path:12") that a
     file of the reviewed tree has (#91). The pre-change files under
-    ``.rh-base/`` count, so does an absolute path into the tree, and a
-    bare file name is any file of that name."""
+    ``.rh-base/`` count, so does an absolute path into the tree or one
+    from its top ("/src/a.py"), and a bare file name is any file of that
+    name."""
     try:
         root = os.path.realpath(str(snapshot_dir))
     except (OSError, ValueError):
@@ -1226,13 +1227,14 @@ def opens_a_cite(evidence, snapshot_dir):
             # A name may hold brackets itself: "app/(group)/[id].tsx".
             for path in (head, word, word.lstrip("([<`'\""),
                          re.split(r"[(\[<`'\"]", word)[-1]):
+                tried = [path, _cite_path(path), path.lstrip("/")]
                 if os.path.isabs(path):
                     try:
-                        path = os.path.relpath(os.path.realpath(path), root)
+                        tried.append(os.path.relpath(
+                            os.path.realpath(path), root).replace(
+                                os.sep, "/"))
                     except (OSError, ValueError):
-                        continue
-                    path = path.replace(os.sep, "/")
-                tried = [path, _cite_path(path)]
+                        pass  # another drive
                 if "/" not in path:
                     tried += reader.names().get(path) or []
                 if any(1 <= int(match.group(1))
