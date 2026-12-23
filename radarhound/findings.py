@@ -1937,22 +1937,31 @@ def _int_line(finding):
         return 0
 
 
-def attach_ruled_out(findings, refuted_by_review, limit=RULED_OUT_LIMIT):
+def _claim_key(finding):
+    return (_norm_path(finding.get("file")),
+            normalize_title(finding.get("title")))
+
+
+def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
     """Give each finding ``ruled_out``: up to ``limit`` claims in its file
     that earlier reviews of the branch refuted, nearest line first, each
     with the reason, for the verifier to check against the code of today
-    (#355). ``refuted_by_review`` maps a review id to its ``refuted``
-    list; of a claim refuted twice the newest reason counts. Findings
-    without any get no key."""
+    (#355). ``reviews`` maps a review id to the stored review. The newest
+    answer to a claim counts: of two reasons the later one, and a claim
+    that a later review confirmed is not ruled out. Findings without any
+    get no key."""
     claims = {}
-    for review_id in sorted(refuted_by_review or {}):
-        for entry in refuted_by_review[review_id]:
+    for review_id in sorted(reviews or {}):
+        stored = reviews[review_id]
+        for old in stored.get("findings") or []:
+            if isinstance(old, dict) and old.get("verdict") == "CONFIRMED":
+                claims.pop(_claim_key(old), None)
+        for entry in stored.get("refuted") or []:
             old = entry.get("finding") if isinstance(entry, dict) else None
             if not isinstance(old, dict) or not entry.get("reason"):
                 continue
-            file_path = _norm_path(old.get("file"))
-            claims[(file_path, normalize_title(old.get("title")))] = {
-                "file": file_path,
+            claims[_claim_key(old)] = {
+                "file": _norm_path(old.get("file")),
                 "line_start": _int_line(old),
                 "title": old.get("title"),
                 "why": str(entry["reason"]),

@@ -494,8 +494,8 @@ def append_pre_existing_md(root, review_id, range_str, findings, snapshot):
     return len(blocks)
 
 
-def _refuted_by_review(reviews_dir, state_key):
-    """``{review id: its refuted findings}`` for every stored review of
+def _branch_reviews(reviews_dir, state_key):
+    """``{review id: the stored review}`` for every review of
     ``state_key`` (the branch); the ids alone name its earlier reviews."""
     out = {}
     try:
@@ -509,9 +509,7 @@ def _refuted_by_review(reviews_dir, state_key):
             continue
         if (isinstance(data, dict) and data.get("branch") == state_key
                 and data.get("id")):
-            refuted = data.get("refuted")
-            out[str(data["id"])] = (
-                refuted if isinstance(refuted, list) else [])
+            out[str(data["id"])] = data
     return out
 
 
@@ -3330,10 +3328,10 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 snapshot_dir=snap)
             kept_new, _dropped = resume_mod.filter_new_findings(
                 new_probe_findings, exclusion, snapshot_dir=snap)
-            _branch_refuted = _refuted_by_review(reviews_dir, state_key)
-            _branch_review_ids = set(_branch_refuted)
+            _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+            _branch_review_ids = set(_earlier_reviews)
             try:
-                findings_mod.attach_ruled_out(kept_new, _branch_refuted)
+                findings_mod.attach_ruled_out(kept_new, _earlier_reviews)
                 findings_mod.attach_earlier(
                     root / ".radarhound" / "findings.jsonl",
                     kept_new, snap, _branch_review_ids)
@@ -4421,10 +4419,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 "cited lines were not mapped from the diff to the file "
                 "(%s)" % type(exc).__name__)
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
-        _branch_refuted = _refuted_by_review(reviews_dir, state_key)
-        _branch_review_ids = set(_branch_refuted)
+        _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+        _branch_review_ids = set(_earlier_reviews)
         try:
-            findings_mod.attach_ruled_out(deduped_findings, _branch_refuted)
+            findings_mod.attach_ruled_out(deduped_findings, _earlier_reviews)
             findings_mod.attach_earlier(
                 root / ".radarhound" / "findings.jsonl",
                 deduped_findings, snap, _branch_review_ids)

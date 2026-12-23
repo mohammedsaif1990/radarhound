@@ -34,11 +34,12 @@ class AttachTest(unittest.TestCase):
         finding = {"file": "f.py", "line_start": 50, "title": "New"}
         other = {"file": "g.py", "line_start": 50, "title": "New"}
         findings_mod.attach_ruled_out([finding, other], {
-            "20260102-000000-b": [_refuted("Far", 400, "newest")],
-            "20260101-000000-a": [
+            "20260102-000000-b": {
+                "refuted": [_refuted("Far", 400, "newest")]},
+            "20260101-000000-a": {"refuted": [
                 _refuted("Far", 390, "oldest"), _refuted("Near", 48),
                 _refuted("Middle", 90), _refuted("Farthest", 900),
-                _refuted("No reason", 50, ""), "not a finding"]})
+                _refuted("No reason", 50, ""), "not a finding"]}})
         self.assertEqual(
             [(claim["title"], claim["line_start"], claim["why"])
              for claim in finding["ruled_out"]],
@@ -46,13 +47,29 @@ class AttachTest(unittest.TestCase):
              ("Far", 400, "newest")])
         self.assertNotIn("ruled_out", other)
 
+    def test_a_later_review_that_confirms_a_claim_ends_it(self):
+        def shown(*answers):
+            finding = {"file": "f.py", "line_start": 1, "title": "New"}
+            findings_mod.attach_ruled_out([finding], {
+                "2026010%d-000000-a" % day: (
+                    {"refuted": [_refuted("A claim", 1)]}
+                    if answer == "REFUTED" else
+                    {"findings": [{"file": "f.py", "title": "a  claim",
+                                   "verdict": answer}], "refuted": None})
+                for day, answer in enumerate(answers, 1)})
+            return [claim["title"] for claim in finding.get("ruled_out", [])]
+
+        self.assertEqual(shown("REFUTED", "CONFIRMED"), [])
+        self.assertEqual(shown("CONFIRMED", "REFUTED"), ["A claim"])
+        self.assertEqual(shown("REFUTED", "UNSURE"), ["A claim"])
+
 
 class TaskTest(unittest.TestCase):
     def test_the_task_holds_the_claim_the_reason_and_the_rule(self):
         finding = {"file": "f.py", "line_start": 1, "title": "New"}
         plain = verify_mod.build_task([finding])
         findings_mod.attach_ruled_out(
-            [finding], {"a": [_refuted("Old claim", 7)]})
+            [finding], {"a": {"refuted": [_refuted("Old claim", 7)]}})
         task = verify_mod.build_task([finding])
         for text in ("Old claim", REASON, verify_mod.RULED_OUT_INSTRUCTION):
             self.assertIn(text, task)
@@ -99,6 +116,12 @@ class ReviewTest(unittest.TestCase):
         second = self._verify_tasks("Only the draft is checked", base="main")
         self.assertIn("A rule is hidden", second)
         self.assertIn(REASON, second)
+        _commit(self.repo, "f.py", "rule = 4\n")
+        self._verify_tasks("A rule is hidden", "CONFIRMED", base="main")
+        _commit(self.repo, "f.py", "rule = 5\n")
+        fourth = self._verify_tasks("One more", base="main")
+        self.assertNotIn("A rule is hidden", fourth)
+        self.assertIn("Only the draft is checked", fourth)
         _git(self.repo, "checkout", "-q", "-b", "other")
         _commit(self.repo, "f.py", "rule = 3\n")
         third = self._verify_tasks("Not of this branch", base="main")
