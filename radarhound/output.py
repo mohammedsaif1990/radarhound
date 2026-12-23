@@ -957,6 +957,16 @@ def incomplete_warning(record):
     return None
 
 
+def rerun_line(record):
+    """The report line with the command that runs an incomplete review
+    again, or None (#327): a complete review, or no command saved."""
+    command = str((record or {}).get("command") or "")
+    if not command or incomplete_summary(record) is None:
+        return None
+    fence = "``" if "`" in command else "`"
+    return "> Run it again with: %s%s%s" % (fence, command, fence)
+
+
 def _chunk_of(path, chunks):
     for number, chunk in enumerate(chunks, 1):
         if path in chunk.files:
@@ -1069,6 +1079,9 @@ def render_markdown(payload, chunks, scope):
         warning = None
     if warning:
         lines.append(warning)
+        rerun = rerun_line(payload)
+        if rerun:
+            lines.extend([">", rerun])
     lines.append("# Radarhound review %s" % payload["id"])
     lines.append("")
     if payload.get("rh_version"):

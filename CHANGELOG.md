@@ -94,6 +94,8 @@ change behaviour.
 - An incomplete review no longer counts as the branch's last review, so
   running `rh review` again after the "run the review again" banner
   reviews the head instead of exiting 4 "no new commits" (#321).
+- Below the INCOMPLETE banner, the report and stderr give the command that
+  runs the same review again, with the flags it was started with (#327).
 - A review of a checkout that is behind its upstream branch fetches
   the upstream and says how many commits behind the checkout is, on
   stderr and in the report, instead of quietly reviewing the stale

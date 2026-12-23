@@ -520,10 +520,13 @@ def _main(argv):
                     from . import output as output_mod
 
                     _warning = output_mod.incomplete_warning(info)
+                    _rerun = output_mod.rerun_line(info)
                 except Exception:
-                    _warning = None
+                    _warning = _rerun = None
                 if _warning:
                     print(_warning, file=sys.stderr)
+                if _rerun:
+                    print(_rerun, file=sys.stderr)
             return 1
         if isinstance(info, dict) and info.get("post_error"):
             return 1
