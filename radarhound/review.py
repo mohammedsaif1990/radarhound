@@ -897,7 +897,8 @@ def _canary_dir_note(root, tried):
         if any(canary_mod.canary_passes(found.get(name)) for name in tried):
             return note + (
                 "; %s has a passing one, which `rh review` takes over only "
-                "for the same engine command and for %d days)"
+                "for the same engine command, for %d days, and when git "
+                "does not track that file)"
                 % (mask_home(other), canary_mod.ADOPT_MAX_DAYS))
     return note + ")"
 

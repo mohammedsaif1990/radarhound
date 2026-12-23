@@ -563,7 +563,8 @@ def _entries_to_adopt(other, wanted):
     """The entries of the worktree ``other`` that count for ``wanted``
     (``{engine: command hash}``): every check passed, with the same
     command, at most :data:`ADOPT_MAX_DAYS` ago. None when git tracks the
-    file there: a branch under review may have brought it."""
+    file there, or a link or submodule in the place of its folder: a
+    branch under review may have brought it."""
     from . import gitutil
 
     try:
@@ -583,10 +584,18 @@ def _entries_to_adopt(other, wanted):
             continue
         if 0 <= age.total_seconds() <= ADOPT_MAX_DAYS * 86400:
             good[name] = entry
+    if not good:
+        return {}
+    folder = CANARY_FILE.split("/")[0]
     try:
-        if good and gitutil.run(["ls-files", "--", CANARY_FILE], cwd=other):
-            return {}
+        # In any letter case: a disk that ignores case reads the file of a
+        # tracked `.RadarHound` too. A link or submodule is listed by its
+        # own name, not by the files behind it.
+        tracked = gitutil.run(["--icase-pathspecs", "ls-files", "-z", "--",
+                               folder], cwd=other)
     except gitutil.GitError:
+        return {}
+    if {folder, CANARY_FILE} & set(tracked.casefold().split("\0")):
         return {}
     return good
 

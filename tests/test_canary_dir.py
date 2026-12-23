@@ -67,6 +67,8 @@ class CanaryDirNoteTest(unittest.TestCase):
         text = self._refusal()
         self.assertIn("sibling-tree", text)
         self.assertIn("has a passing one", text)
+        self.assertIn("same engine command, for 30 days, and when git does "
+                      "not track that file)", text)
 
     def test_a_worktree_with_a_failed_canary_is_not_named(self):
         self._sibling({"find": False, "write_blocked": True,
@@ -201,6 +203,38 @@ class AdoptCanaryTest(unittest.TestCase):
         other = self._sibling("sibling-tree", self._entry())
         _git(other, "add", "-f", ".radarhound/canary.json")
         self.assertEqual(self._adopt(), ("", {}))
+
+    def _track(self, folder, mode, path):
+        """Put ``path`` into the index of ``folder``, not on the disk."""
+        kind = "HEAD" if mode == "160000" else "HEAD:code.py"
+        sha = _git(folder, "rev-parse", kind).strip()
+        _git(folder, "update-index", "--add", "--cacheinfo",
+             "%s,%s,%s" % (mode, sha, path))
+
+    def test_a_tracked_way_to_the_result_is_left(self):
+        # What a branch can bring without the plain file name: a link or a
+        # submodule named .radarhound, or the folder in another case.
+        other = self._sibling("sibling-tree", self._entry())
+        own = self.repo / ".radarhound" / "canary.json"
+        for mode, path in (("120000", ".radarhound"),
+                           ("160000", ".radarhound"),
+                           ("120000", ".RadarHound"),
+                           ("100644", ".RadarHound/canary.json"),
+                           ("100644", ".radarhound/CANARY.json")):
+            with self.subTest(mode=mode, path=path):
+                own.unlink(missing_ok=True)
+                _git(other, "read-tree", "HEAD")
+                self._track(other, mode, path)
+                self.assertEqual(self._adopt(), ("", {}))
+
+    def test_another_tracked_file_there_does_not_matter(self):
+        other = self._sibling("sibling-tree", self._entry())
+        self._track(other, "100644", ".radarhound/config.toml")
+        self._track(other, "100644", ".radarhound-notes")
+        self._track(other, "100644", "docs/.radarhound/canary.json")
+        text, own = self._adopt()
+        self.assertIn("sibling-tree", text)
+        self.assertTrue(own["claude"]["find"])
 
     def test_a_failed_result_of_this_directory_stays(self):
         self._sibling("sibling-tree", self._entry())
