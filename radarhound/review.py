@@ -17,6 +17,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1376,7 +1377,13 @@ def _run_router_b_classifier(root, scope, cfg, engines,
     task = router_mod.build_classifier_task(summary, domains=domains)
     calls_file = Path(root) / ".radarhound" / "calls.jsonl"
     try:
-        result = engine.run(task, str(root), "none", None, effort)
+        # Not in the checkout: an engine loads the agent config of the
+        # folder it runs in, also of the change under review (#92).
+        workdir = tempfile.mkdtemp(prefix="rh-router-")
+        try:
+            result = engine.run(task, workdir, "none", None, effort)
+        finally:
+            fsutil.remove_tree(workdir)
     except Exception as exc:
         from .engines import _scrub
         _raised = _scrub(str(exc).strip().splitlines()[0] if str(exc).strip()

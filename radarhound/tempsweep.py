@@ -11,7 +11,7 @@ from . import running
 
 # The folders radarhound itself makes in the temporary folder.
 PREFIXES = ("rh-env-", "rh-canary-", "rh-learn-", "rh-doctype-",
-            "rh-eval-", "rh-snap-", "rh-idx-")
+            "rh-eval-", "rh-snap-", "rh-idx-", "rh-router-")
 MAX_AGE_S = 24 * 3600
 LIMIT = 500
 STAMP = "rh-sweep-stamp"
