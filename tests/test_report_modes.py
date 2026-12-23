@@ -320,7 +320,7 @@ class FollowReportModeTest(unittest.TestCase):
         seen = {}
 
         def _stub(repo=None, base=None, head=None, branch=None,
-                  report_mode=None):
+                  report_mode=None, wait_lock=False):
             seen["report_mode"] = report_mode
             return {"status": "reviewed", "findings": [], "md": "-"}
 

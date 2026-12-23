@@ -42,9 +42,11 @@ def _commit(repo, name, content):
 def _stub(calls, status="reviewed", md="/tmp/r.md", findings=(), exc=None):
     """Fake review_fn: records calls, writes state, returns an info dict."""
 
-    def _fn(repo=None, base=None, head=None, branch=None):
+    def _fn(repo=None, base=None, head=None, branch=None,
+            wait_lock=False):
         calls.append(
-            {"repo": repo, "base": base, "head": head, "branch": branch})
+            {"repo": repo, "base": base, "head": head, "branch": branch,
+             "wait_lock": wait_lock})
         if exc is not None:
             raise exc
         root = Path(repo)
@@ -103,6 +105,14 @@ class FollowOnceTest(unittest.TestCase):
         self.assertIn("reviewed", lines[0])
         self.assertIn("findings=0", lines[0])
         self.assertFalse(self._lock().exists())
+
+    def test_the_follower_asks_the_review_to_wait(self):
+        calls = []
+        code = self.run_follow(
+            repo=self.follower, source=str(self.src), branch="feat",
+            once=True, review_fn=_stub(calls), out=io.StringIO())
+        self.assertEqual(code, 0)
+        self.assertEqual([call["wait_lock"] for call in calls], [True])
 
     def test_second_tick_with_no_new_commit_is_quiet(self):
         self.run_follow(

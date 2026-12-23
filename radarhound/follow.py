@@ -197,8 +197,11 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
             if state.get(branch) == head:
                 return None
             try:
+                # Nobody is there to start it again: wait for a review
+                # that runs in this repo instead of failing (#316).
                 kwargs = dict(
-                    repo=root, base=base, head=branch, branch=branch)
+                    repo=root, base=base, head=branch, branch=branch,
+                    wait_lock=True)
                 if report_mode is not None:
                     kwargs["report_mode"] = report_mode
                 info = review_fn(**kwargs)
