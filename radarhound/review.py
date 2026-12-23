@@ -4037,8 +4037,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     # to an old merge base) is refused before the first engine call, not
     # priced after the run. It comes after the saved-review lookup above,
     # which costs nothing and must still answer for a large range.
-    # A file with no changed lines (a binary file, a pure rename) gives the
-    # engines nothing to read, so it does not count (#364).
+    # A file with no changed lines (a binary or empty file, a pure rename, a
+    # mode change) gives the engines nothing to read, so it does not count
+    # (#364).
     _scope_limit = int(getattr(cfg, "max_scope_files", 0) or 0)
     _sized = [item for item in scope.files if item.added or item.deleted]
     if (_scope_limit > 0 and len(_sized) > _scope_limit
@@ -4049,8 +4050,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         if _removed:
             _parts.append("%d of them deleted" % _removed)
         if _unread:
-            _parts.append("%d more, binary or only renamed, not counted"
-                          % _unread)
+            _parts.append("%d more without changed lines, such as binary "
+                          "files, not counted" % _unread)
         _detail = " (%s)" % "; ".join(_parts) if _parts else ""
         _narrow = ("narrow it (--base <ref>), "
                    if mr is None and pr is None else "")

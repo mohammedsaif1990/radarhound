@@ -83,6 +83,7 @@ class ScopeSizeGuardTest(unittest.TestCase):
         for number in range(1, 4):
             _commit(self.repo, "f%d.py" % number, "feat = %d\n" % number)
         self._add_images(2)
+        _commit(self.repo, "empty.txt", "")
         _write_config_canary(self.repo, "max_scope_files = 3\n")
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err), \
@@ -92,7 +93,20 @@ class ScopeSizeGuardTest(unittest.TestCase):
         text = err.getvalue()
         self.assertIn("4 files with changed lines", text)
         self.assertIn("1 of them deleted", text)
-        self.assertIn("2 more, binary or only renamed, not counted", text)
+        self.assertIn("3 more without changed lines, such as binary files, "
+                      "not counted", text)
+
+    def test_the_scope_of_a_pull_request_counts_the_same_lines(self):
+        from radarhound.review import _resolve_mr_scope
+
+        self._add_images(2)
+        base, head = [_git(self.repo, "rev-parse", ref).strip()
+                      for ref in ("main", "feat")]
+        scope = _resolve_mr_scope(self.repo, base, head, "feat", False, None)
+        self.assertEqual(len(scope.files), 6)
+        self.assertEqual(
+            [item.path for item in scope.files if item.added or item.deleted],
+            ["f1.py", "f2.py", "f3.py", "f4.py"])
 
     def test_the_refusal_of_plain_changes_has_no_extra_count(self):
         from radarhound.review import run_review
