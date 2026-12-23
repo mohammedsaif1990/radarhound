@@ -253,13 +253,14 @@ def _collect_scope_defs(test_text):
     return valid, unknown
 
 
-#: Strings, characters and comments: brackets in them do not count.
+#: Strings, characters, `names` and comments: brackets in them do not count.
 _NO_CODE_RE = re.compile(
     r'"""(?:.|\n)*?"""|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\''
-    r"|//[^\n]*|/\*(?:.|\n)*?\*/")
+    r"|`[^`\n]*`|//[^\n]*|/\*(?:.|\n)*?\*/")
 #: The calls that take the searched text, or a condition about it.
 _THAT_RE = re.compile(r"(?:assertT|expectT|t)hat")
-_TRUE_RE = re.compile(r"(?:XCT)?[Aa]ssert(?:True)?|check|require")
+_TRUE_RE = re.compile(
+    r"(?:XCT)?[Aa]ssert(?:True)?|check|#?require|#expect")
 _FALSE_RE = re.compile(r"(?:XCT)?[Aa]ssertFalse")
 _IS_BOOL_RE = re.compile(
     r"\)\s*\.\s*is(?:EqualTo\(\s*)?(true|false)\b", re.IGNORECASE)
@@ -291,7 +292,7 @@ def _bracket(code, pos, step):
 def _name_before(code, pos):
     """``(start, name)`` of the name in front of ``pos``."""
     end = len(code[:pos].rstrip())
-    name = re.search(r"\w*\Z", code[max(0, end - 100):end]).group()
+    name = re.search(r"#?\w*\Z", code[max(0, end - 100):end]).group()
     return end - len(name), name
 
 
@@ -304,6 +305,7 @@ def _read_assertion(text, code, start, end):
     searched. ``code`` is ``_only_code(text)``.
     """
     pos = start
+    wanted = True
     while True:
         close = len(code[:pos].rstrip()) - 1
         called = code[close:close + 1] == ")"
@@ -312,13 +314,14 @@ def _read_assertion(text, code, start, end):
         opened = pos
         pos, name = _name_before(code, pos)
         if called and _THAT_RE.fullmatch(name):
-            return True, text[opened + 1:close].strip()
+            return wanted, text[opened + 1:close].strip()
+        if called and name == "not":
+            wanted = not wanted
         before = code[:pos].rstrip()
         if not name or not before.endswith("."):
             break
         pos = len(before.rstrip(".?!"))
     subject = text[pos:start].strip()
-    wanted = True
     while code[pos - 1:pos] == "!":
         wanted = not wanted
         pos -= 1
@@ -327,7 +330,8 @@ def _read_assertion(text, code, start, end):
             or code[:pos].rstrip()[-1] not in "({,"
             or code[end:].lstrip()[:1] not in (")", "}", ",")):
         return None, None
-    name = _name_before(code, opened)[1]
+    # The "!" of a Rust macro: assert!(...).
+    name = _name_before(code[:opened].rstrip("!"), opened)[1]
     if _TRUE_RE.fullmatch(name):
         return wanted, subject
     if _FALSE_RE.fullmatch(name):
@@ -670,6 +674,8 @@ def stale_text_pins(root, scope, cfg):
                     continue
                 method = pin_match.group(1)
                 literal = _unescape(raw)
+                if literal not in base_text and literal not in watched_text:
+                    continue
                 raw_line = line.strip()
                 pin_start = line_start + pin_match.start()
                 if code[pin_start] != ".":

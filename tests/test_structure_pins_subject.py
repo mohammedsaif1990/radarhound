@@ -162,16 +162,29 @@ class AssertionDirectionTest(unittest.TestCase):
             'assertThat(host.contains("%s")).isEqualTo(true)',
             'assertTrue(\n    host.contains("%s"),\n    "why")',
             'assertTrue { read("src/Foo.kt").contains("%s") }',
-            "check(host.contains(\"%s\")) // :)")
+            "check(host.contains(\"%s\")) // :)",
+            'require(host.contains("%s")) { "why" }',
+            'XCTAssertTrue(host.contains("%s"))',
+            '#expect(host.contains("%s"))',
+            'assert!(host.contains("%s"));',
+            'expectThat(host).contains("%s")',
+            "fun `isn't (gone`() = assertThat(host).contains(\"%s\") // it's",
+            "assertThat(host) /* ( */ .contains(\"%s\")",
+            "add('('); assertThat(host).contains(\"%s\")")
         wants_none = (
             'assertThat(host).doesNotContain("%s")',
             'assertWithMessage("a").that(host.contains("%s")).isFalse()',
             'assertThat(host.contains("%s"))\n    .isFalse()',
             'assertThat(host.contains("%s")).isEqualTo(false)',
             'assertFalse("why", host.contains("%s"))',
-            'assertTrue(!host.contains("%s"))')
+            'assertTrue(!host.contains("%s"))',
+            'assertFalse { host.contains("%s") }',
+            'assert!(!host.contains("%s"));',
+            'expectThat(host).not().contains("%s")')
         says_neither = (
             'assertThat(host) // .contains("%s")',
+            'assertThat(host) /* .contains("%s") */',
+            'expect(host.contains("%s")).toBe(false)',
             'if (host.contains("%s")) return',
             'val has = host.contains("%s")',
             'assertTrue(host.lines().none { it.contains("%s") })',
