@@ -1942,21 +1942,26 @@ def _claim_key(finding):
             normalize_title(finding.get("title")))
 
 
+def _stored_rows(stored, key):
+    """The list under ``key`` of a stored review, empty when it is none."""
+    rows = stored.get(key)
+    return rows if isinstance(rows, list) else []
+
+
 def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
     """Give each finding ``ruled_out``: up to ``limit`` claims in its file
     that earlier reviews of the branch refuted, nearest line first, each
     with the reason, for the verifier to check against the code of today
-    (#355). ``reviews`` maps a review id to the stored review. The newest
-    answer to a claim counts: of two reasons the later one, and a claim
-    that a later review confirmed is not ruled out. Findings without any
-    get no key."""
+    (#355). ``reviews`` maps a review id to the stored review, oldest
+    first. The newest answer to a claim counts: of two reasons the later
+    one, and a claim that a later review confirmed is not ruled out.
+    Findings without any get no key."""
     claims = {}
-    for review_id in sorted(reviews or {}):
-        stored = reviews[review_id]
-        for old in stored.get("findings") or []:
+    for stored in (reviews or {}).values():
+        for old in _stored_rows(stored, "findings"):
             if isinstance(old, dict) and old.get("verdict") == "CONFIRMED":
                 claims.pop(_claim_key(old), None)
-        for entry in stored.get("refuted") or []:
+        for entry in _stored_rows(stored, "refuted"):
             old = entry.get("finding") if isinstance(entry, dict) else None
             if not isinstance(old, dict) or not entry.get("reason"):
                 continue

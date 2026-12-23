@@ -2,9 +2,12 @@
 
 import io
 import json
+import os
 import shutil
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 from radarhound import findings as findings_mod
 from radarhound import review as review_mod
@@ -34,12 +37,13 @@ class AttachTest(unittest.TestCase):
         finding = {"file": "f.py", "line_start": 50, "title": "New"}
         other = {"file": "g.py", "line_start": 50, "title": "New"}
         findings_mod.attach_ruled_out([finding, other], {
-            "20260102-000000-b": {
-                "refuted": [_refuted("Far", 400, "newest")]},
             "20260101-000000-a": {"refuted": [
                 _refuted("Far", 390, "oldest"), _refuted("Near", 48),
                 _refuted("Middle", 90), _refuted("Farthest", 900),
-                _refuted("No reason", 50, ""), "not a finding"]}})
+                _refuted("No reason", 50, ""), "not a finding"]},
+            "20260101-000001-c": {"findings": 7, "refuted": True},
+            "20260102-000000-b": {
+                "refuted": [_refuted("Far", 400, "newest")]}})
         self.assertEqual(
             [(claim["title"], claim["line_start"], claim["why"])
              for claim in finding["ruled_out"]],
@@ -62,6 +66,20 @@ class AttachTest(unittest.TestCase):
         self.assertEqual(shown("REFUTED", "CONFIRMED"), [])
         self.assertEqual(shown("CONFIRMED", "REFUTED"), ["A claim"])
         self.assertEqual(shown("REFUTED", "UNSURE"), ["A claim"])
+
+    def test_the_stored_reviews_come_oldest_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for age, name in enumerate(("20260102-000000-a",
+                                        "20260101-000000-b",
+                                        "20260101-000000-c")):
+                path = Path(tmp, name + ".json")
+                path.write_text(json.dumps({"id": name, "branch": "feat"}),
+                                encoding="utf-8")
+                os.utime(path, (1000 - age, 1000 - age))
+            self.assertEqual(
+                list(review_mod._branch_reviews(tmp, "feat")),
+                ["20260101-000000-c", "20260101-000000-b",
+                 "20260102-000000-a"])
 
 
 class TaskTest(unittest.TestCase):

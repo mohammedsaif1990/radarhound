@@ -496,10 +496,14 @@ def append_pre_existing_md(root, review_id, range_str, findings, snapshot):
 
 def _branch_reviews(reviews_dir, state_key):
     """``{review id: the stored review}`` for every review of
-    ``state_key`` (the branch); the ids alone name its earlier reviews."""
+    ``state_key`` (the branch), oldest first; the ids alone name its
+    earlier reviews. An id starts with its second; after that comes a
+    commit, which says nothing about the order, so the file's time does."""
     out = {}
     try:
-        paths = list(Path(reviews_dir).glob("*.json"))
+        paths = sorted(
+            Path(reviews_dir).glob("*.json"),
+            key=lambda path: (path.name[:15], path.stat().st_mtime_ns))
     except OSError:
         return out
     for path in paths:
