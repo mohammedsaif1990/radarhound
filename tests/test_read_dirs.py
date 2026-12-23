@@ -75,6 +75,10 @@ class ReadDirsTest(unittest.TestCase):
         folders, err = self._load("vendor", "packages")
         self.assertEqual(folders, [str(self.repo / "packages")])
         self.assertIn("'vendor' holds files of this repository", err)
+        # On macOS the config can spell the name with other capitals.
+        with mock.patch.object(config_mod.os.path, "relpath",
+                               return_value="VENDOR"):
+            self.assertEqual(self._load("vendor")[0], [])
 
     def test_a_config_file_that_git_has_names_no_folder(self):
         self.assertEqual(self._load("../server")[0], [str(self.server)])
@@ -89,8 +93,18 @@ class ReadDirsTest(unittest.TestCase):
     def test_without_an_answer_from_git_no_folder_is_used(self):
         with mock.patch.object(config_mod.gitutil, "run",
                                side_effect=config_mod.gitutil.GitError("no")):
-            self.assertEqual(self._load("../server")[0], [])
+            folders, err = self._load("../server")
+            self.assertEqual(folders, [])
+            self.assertIn("read_dirs is not used: git does not say whether "
+                          "it has the config file", err)
             self.assertEqual(self._load(), ([], ""))
+
+    def test_a_folder_that_git_says_nothing_about_is_left_out(self):
+        (self.repo / "packages").mkdir()
+        with mock.patch.object(config_mod, "_in_git", side_effect=[[], None]):
+            folders, err = self._load("packages")
+        self.assertEqual(folders, [])
+        self.assertIn("'packages' could not be checked with git", err)
 
     def test_a_config_file_cannot_give_an_engine_the_option(self):
         path = self.repo / ".radarhound" / "config.toml"
@@ -104,10 +118,10 @@ class ReadDirsTest(unittest.TestCase):
         self.assertIn("unknown config key 'engines.codex.read_dir_flag'",
                       err.getvalue())
 
-    def _argv(self, name, tools, folders):
+    def _argv(self, name, tools, folders, **spec):
         engine = template_mod.TemplateEngine(
-            name, template_mod.SHIPPED_ENGINES[name], timeout_s=5,
-            inline_max_chars=1000)
+            name, dict(template_mod.SHIPPED_ENGINES[name], **spec),
+            timeout_s=5, inline_max_chars=1000)
         if folders:
             engine = engine.with_read_dirs(folders)
         return engine and engine.build_command(
@@ -122,7 +136,16 @@ class ReadDirsTest(unittest.TestCase):
                          self._argv("claude", "none", []))
         self.assertIsNone(self._argv("codex", "readonly", ["/a"]))
 
-    def _verify(self, evidence, wide=True, read_dirs=None, **answer):
+    def test_the_program_decides_and_not_the_name_of_the_engine(self):
+        self.assertIsNone(self._argv(
+            "claude", "readonly", ["/a"], cmd_tools=["other", "{prompt}"]))
+        self.assertEqual(self._argv(
+            "claude-opus", "readonly", ["/a"],
+            cmd_tools=["/bin/claude.exe", "{prompt}"])[-2:],
+            ["--add-dir", "/a"])
+
+    def _verify(self, evidence, wide=True, read_dirs=None, cfg=None,
+                **answer):
         """Verify one finding that the engine refutes with ``evidence``:
         ``(kept, refuted, the task, the folders the engine got)``."""
         if read_dirs is None:
@@ -145,7 +168,7 @@ class ReadDirsTest(unittest.TestCase):
             kept, refuted, _calls = verify_mod.run_verify(
                 [{"file": "a.py", "line_start": 1, "title": "No check"}], 2,
                 engine, "fake",
-                SimpleNamespace(parallel=1, read_dirs=read_dirs),
+                cfg or SimpleNamespace(parallel=1, read_dirs=read_dirs),
                 tree, Budget(5, 5), self.top / "calls.jsonl", "r1")
         return kept, refuted, engine.calls[0], given
 
@@ -178,6 +201,17 @@ class ReadDirsTest(unittest.TestCase):
             self.assertEqual(hint in self.err.getvalue(), shown)
         self._verify("a.py:1", True, [], verdict="CONFIRMED", why="yes")
         self.assertNotIn(hint, self.err.getvalue())
+
+    def test_a_key_whose_folders_were_all_left_out_is_not_named(self):
+        for entries, shown in ((["../gone"], False), ([], True)):
+            self._load(*entries)
+            with redirect_stderr(io.StringIO()):
+                cfg = config_mod.load(self.repo)
+            self.assertEqual(cfg.read_dirs, [])
+            self._verify("a.py:1", cfg=cfg, verdict="CONFIRMED",
+                         why="I could not read the dependency")
+            self.assertEqual("the config key read_dirs can name folders"
+                             in self.err.getvalue(), shown)
 
 
 if __name__ == "__main__":

@@ -429,10 +429,10 @@ def _add_usage(first, second):
     return total
 
 
-#: The option of an engine's CLI for one more folder to read (#204). It is
-#: no config key: for another CLI the same option can allow writing there,
+#: The option of a program for one more folder to read (#204). It is no
+#: config key: for another program the same option can allow writing there,
 #: and ``rh canary`` does not check it.
-READ_DIR_FLAGS = {"claude": "--add-dir", "claude-opus": "--add-dir"}
+READ_DIR_FLAGS = {"claude": "--add-dir"}
 
 
 class TemplateEngine:
@@ -449,10 +449,16 @@ class TemplateEngine:
     #: Folders outside the workdir that a tools-on call may read.
     read_dirs = ()
 
+    def _read_dir_flag(self):
+        """The option of the program that a tools-on call starts, or None.
+        The name of the engine does not say which program that is."""
+        command = self.spec.get("cmd_tools") or [""]
+        return READ_DIR_FLAGS.get(Path(str(command[0])).stem.lower())
+
     def with_read_dirs(self, folders):
         """This engine for calls that may also read ``folders`` (#204), or
-        None when its CLI has no option for that."""
-        if self.name not in READ_DIR_FLAGS:
+        None when its program has no option for that."""
+        if not self._read_dir_flag():
             return None
         wider = copy.copy(self)
         wider.read_dirs = tuple(str(folder) for folder in folders)
@@ -579,7 +585,7 @@ class TemplateEngine:
             argv.extend(["--output-format", "json"])
         if not none_mode:
             for folder in self.read_dirs:
-                argv.extend([READ_DIR_FLAGS[self.name], folder])
+                argv.extend([self._read_dir_flag(), folder])
 
         if stdin_template is not None:
             stdin_text = render(stdin_template)

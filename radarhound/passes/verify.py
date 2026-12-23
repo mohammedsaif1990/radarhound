@@ -952,7 +952,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                     refuted.append(entry)
         if record_by_batch[number - 1] is not None:
             call_records.append(record_by_batch[number - 1])
-    if not getattr(cfg, "read_dirs", None) and any(
+    if not (read_dirs or getattr(cfg, "read_dirs_set", False)) and any(
             entry.get("source_unread") for entry in kept):
         widen = getattr(engine, "with_read_dirs", None)
         if widen and widen([]):

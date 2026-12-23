@@ -859,7 +859,11 @@ def _usable_read_dirs(root, entries):
     if not entries:
         return []
     came = _in_git(root, ":(icase).radarhound")
-    if came is None or {name.lower() for name in came} & {
+    if came is None:
+        _warn_once("radarhound: warning: read_dirs is not used: git does not "
+                   "say whether it has the config file")
+        return []
+    if {name.lower() for name in came} & {
             ".radarhound", ".radarhound/config.toml"}:
         _warn_once("radarhound: warning: read_dirs is not used: it counts "
                    "only in a config file that git does not have")
@@ -883,7 +887,10 @@ def _usable_read_dirs(root, entries):
         if not why and _holds(top, folder):
             # A submodule is one entry with the name of the folder.
             inside = os.path.relpath(folder, top).replace(os.sep, "/")
-            if set(_in_git(root, ":(literal)" + inside) or ()) - {inside}:
+            came = _in_git(root, ":(icase,literal)" + inside)
+            if came is None:
+                why = "could not be checked with git"
+            elif {name.lower() for name in came} - {inside.lower()}:
                 why = "holds files of this repository"
         if why:
             _warn_once("radarhound: warning: read_dirs: '%s' %s; left out"
@@ -963,6 +970,8 @@ def load(root=None):
             "radarhound: warning: unknown hunt_mode %r, using 'sweep'"
             % (cfg.hunt_mode,))
         cfg.hunt_mode = "sweep"
+    # Also true when none of the folders can be used.
+    cfg.read_dirs_set = bool(cfg.read_dirs)
     cfg.read_dirs = _usable_read_dirs(root, cfg.read_dirs)
     if cfg.pre_existing not in CHOICES["pre_existing"]:
         print(
