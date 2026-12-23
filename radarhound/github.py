@@ -505,16 +505,12 @@ def _login(comment):
     return str((comment.get("user") or {}).get("login") or "")
 
 
-def _bot_name(comment, users):
-    """The entry of ``review_bot_users`` that wrote ``comment``, or None.
+def _bot_name(login, users):
+    """The entry of ``review_bot_users`` that ``login`` is, or None.
 
     GitHub ends the login of an app in ``[bot]``; the setting may leave
-    that out. Anybody can register a login without that ending, so such a
-    bot must belong to the repository."""
-    login = _login(comment).lower()
-    if not login.endswith("[bot]") and (
-            comment.get("author_association") not in _INSIDERS):
-        return None
+    that out."""
+    login = login.lower()
     for user in users:
         if login in (str(user).lower(), str(user).lower() + "[bot]"):
             return user
@@ -522,29 +518,28 @@ def _bot_name(comment, users):
 
 
 def _bot_threads(comments, users):
-    """(threads that a review bot started, number of replies left out).
+    """(threads that a review bot started, number of comments left out).
 
     A thread has the shape of a GitLab discussion, for
-    ``gitlab.learn_from_threads``.
+    ``gitlab.learn_from_threads``. Anybody can register a login without
+    the ending ``[bot]``, so such a bot must belong to the repository.
     """
     threads = {}
     left_out = 0
     for item in comments:
-        bot = _bot_name(item, users)
+        login = _login(item)
+        bot = _bot_name(login, users)
+        app = bot is not None and login.lower().endswith("[bot]")
         start = item.get("in_reply_to_id")
-        if start is None:
-            if bot is None:
-                continue
-            threads[item.get("id")] = []
-        elif start not in threads:
+        if start not in threads and (start is not None or bot is None):
             continue
-        elif bot is None and item.get("author_association") not in _INSIDERS:
+        if not app and item.get("author_association") not in _INSIDERS:
             left_out += 1
             continue
-        threads[start or item.get("id")].append({
+        threads.setdefault(start or item.get("id"), []).append({
             "id": item.get("id"),
             "type": "DiffNote",
-            "author": {"username": bot or _login(item)},
+            "author": {"username": bot or login},
             "body": str(item.get("body") or "").replace("\r\n", "\n"),
             "position": {
                 "new_path": item.get("path"),
@@ -558,14 +553,22 @@ def _plain(text):
     return " %s " % " ".join(re.findall(r"\w+", str(text or "").lower()))
 
 
+#: A line that opens or closes a code block. "```x```" is code in a line.
+_FENCE_RE = re.compile(r"\s*(`{3,}|~{3,})([^`]*)$")
+
+
 def _answers(body):
     """(quoted lines, the text below them) for every quote of a comment."""
     pairs = []
     quote, text = [], []
-    code = False
+    code = ""
     for line in body.splitlines() + [None]:
-        if line is not None and line.lstrip().startswith("```"):
-            code = not code
+        fence = _FENCE_RE.match(line or "")
+        if fence and not code:
+            code = fence.group(1)
+        elif fence and fence.group(1).startswith(code) and (
+                not fence.group(2).strip()):
+            code = ""
         if line is None or not code and line.lstrip().startswith(">"):
             answer = "\n".join(text).strip()
             if answer:
@@ -579,7 +582,7 @@ def _answers(body):
 
 
 def _posted_threads(comments, reviews):
-    """(threads on the findings of the posted review, replies left out).
+    """(threads on the findings of the posted review, comments left out).
 
     The conversation of a pull request has no threads. A comment answers a
     finding when it quotes the finding's title and has text below the quote.
@@ -653,9 +656,9 @@ def learn_from_github(root, number, cfg=None, client=None, memory_dir=None):
         client, "repos/%s/issues/%d/comments" % (repo, number)), reviews)
     left_out += more
     if left_out:
-        print("radarhound: %d repl%s left out: not by an owner, member or "
-              "collaborator of %s"
-              % (left_out, "y" if left_out == 1 else "ies", repo))
+        print("radarhound: %d comment%s left out: not by an owner, member "
+              "or collaborator of %s"
+              % (left_out, "" if left_out == 1 else "s", repo))
     return gitlab_mod.learn_from_threads(
         root, cfg, threads + answers, "#%d" % number,
         "%s#%d" % (repo.lower(), number), reviews,
