@@ -96,10 +96,10 @@ class VerifyRunTest(unittest.TestCase):
                    # The same trigger in other words, or no trigger.
                    ("CONFIRMED", "run it  twice"), ("CONFIRMED", "none"),
                    ("CONFIRMED", "N/A - it is accepted"),
-                   ("CONFIRMED", False)]
+                   ("CONFIRMED", False), ("CONFIRMED", "`Run it twice!`")]
         found = [_finding("Minor", "M%d" % index, 1)
                  for index in range(len(answers))]
-        found.append(dict(_finding("Minor", "M8", 1), trigger=None))
+        found.append(dict(_finding("Minor", "M9", 1), trigger=None))
         answers.append(("CONFIRMED", "Pass one flag."))
         lines = [json.dumps({"index": index, "verdict": verdict, "why": "x",
                              "evidence": [], "trigger": trigger})
@@ -109,9 +109,21 @@ class VerifyRunTest(unittest.TestCase):
         both = ("Pass one flag. (from the verifier; the code refuses the "
                 "first one: Run it twice.)")
         self.assertEqual([item["trigger"] for item in kept],
-                           [both, both] + ["Run it twice."] * 6
+                           [both, both] + ["Run it twice."] * 7
                            + ["Pass one flag."])
         self.assertEqual(found[0]["trigger"], "Run it twice.")
+
+    def test_a_flag_in_other_case_is_another_trigger(self):
+        # The review of #392: "-V" can be accepted where "-v" is refused.
+        for named in ("rh -V", "--post alone"):
+            line = json.dumps({"index": 0, "verdict": "CONFIRMED",
+                               "why": "x", "evidence": [], "trigger": named})
+            kept = self._run([dict(_finding("Minor", "M", 1),
+                                   trigger="rh -v")],
+                             "light", lambda *args: line)[1]
+            self.assertEqual(
+                kept[0]["trigger"], named + " (from the verifier; the code "
+                "refuses the first one: rh -v)")
 
     def test_a_failing_engine_stops_the_batches_not_started(self):
         self.cfg.parallel = 1

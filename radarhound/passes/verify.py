@@ -353,8 +353,11 @@ def _norm_trigger(value):
 
 
 def _fold(text):
-    """``text`` without its case, spacing and final period."""
-    return " ".join(text.split()).rstrip(" .").casefold()
+    """``text`` without its spacing, the quotes and punctuation around it
+    and the case of its first letter. The case inside it stays: two flags
+    can differ in it."""
+    text = " ".join(text.split()).strip(" .:;!`'\"")
+    return text[:1].lower() + text[1:]
 
 
 def _verdict_lines(text):
