@@ -378,16 +378,27 @@ class CliConfigTest(unittest.TestCase):
             by_key = {row["key"]: row for row in rows}
             self.assertEqual(by_key["report_mode"]["value"], "scout")
 
-    def test_locked_file_says_so(self):
+    def _refused_set(self, error):
         _write_config(self.tmp, 'report_mode = "hound"  # mode help\n')
         with _chdir(self.tmp):
             with mock.patch.object(
-                    config_mod, "set_value",
-                    side_effect=PermissionError("locked")):
+                    config_mod, "set_value", side_effect=error):
                 code, _out, err = _run_cli(
                     ["config", "set", "report_mode", "scout"])
         self.assertEqual(code, 1)
-        self.assertIn("another program holds it open", err)
+        return err
+
+    def test_locked_file_says_so(self):
+        error = PermissionError("locked")
+        error.rh_locked = True
+        self.assertIn("another program holds it open",
+                      self._refused_set(error))
+
+    def test_a_refused_file_that_is_not_locked_names_the_permissions(self):
+        err = self._refused_set(PermissionError(13, "Permission denied"))
+        self.assertNotIn("another program", err)
+        self.assertIn("check that you may write the file and its folder",
+                      err)
 
     def test_changelog_notes_locked_file(self):
         text = (Path(__file__).resolve().parent.parent

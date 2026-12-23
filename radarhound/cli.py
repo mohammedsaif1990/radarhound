@@ -409,11 +409,8 @@ def main(argv=None):
     except PermissionError as exc:
         names = [str(name) for name in (exc.filename, exc.filename2) if name]
         shown = " and ".join(names) or "a file"
-        # A sharing violation (Windows error 32 or 33) opening a tmp file
-        # is a lock too, though it never went through replace_retry.
-        locked = getattr(exc, "rh_locked", False) or getattr(
-            exc, "winerror", None) in (32, 33)
-        if locked:
+        from . import fsutil
+        if fsutil.is_lock_error(exc):
             print("radarhound: permission denied for %s; another program "
                   "may hold %s open. Close that program and run the "
                   "command again"
@@ -982,10 +979,16 @@ def _main_config(args):
         except ValueError as exc:
             print("radarhound: %s" % exc, file=sys.stderr)
             return 2
-        except PermissionError:
-            print("radarhound: cannot write .radarhound/config.toml: "
-                  "another program holds it open; close it and run the "
-                  "command again", file=sys.stderr)
+        except PermissionError as exc:
+            from . import fsutil
+            if fsutil.is_lock_error(exc):
+                why = ("another program holds it open; close it and run the "
+                       "command again")
+            else:
+                why = ("permission denied; check that you may write the "
+                       "file and its folder")
+            print("radarhound: cannot write .radarhound/config.toml: %s"
+                  % why, file=sys.stderr)
             return 1
         print("%s: %s -> %s (file)"
               % (key, config_mod._fmt_value(old_value),

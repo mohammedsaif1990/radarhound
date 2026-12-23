@@ -114,6 +114,11 @@ change behaviour.
   and `--wait` no longer waits its full limit behind it (#316).
 - A lock start up to a minute ahead is believed, so a holder on another
   machine whose clock runs a little fast keeps its lock (#316).
+- `rh follow` waits for a review that is already running in the same repo,
+  instead of reporting its own review as failed (#316).
+- `rh config set` and the message for a refused file blame another program
+  only on Windows, where an open file causes that; elsewhere they say to
+  check the permissions (#316).
 - A tag with the same name as the checked-out branch no longer makes
   `review --branch` refuse that branch or hides the note for a checkout
   behind its upstream (#316).
