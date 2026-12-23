@@ -3492,6 +3492,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     try:
         merged["lesson_texts"] = output_mod.cited_lessons(
             merged, all_lessons)
+        merged["lesson_facts"] = output_mod.fact_dates(
+            merged["lesson_texts"], all_lessons)
     except Exception:
         pass
     try:
@@ -4643,6 +4645,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     _lesson_texts = output_mod.cited_lessons(payload, all_lessons)
     if _lesson_texts:
         payload["lesson_texts"] = _lesson_texts
+        payload["lesson_facts"] = output_mod.fact_dates(
+            _lesson_texts, all_lessons)
     if _effective_hunt_mode == "questions":
         # The engines whose ask calls succeeded, from the call log: a
         # failed ask call is retried on the next hunt engine, so the

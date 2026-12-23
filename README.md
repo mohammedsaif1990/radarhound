@@ -182,7 +182,7 @@ questions, so run `rh setup` in a terminal.
 | `rh follow` | Follow a branch and review every new push |
 | `rh feedback` | Accept or decline a finding, or record a miss |
 | `rh learn` | Distill feedback into lessons; import past review history |
-| `rh lessons` | List, show, add or retire lessons |
+| `rh lessons` | List, show, add, replace or retire lessons |
 | `rh eval <key.json>` | Score reviews against an answer key |
 | `rh stats` | Report reviews, findings, time and money |
 | `rh config` | Show, get or set a config value |

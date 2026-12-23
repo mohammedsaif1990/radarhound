@@ -128,8 +128,10 @@ call with tools off. Accepted findings become "check" lessons and declined ones
 become "suppress" lessons in `.radarhound/memory/lessons.jsonl`. Each later
 hunt loads up to 30 relevant lessons per chunk.
 
-`rh lessons list` shows them; `rh lessons add` and `rh lessons retire` change
-one by hand.
+`rh lessons list` shows them; `rh lessons add`, `rh lessons replace` and
+`rh lessons retire` change one by hand. A finding that cites a fact shows the
+day the fact was recorded; when it no longer holds, replace it:
+`rh lessons replace L29 --text "..."`.
 
 ## 7. Keep an eye on it
 

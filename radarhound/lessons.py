@@ -12,7 +12,7 @@ applies to ``check`` lessons only: a check lesson with ``hits >= 10`` and
 ``usefulness <= 0`` is retired (``retired = "usefulness <= 0 after N
 uses"``), checked after every distillation and every feedback.
 ``suppress`` and ``fact`` lessons never retire on usefulness; they retire
-only by ``rh lessons retire`` or by a distill ``retire`` op.
+only by ``rh lessons retire`` or ``replace``, or by a distill ``retire`` op.
 """
 
 from __future__ import annotations
@@ -306,11 +306,12 @@ def save_and_regenerate(root, lessons, memory_dir=None):
 
 
 def add_lesson(root, kind, scope, text, source="manual",
-               memory_dir=None):
+               memory_dir=None, replaces=None):
     """Append one lesson; returns the new record.
 
     ``scope`` is a list of globs (``[]`` = whole repo). ``text`` must be
-    1-300 chars.
+    1-300 chars. ``replaces`` is the id of the lesson that the new one
+    retires, in the same write (#363).
     """
     if kind not in KINDS:
         raise ValueError("bad kind: %r" % (kind,))
@@ -332,6 +333,9 @@ def add_lesson(root, kind, scope, text, source="manual",
         "last_used": _now(),
         "retired": False,
     }
+    for lesson in lessons:
+        if replaces and lesson.get("id") == replaces:
+            lesson["retired"] = "replaced by %s" % record["id"]
     lessons.append(record)
     save_and_regenerate(root, lessons, memory_dir)
     return record

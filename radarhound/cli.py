@@ -173,6 +173,13 @@ def build_parser():
         "--reason", default=None, required=True,
         help="why this lesson is retired",
     )
+    lessons_replace = lessons_sub.add_parser(
+        "replace", help="retire one lesson and add its new text")
+    lessons_replace.add_argument("id", help="lesson id, e.g. L7")
+    lessons_replace.add_argument(
+        "--text", default=None, required=True,
+        help="what holds now (1-300 chars); kind and scope stay",
+    )
     lessons_add = lessons_sub.add_parser("add", help="add one lesson")
     lessons_add.add_argument(
         "--kind", default=None, required=True,
@@ -659,6 +666,22 @@ def _main_lessons(args, memory_dir=None):
         lesson["retired"] = reason
         lessons_mod.save_and_regenerate(root, lessons, memory_dir)
         print("retired %s" % args.id)
+        return 0
+    if args.lessons_cmd == "replace":
+        lesson = lessons_mod.get_lesson(lessons, args.id)
+        if lesson is None or lesson.get("retired"):
+            print("radarhound: %s lesson: %s" % (
+                "retired" if lesson else "unknown", args.id),
+                file=sys.stderr)
+            return 2
+        try:
+            record = lessons_mod.add_lesson(
+                root, lesson.get("kind"), lesson.get("scope"), args.text,
+                memory_dir=memory_dir, replaces=args.id)
+        except ValueError as exc:
+            print("radarhound: %s" % exc, file=sys.stderr)
+            return 2
+        print("replaced %s by %s" % (args.id, record["id"]))
         return 0
     if args.lessons_cmd == "add":
         try:
