@@ -460,7 +460,7 @@ class TemplateEngine:
 
     # -- command building (no process) ----------------------------------
     def build_command(self, task, workdir, tools, model=None, effort=None,
-                      task_name=None):
+                      task_name=None, _made=None):
         """Render argv/stdin/env for one call. Returns
         ``(argv, stdin_text_or_None, env_overrides)`` without starting a
         process. Raises :class:`EngineError` for template problems
@@ -523,6 +523,8 @@ class TemplateEngine:
             nonlocal fresh_dir
             if fresh_dir is None:
                 fresh_dir = tempfile.mkdtemp(prefix="rh-env-")
+                if _made is not None:
+                    _made.append(fresh_dir)
             return fresh_dir
 
         resources = Path(__file__).resolve().parent.parent / "resources"
@@ -638,11 +640,23 @@ class TemplateEngine:
 
     def _run_once(self, task, workdir, tools, model=None, effort=None,
                   task_name=None):
-        """Run the engine once on ``task`` in ``workdir``."""
+        """Run the engine once on ``task`` in ``workdir``; the empty
+        folder a call made for the engine is removed when it ends (#366).
+        """
+        made = []
+        try:
+            return self._run_built(task, workdir, tools, model, effort,
+                                   task_name, made)
+        finally:
+            for folder in made:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def _run_built(self, task, workdir, tools, model, effort, task_name,
+                   made):
         workdir = Path(workdir)
         argv, stdin_text, env_overrides = self.build_command(
             task, workdir, tools, model=model, effort=effort,
-            task_name=task_name,
+            task_name=task_name, _made=made,
         )
         exe = argv[0] if argv else ""
         resolved = shutil.which(exe) if exe else None

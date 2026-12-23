@@ -30,6 +30,7 @@ change behaviour.
 
 ### Fixed
 
+- A review no longer leaves its temporary folders behind: the empty folder made for an engine call is removed when the call ends, and a review removes the `rh-*` folders earlier runs left in the temporary folder when they are over a day old, at most once an hour, saying how many (#366).
 - The report header gains a `Head:` line with the ref you passed to `--head` and
   the commit it resolved to, so a branch name that is behind your fix is visible;
   the report name's hash suffix is that commit (#359).
