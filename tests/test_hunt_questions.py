@@ -496,12 +496,23 @@ class ProbeStageB7Test(unittest.TestCase):
     def test_probe_tasks_ask_for_unread(self):
         from radarhound.passes import questions as questions_mod
 
-        text = Path(questions_mod.__file__).read_text(encoding="utf-8")
-        self.assertIn('"unread": ["path", ...]} ', text)
-        self.assertIn('"unread": ["path", ...]}. ', text)
-        self.assertEqual(
-            text.count(
-                'write "unread": [] when you read all you needed.'), 2)
+        question = _question()
+        files = _scope_for(["a.py"]).files
+        tasks = {
+            "one claim": questions_mod.build_probe_task(
+                question, ["a.py"], "diff", files),
+            "a group": questions_mod.build_group_probe_task(
+                [question, _question(line=20)], ["a.py"], "diff", files),
+        }
+        for name, task in tasks.items():
+            with self.subTest(task=name):
+                self.assertEqual(task.count('"unread": ["path", ...]}'), 1)
+                self.assertEqual(
+                    task.count('In "unread" name every file you needed but '
+                               'could not read'), 1)
+                self.assertEqual(
+                    task.count('write "unread": [] when you read all you '
+                               'needed.'), 1)
         changelog = (
             Path(__file__).resolve().parent.parent
             / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -638,6 +649,36 @@ class RunQuestionsB7Test(unittest.TestCase):
         for f in findings:
             self.assertIn("question", f)
             self.assertIn(f["chunk"], (1, 2))
+
+    def test_the_report_names_a_file_the_probe_could_not_read(self):
+        from radarhound import output as output_mod
+        from radarhound.passes import questions as qmod
+        from radarhound.router import Decision
+
+        scope = _scope_for(["a.py"])
+        chunks = [Chunk(files=["a.py"], diff_lines=5)]
+        engine = _RcEngine([
+            ("\n".join([_qline(line=10, q="the caller retries"),
+                        json.dumps({"done": True})]), 0),
+            ("\n".join([json.dumps({"no_defect": True, "why": "guarded",
+                                    "evidence": ["a.py:3"],
+                                    "unread": ["../sibling/run.sh"]}),
+                        json.dumps({"done": True, "files_read": 1})]), 0),
+        ])
+        findings, _records, questions, _probes = qmod.run_questions(
+            chunks, {"a.py": "diff a"}, scope, engine, "fake",
+            _cfg(parallel=1), self.tmp, budget_mod.Budget(40, 30),
+            self.tmp / "c.jsonl", "r1", root=None)
+        payload = output_mod.build_payload(
+            "r1", scope, Decision(review=True, depth="light", reason="test"),
+            chunks, findings, [], [], [], [], None,
+            {"hunt": "fake", "verify": "fake"}, 1.0,
+            hunt_mode="questions", questions=questions,
+            probe_failures=[], probe_skipped=[])
+        text = output_mod.render_markdown(payload, chunks, scope)
+        section = text.split("## Questions checked", 1)[1]
+        self.assertIn("-> no defect: guarded (could not read "
+                      "../sibling/run.sh)", section)
 
     def test_budget_runs_out_after_ask(self):
         from radarhound.passes import questions as qmod

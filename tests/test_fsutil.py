@@ -35,14 +35,18 @@ class ReplaceRetryTest(unittest.TestCase):
                     fsutil.replace_retry("a", "b", attempts=3)
         self.assertEqual(replace_mock.call_count, 3)
 
-    def test_the_last_permission_error_is_marked_as_a_lock(self):
-        error = PermissionError(13, "locked", "a.tmp", None, "a.json")
-        with mock.patch.object(fsutil.os, "replace", side_effect=error):
-            with mock.patch.object(fsutil.time, "sleep"):
-                with self.assertRaises(PermissionError) as caught:
-                    fsutil.replace_retry("a.tmp", "a.json", attempts=2)
-        self.assertIs(caught.exception, error)
-        self.assertTrue(error.rh_locked)
+    def test_the_last_permission_error_is_a_lock_only_on_windows(self):
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                error = PermissionError(13, "no", "a.tmp", None, "a.json")
+                with mock.patch.object(fsutil, "_WINDOWS", windows), \
+                        mock.patch.object(fsutil.os, "replace",
+                                          side_effect=error), \
+                        mock.patch.object(fsutil.time, "sleep"):
+                    with self.assertRaises(PermissionError) as caught:
+                        fsutil.replace_retry("a.tmp", "a.json", attempts=2)
+                self.assertIs(caught.exception, error)
+                self.assertEqual(fsutil.is_lock_error(error), windows)
 
     def test_another_error_is_not_retried(self):
         with mock.patch.object(

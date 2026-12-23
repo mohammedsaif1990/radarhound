@@ -3413,6 +3413,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 pass
             findings_mod.annotate_calls(kept)
             kept, _history_dropped = _drop_history_findings(kept, cfg)
+            findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
             _carry_from = set(_branch_review_ids or set())
             _carry_from.discard(str(source.get("id") or ""))
             folded = findings_mod.apply_review(
@@ -3496,6 +3497,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "pre_existing_repeats": 0,
         "slept_seconds": 0,
         "time_by_pass": _time_by_pass_rows(calls_file, review_id),
+        "tokens": _token_totals(calls_file, review_id),
         "grouping": grouping,
         "call_budget": call_budget,
         "minute_budget": budget.max_minutes,
@@ -4107,16 +4109,30 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     # to an old merge base) is refused before the first engine call, not
     # priced after the run. It comes after the saved-review lookup above,
     # which costs nothing and must still answer for a large range.
+    # A file with no changed lines (a binary or empty file, a pure rename, a
+    # mode change) gives the engines nothing to read, so it does not count
+    # (#364).
     _scope_limit = int(getattr(cfg, "max_scope_files", 0) or 0)
-    if (_scope_limit > 0 and len(scope.files) > _scope_limit
+    _sized = [item for item in scope.files if item.added or item.deleted]
+    if (_scope_limit > 0 and len(_sized) > _scope_limit
             and not force and not dry_run):
+        _removed = sum(1 for item in _sized if item.status == "D")
+        _unread = len(scope.files) - len(_sized)
+        _parts = []
+        if _removed:
+            _parts.append("%d of them deleted" % _removed)
+        if _unread:
+            _parts.append("%d more without changed lines, such as binary "
+                          "files, not counted" % _unread)
+        _detail = " (%s)" % "; ".join(_parts) if _parts else ""
         _narrow = ("narrow it (--base <ref>), "
                    if mr is None and pr is None else "")
-        _fail("the scope holds %d files, more than max_scope_files (%d), "
+        _fail("the scope holds %d files with changed lines%s, more than "
+              "max_scope_files (%d), "
               "so it would cost far more than a normal review; %sraise "
               "max_scope_files in the config, or pass --force to review "
               "it anyway"
-              % (len(scope.files), _scope_limit, _narrow), code=2)
+              % (len(_sized), _detail, _scope_limit, _narrow), code=2)
 
     try:
         _pre_existing_on = config_mod.effective_pre_existing_on(
@@ -4284,6 +4300,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             branch=state_key, context=review_context,
             head_ref=head_ref,
             doc_verdicts=doc_verdicts,
+            tokens=_token_totals(calls_file, review_id),
+            time_by_pass=_time_by_pass_rows(calls_file, review_id),
             hunt_mode=_effective_hunt_mode, questions=[],
             probe_failures=[], probe_skipped=[], rules_errors=[],
             scope_choice=_scope_choice_str, scope_note=_scope_note,
@@ -4515,6 +4533,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         except Exception as exc:
             print("radarhound: structure pins failed: %s" % exc,
                   file=sys.stderr)
+        findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
         _pre_range = "%s..%s" % (scope.range_from, scope.head_sha)
         if not _pre_existing_on:
             append_pre_existing_md(
@@ -4862,6 +4881,28 @@ def _preload_modules():
     bundled.preload()
 
 
+_SWEPT = False
+
+
+def _sweep_old_temp_folders():
+    """Once per process, remove the temporary folders earlier runs left
+    behind and say how many (#366)."""
+    global _SWEPT
+    if _SWEPT:
+        return
+    _SWEPT = True
+    try:
+        from . import tempsweep
+
+        removed = tempsweep.sweep_if_due()
+    except Exception:
+        return
+    if removed:
+        print("radarhound: removed %d old temporary folder%s left by "
+              "earlier runs" % (removed, "" if removed == 1 else "s"),
+              file=sys.stderr)
+
+
 def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                engines=None, memory_dir=None, mr=None, post=False,
                client=None, title=None, description_file=None,
@@ -4887,6 +4928,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
             again=again, pr=pr, force=force, resume=resume)
+    _sweep_old_temp_folders()
     from . import config as config_mod
     from . import project as project_mod
 
@@ -5049,10 +5091,11 @@ def _finding_md_block(finding):
         "" if _out._is_code_finding(finding) else _out._label_notes(finding)))
     lines.append("")
     if finding.get("file"):
-        lines.append("%s:%s-%s" % (
+        lines.append("%s:%s-%s%s" % (
             finding.get("file", ""),
             finding.get("line_start", ""),
             finding.get("line_end", ""),
+            _out.line_mark(finding),
         ))
     else:
         lines.append("(no file location)")
@@ -5373,6 +5416,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             pass
         findings_mod.annotate_calls(kept)
         kept, history_dropped = _drop_history_findings(kept, cfg)
+        findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
         from .passes import group as group_mod
 
         _grouped, grouping, group_calls = group_mod.group_findings(
@@ -5412,6 +5456,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
         {"hunt": hunt_name, "verify": verify_name}, minutes,
         branch=branch, context=context, doc_verdicts=eval_verdicts,
         tokens=_token_totals(calls_file, review_id),
+        time_by_pass=_time_by_pass_rows(calls_file, review_id),
         status=status, hunt_failures=hunt_failures,
         verify_failures=verify_failures, hunt_skipped=hunt_skipped,
         deduped=deduped_count,

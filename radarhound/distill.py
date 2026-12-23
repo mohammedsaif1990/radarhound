@@ -7,7 +7,8 @@ whose call failed (``rc != 0``, or no ``{"done": true}`` line) stay
 undistilled; the others are marked ``distilled: true``
 (``feedback.jsonl`` rewritten atomically). After the batches: the
 retirement check, ``lessons.md`` regeneration, and the summary line
-``distilled N items: +A lessons, S strengthened, E edited, K skipped``.
+``distilled N items: +A lessons, S strengthened, E edited, K skipped``,
+then a line with the engine calls made and the path of ``lessons.md``.
 """
 
 from __future__ import annotations
@@ -636,6 +637,15 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
            total_edited, total_skipped, failed, err_part, stop_part,
            total_dropped, reasons)
     )
+    calls = batches - not_tried
+    if calls:
+        if distilled:
+            outcome = ("verdicts, declines included, feed the lessons in %s"
+                       % lessons_mod.lessons_md_path(root, memory_dir))
+        else:
+            outcome = "no batch worked, so the verdicts stay collected"
+        print("  this took %d engine call%s (%s); %s"
+              % (calls, "" if calls == 1 else "s", engine_name, outcome))
     return {
         "distilled": distilled,
         "batches": batches,

@@ -377,6 +377,20 @@ def _where(finding):
     return "%s:%s" % (path, line) if line else str(path)
 
 
+def line_mark(finding):
+    """`` (changed line)`` or `` (unchanged line)`` for the place a test or
+    doc finding cites (#360). "" when the review could not tell, and for a
+    code finding, which is listed by whether the change introduced it."""
+    mark = finding.get("in_diff")
+    if mark is None or _is_code_finding(finding):
+        return ""
+    return " (changed line)" if mark else " (unchanged line)"
+
+
+def _where_marked(finding):
+    return _where(finding) + line_mark(finding)
+
+
 def _label_notes(finding):
     """`` (docs)``, `` (tests, pre-existing)`` or "": the notes a finding's
     heading and its verdict line both carry (#164)."""
@@ -606,6 +620,27 @@ def _doc_record(doc_verdicts):
     return out
 
 
+def call_totals(count, seconds, time_by_pass):
+    """Return ``(count, seconds)`` of the engine calls of one run (#375).
+
+    ``count`` and ``seconds`` come from the run's own list, which leaves
+    the classifier's calls out; the ``time_by_pass`` rows come from
+    ``calls.jsonl``, which has every call. The rows win when they hold
+    more calls: a call that could not be logged is only in the list.
+    """
+    logged, logged_seconds = 0, 0.0
+    for row in time_by_pass or []:
+        try:
+            calls, secs = int(row["calls"]), float(row.get("seconds") or 0)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        logged += calls
+        logged_seconds += secs
+    if logged > count:
+        return logged, logged_seconds
+    return count, seconds
+
+
 def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   suppressed, still_open, calls, budget_hit, engines,
                   minutes, status="reviewed", branch="", context=None,
@@ -646,6 +681,9 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         }
         for item in scope.files
     ]
+    call_count, call_seconds = call_totals(
+        len(calls), sum(call.get("seconds", 0.0) for call in calls),
+        time_by_pass)
     payload = {
         "id": review_id,
         "status": status,
@@ -678,8 +716,8 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "suppressed": list(suppressed),
         "still_open": list(still_open),
         "calls": {
-            "count": len(calls),
-            "seconds": sum(call.get("seconds", 0.0) for call in calls),
+            "count": call_count,
+            "seconds": call_seconds,
         },
         "engines": dict(engines),
         # Which release wrote this review, so reports from many projects
@@ -1581,10 +1619,11 @@ def render_markdown(payload, chunks, scope):
         ))
         lines.append("")
         if finding.get("file"):
-            lines.append("%s:%s-%s" % (
+            lines.append("%s:%s-%s%s" % (
                 finding.get("file", ""),
                 finding.get("line_start", ""),
                 finding.get("line_end", ""),
+                line_mark(finding),
             ))
         else:
             # #164: say so rather than print ":-" or nothing.
@@ -1840,7 +1879,7 @@ def render_markdown(payload, chunks, scope):
                 _td_count = 0
             _td_line = "- %s %s %s" % (
                 _td_sev,
-                _where(finding),
+                _where_marked(finding),
                 finding.get("title", ""),
             )
             if _td_count:
@@ -1859,7 +1898,7 @@ def render_markdown(payload, chunks, scope):
                     _doc_count = 0
                 _doc_line = "  - %s %s %s" % (
                     _doc_sev,
-                    _where(finding),
+                    _where_marked(finding),
                     finding.get("title", ""),
                 )
                 if _doc_count:

@@ -8,6 +8,14 @@ change behaviour.
 
 ### Added
 
+- Below the INCOMPLETE banner, the report and stderr give the command that
+  runs the same review again, with the flags it was started with, or with
+  `--resume` when only questions are left to answer (#327).
+
+## [0.1.21] - 2026-12-23
+
+### Added
+
 - A probe that answers "no defect" names the files it needed but could not read, such as a file outside the repository, and the report's Questions checked line shows them (#270).
 - `rh review --wait` waits for a review already running in the same repo to end, then starts, instead of exiting 3; when the lock outlasts the stale-lock age it exits 3 after one full wait; the refusal names the flag (#280).
 - `rh review --resume` finishes the newest incomplete questions-mode review
@@ -30,13 +38,21 @@ change behaviour.
 
 ### Fixed
 
+- A review no longer leaves its temporary folders behind: the empty folder made for an engine call is removed when the call ends, and a review removes the `rh-*` folders earlier runs left in the temporary folder when they are over a day old, at most once an hour and never in a dry run, saying how many; on Windows the read-only files git writes no longer keep such a folder from being removed (#366)..
 - The report header gains a `Head:` line with the ref you passed to `--head` and
   the commit it resolved to, so a branch name that is behind your fix is visible;
   the report name's hash suffix is that commit (#359).
+- `rh feedback` says whether a verdict made an engine call: how many verdicts
+  are collected for the next lessons, or how many calls turned them into
+  lessons and where `lessons.md` is. The findings under `## Tests and docs`
+  say whether the cited line is a changed or an unchanged one (#360).
 - The message for a locked state file names both the file and its new
   copy and blames another program only when a replace was refused after
   its retries or Windows reports a sharing violation; any other
   permission error says to check its permissions (#349).
+- `max_scope_files` counts only files with changed lines, so a branch that
+  deletes hundreds of binary files is no longer refused; the refusal says how
+  many of the counted files are deleted and how many files it left out (#364).
 - The README and `rh review --help` say how to get a branch into the review
   clone: push it to the remote and pass `--head <name>`, which is fetched
   from the remote that has it; `--branch` stays the state key (#344).
@@ -44,6 +60,9 @@ change behaviour.
   asked once more for those findings, when the budget and the engine allow
   it. A finding still without a verdict says "verify failed" with the
   reason and "after a retry", and the header counts them (#343).
+- `rh page` (and `/rh-page`) prints the options that differ from their
+  default and the last few runs before the path of the page, not only the
+  path (#369).
 - A JSON, YAML or TOML file under a docs folder (for example
   `docs/fingerprint.json`) is reviewed as code, not skipped as prose,
   unless a docs glob ending in its extension matches it; when the whole
@@ -70,6 +89,10 @@ change behaviour.
   (found, not proven either way, refuted, no defect, not answered). A
   finding a grouped probe gave without a claim number no longer shows as
   the result of the group's first question (#326).
+- The `Calls:` number in a report header counts the classifier's call on
+  changed docs too, so it matches the Tokens line and the "Time by pass"
+  table. A skipped review shows that call and its tokens, and the Tokens
+  line of a resumed review covers both runs (#375).
 - A line cite in words ("lines 574-576", "line 87 of lib.py") is checked
   against the length of the file like `path:line`. One that is a position
   in the diff is mapped back to the line of the file, and one past the
@@ -94,9 +117,6 @@ change behaviour.
 - An incomplete review no longer counts as the branch's last review, so
   running `rh review` again after the "run the review again" banner
   reviews the head instead of exiting 4 "no new commits" (#321).
-- Below the INCOMPLETE banner, the report and stderr give the command that
-  runs the same review again, with the flags it was started with, or with
-  `--resume` when only questions are left to answer (#327).
 - A review of a checkout that is behind its upstream branch fetches
   the upstream and says how many commits behind the checkout is, on
   stderr and in the report, instead of quietly reviewing the stale
@@ -117,6 +137,11 @@ change behaviour.
   and `--wait` no longer waits its full limit behind it (#316).
 - A lock start up to a minute ahead is believed, so a holder on another
   machine whose clock runs a little fast keeps its lock (#316).
+- `rh follow` waits for a review that is already running in the same repo,
+  instead of reporting its own review as failed (#316).
+- `rh config set` and the message for a refused file blame another program
+  only on Windows, where an open file causes that; elsewhere they say to
+  check the permissions (#316).
 - A tag with the same name as the checked-out branch no longer makes
   `review --branch` refuse that branch or hides the note for a checkout
   behind its upstream (#316).
@@ -192,8 +217,8 @@ change behaviour.
   line (#248).
 - An engine call that failed (timed out, exited or answered nothing)
   while the computer slept is now run once more, so its question is asked
-  instead of dropped. Asking only the questions a review skipped, without
-  a full re-run, is still to do (#244).
+  instead of dropped. `rh review --resume` asks only the questions a
+  review skipped, without a full re-run (#244).
 - `rh feedback` now says which lesson a warning is about and which
   findings it was learned from, e.g. lesson L1 ("Hold the lock.", learned
   from finding 1a2b...) was saved without the file pattern. It named
@@ -953,6 +978,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.21]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.17...v0.1.18
