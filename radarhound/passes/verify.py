@@ -94,6 +94,17 @@ MERGE_INTRO = (
 )
 
 
+RULED_OUT_INSTRUCTION = (
+    "A finding with \"ruled_out\" lists claims in the same file that "
+    "earlier reviews of this branch checked and refuted, each with the "
+    "reason. Read the lines that the reason names as they are now. When "
+    "the reason still holds and answers this finding too, the verdict is "
+    "REFUTED: cite the line. When a change since then made the reason "
+    "wrong, say in \"why\" what changed. The reason alone is no proof, and "
+    "a different defect in the same file is judged as usual."
+)
+
+
 def _clean_description(text):
     from .. import mrcontext as mrcontext_mod
 
@@ -138,6 +149,12 @@ def build_task(findings, context=None, base_available=False):
                 "title": entry.get("title"),
                 "body": str(entry.get("body") or "")[:400],
             } for earlier_id, entry in _earlier]
+        if finding.get("ruled_out"):
+            obj["ruled_out"] = [{
+                "line_start": claim.get("line_start"),
+                "title": claim.get("title"),
+                "why": str(claim.get("why") or "")[:800],
+            } for claim in finding["ruled_out"]]
         lines.append(json.dumps(obj))
     lines.append("")
     if context is not None:
@@ -159,6 +176,9 @@ def build_task(findings, context=None, base_available=False):
     lines.append("")
     if any(_earlier_ids(finding) for finding in findings):
         lines.append(RELATION_INSTRUCTION)
+        lines.append("")
+    if any(finding.get("ruled_out") for finding in findings):
+        lines.append(RULED_OUT_INSTRUCTION)
         lines.append("")
     if base_available:
         lines.append(
@@ -454,10 +474,11 @@ def _write_raw_verify(raw_dir, number, text):
 
 
 def _strip_finding(finding):
-    """Return a copy of ``finding`` without the internal ``chunk`` key."""
+    """Return a copy of ``finding`` without the internal keys."""
     clean = dict(finding)
     clean.pop("chunk", None)
     clean.pop("earlier", None)
+    clean.pop("ruled_out", None)
     return clean
 
 

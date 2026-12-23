@@ -1927,6 +1927,46 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
             } for old_fp, old, _review in near[:limit]]
 
 
+RULED_OUT_LIMIT = 3
+
+
+def _int_line(finding):
+    try:
+        return int(finding.get("line_start") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def attach_ruled_out(findings, refuted_by_review, limit=RULED_OUT_LIMIT):
+    """Give each finding ``ruled_out``: up to ``limit`` claims in its file
+    that earlier reviews of the branch refuted, nearest line first, each
+    with the reason, for the verifier to check against the code of today
+    (#355). ``refuted_by_review`` maps a review id to its ``refuted``
+    list; of a claim refuted twice the newest reason counts. Findings
+    without any get no key."""
+    claims = {}
+    for review_id in sorted(refuted_by_review or {}):
+        for entry in refuted_by_review[review_id]:
+            old = entry.get("finding") if isinstance(entry, dict) else None
+            if not isinstance(old, dict) or not entry.get("reason"):
+                continue
+            file_path = _norm_path(old.get("file"))
+            claims[(file_path, normalize_title(old.get("title")))] = {
+                "file": file_path,
+                "line_start": _int_line(old),
+                "title": old.get("title"),
+                "why": str(entry["reason"]),
+            }
+    for finding in findings or []:
+        line = _int_line(finding)
+        near = sorted(
+            (claim for claim in claims.values()
+             if claim["file"] == _norm_path(finding.get("file"))),
+            key=lambda claim: abs(claim["line_start"] - line))
+        if near:
+            finding["ruled_out"] = near[:limit]
+
+
 def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, carry_from=None, earlier_reviews=None):
     """Fold one review's findings into the store.
 

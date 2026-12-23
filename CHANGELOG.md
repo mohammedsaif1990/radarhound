@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- The verify step sees what earlier reviews of the branch refuted in the same file, with the reason, and checks a new finding against it, so a settled point does not come back as a new Major (#355).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
