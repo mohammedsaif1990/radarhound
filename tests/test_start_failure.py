@@ -28,17 +28,21 @@ class StartFailureTest(unittest.TestCase):
                 self.assertEqual(
                     failure_reason(EngineResult(text="", rc=rc)), want)
 
-    def test_one_failed_start_stops_the_run_until_a_call_starts(self):
+    def test_one_failed_start_stops_the_run_until_a_call_succeeds(self):
         for limit, want in ((6, "engine cannot start: out of memory"),
                             (0, None)):
-            for rc, error in ((0, None), (2, "exit 2: bad flag")):
-                with self.subTest(limit=limit, rc=rc):
+            for woke in (False, True):
+                with self.subTest(limit=limit, woke=woke), mock.patch.object(
+                        budget_mod.Budget, "_just_woke", return_value=woke):
                     budget = budget_mod.Budget(
                         40, 60, fail_streak_limit=limit)
                     budget.note_outcome(1, 0, error=NO_START + ": x")
                     self.assertEqual(budget.failing(), want)
                     self.assertEqual(budget.check(), want)
-                    budget.note_outcome(rc, 1, error=error)
+                    # A call that ran at the same time fails its own way.
+                    budget.note_outcome(2, 0, error="exit 2: killed")
+                    self.assertEqual(budget.failing(), want)
+                    budget.note_outcome(0, 1)
                     self.assertIsNone(budget.failing())
 
     def test_no_memory_for_the_process_is_a_failed_start(self):
@@ -82,6 +86,7 @@ class StartFailureTest(unittest.TestCase):
         self.assertIn("2 of 2 hunt chunks not answered", text)
         self.assertIn(NO_START, text)
         self.assertIn("Free some memory, then run the review again.", text)
+        self.assertIn(".radarhound/calls.jsonl", text)
 
 
 if __name__ == "__main__":

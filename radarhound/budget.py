@@ -331,6 +331,10 @@ class Budget:
             except (TypeError, ValueError):
                 failed = True
             self._note_wake()
+            if failed and str(error or "").startswith(NO_START):
+                # Kept until a call succeeds: calls that ran at the same
+                # time often fail in another way (#21).
+                self.no_start = NO_START
             if failed and self._just_woke():
                 # #222: a call that fails just after the computer woke
                 # most likely ran across the sleep; that is the sleep's
@@ -357,9 +361,6 @@ class Budget:
                         self._net_noted_at = ended
                     return
                 self.fail_streak = self.fail_streak + 1
-                self.no_start = (
-                    NO_START if str(error or "").startswith(NO_START)
-                    else None)
                 if not network:
                     self.net_streak = 0
                     self._net_noted_at = None
