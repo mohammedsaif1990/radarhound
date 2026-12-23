@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- A finding can have the stakes `users`: the failure reaches customers or end users at scale, such as a message to the wrong people, a broken update or an outage. It counts like `money`, `stock` and `data`: the call is `fix now`, the severity is not lowered for being rare, and scout mode shows it. Before, the verifier could only answer `none` (#99).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
