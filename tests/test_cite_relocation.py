@@ -169,12 +169,12 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertEqual(merged, 1)
         self.assertEqual(kept[0].get("cites_relocated"), ["c.py:40 -> 3"])
 
-    def test_the_note_is_in_the_posted_block(self):
-        from radarhound import review as review_mod
+    def test_the_note_is_in_the_posted_comment(self):
+        from radarhound import github as github_mod
         finding = {"file": "c.py", "line_start": 3, "line_end": 3,
                    "severity": "major", "title": "t", "body": "b",
                    "cites_relocated": ["c.py:40 -> 3"]}
-        block = review_mod._finding_md_block(finding)
+        block = github_mod.comment_body({"id": "r1", "findings": [finding]})
         self.assertIn("mapped from the diff to the file: c.py:40 -> 3", block)
 
 

@@ -240,8 +240,27 @@ def has_news(payload):
     return bool(_shown_heads(payload)[1])
 
 
-def comment_body(payload, repo=None, head_sha=None):
+def _blob_link(repo, head_sha):
+    """The link builder of a GitHub repository, None without both names."""
+    if not repo or not head_sha:
+        return None
+
+    def link(path, start, end):
+        anchor = "#L%s" % start
+        if end and end != start:
+            anchor += "-L%s" % end
+        return "https://github.com/%s/blob/%s/%s%s" % (
+            repo, head_sha, path, anchor)
+
+    return link
+
+
+def comment_body(payload, repo=None, head_sha=None, link=None,
+                 host="GitHub"):
     """The PR comment: a summary line, then one block per finding.
+
+    ``link(path, start, end)`` gives the web address of a finding's lines;
+    without it the lines link to ``repo`` on GitHub.
 
     One block per group head, most severe first. Findings that were there
     before the change are counted in one line and not listed: the comment
@@ -259,6 +278,7 @@ def comment_body(payload, repo=None, head_sha=None):
 
     findings.sort(key=lambda f: order.index(_severity(f))
                   if _severity(f) in order else len(order))
+    link = link or _blob_link(repo, head_sha)
     status = payload.get("status") or "reviewed"
     if partial:
         lines = [LATEST_MARKER, "## Radarhound review of the latest push", ""]
@@ -334,12 +354,10 @@ def comment_body(payload, repo=None, head_sha=None):
     blocks = []
     for finding in findings:
         location = _location(finding)
-        if repo and head_sha and finding.get("file") and finding.get("line_start"):
-            anchor = "#L%s" % finding.get("line_start")
-            if finding.get("line_end") and finding.get("line_end") != finding.get("line_start"):
-                anchor += "-L%s" % finding.get("line_end")
-            location = "[`%s`](https://github.com/%s/blob/%s/%s%s)" % (
-                location, repo, head_sha, finding.get("file"), anchor)
+        if link and finding.get("file") and finding.get("line_start"):
+            location = "[`%s`](%s)" % (location, link(
+                finding.get("file"), finding.get("line_start"),
+                finding.get("line_end")))
         elif location:
             location = "`%s`" % location
         else:
@@ -372,7 +390,7 @@ def comment_body(payload, repo=None, head_sha=None):
     footer = "\n".join(["", "", "---",
                         "<sub>[Radarhound](https://github.com/mohammedsaif1990/radarhound) "
                         "review %s</sub>" % payload.get("id", "")]) + "\n"
-    cut_note = ("\n\n*%d more finding%s did not fit in a GitHub comment; the "
+    cut_note = ("\n\n*%d more finding%s did not fit in a %s comment; the "
                 "full report is %s.md on the reviewer's machine.*")
     body = "\n".join(lines)
     reserve = len(footer) + len(cut_note) + 40
@@ -380,7 +398,7 @@ def comment_body(payload, repo=None, head_sha=None):
         # Whole findings only: a cut never lands inside one.
         if len(body) + 1 + len(block) > _MAX_COMMENT_CHARS - reserve:
             left = len(blocks) - index
-            body += cut_note % (left, "" if left == 1 else "s",
+            body += cut_note % (left, "" if left == 1 else "s", host,
                                 payload.get("id", ""))
             break
         body += "\n" + block
@@ -438,11 +456,34 @@ def post_review(client, repo, number, body, partial=False):
     return (data or {}).get("html_url"), False
 
 
+class PostTarget:
+    """Where ``--post`` writes: one GitHub pull request."""
+
+    error = GhError
+
+    def __init__(self, client, repo, number):
+        self.client = client
+        self.repo = repo
+        self.number = number
+        self.label = "pull request #%d" % number
+        # Lower case, as state_key: the configured and the origin spelling
+        # of the repo may differ in case.
+        self.key = "%s#%d" % (str(repo).lower(), number)
+
+    def post(self, payload, head_sha):
+        """Post ``payload`` as the review comment; (url, updated)."""
+        return post_review(
+            self.client, self.repo, self.number,
+            comment_body(payload, self.repo, head_sha),
+            partial=is_partial(payload))
+
+
 __all__ = [
     "COMMENT_MARKER",
     "LATEST_MARKER",
     "GhClient",
     "GhError",
+    "PostTarget",
     "comment_body",
     "ensure_commits",
     "fetch_pr",

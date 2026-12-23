@@ -130,6 +130,7 @@ rh review --pr 42              # review GitHub pull request 42 (fetches it if ne
 rh review --pr 42 --post       # ...and post the review as one comment on the PR
 rh review --pr 42 --post --scope latest   # after a push: a new comment, only if it found something
 rh review --mr 123             # review GitLab merge request 123
+rh review --mr 123 --post      # ...and post the review as one note on it (the same rules as --pr)
 rh review '!123'               # the same; '#42' or PR#42 means --pr 42 (quote them in a shell)
 rh follow --source origin --branch my-branch   # review every new push
 rh feedback <fingerprint> decline --reason "by design"
@@ -238,7 +239,11 @@ totals these on a `Tokens:` line.
   review. They never run in your working tree.
 - The canary checks that an engine cannot write files or run shell commands
   before `rh` will use it.
-- `--post` prints the API calls it would make and posts nothing.
+- Nothing is posted anywhere without `--post`. With it, `rh` writes one comment
+  on the pull or merge request as the user `gh` or `glab` is signed in as, and
+  edits only a comment that user posted with `rh` before.
+- On GitLab, a line of the posted text that starts like a quick action
+  (`/merge`, `/close`) is escaped, so a finding cannot trigger one.
 
 ## Tests
 
