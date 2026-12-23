@@ -3391,7 +3391,9 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                     new_shown, verify_engine, verify_name, cfg,
                     _snap2, budget, calls_file, review_id,
                     raw_dir=raw_dir)
-    except Exception:
+    except Exception as exc:
+        print("radarhound: finding groups skipped (%s)" % exc,
+              file=sys.stderr)
         _grouped, grouping, group_calls = list(new_shown), {
             "ran": False, "findings": 0, "groups": 0}, []
     calls.extend(group_calls or [])

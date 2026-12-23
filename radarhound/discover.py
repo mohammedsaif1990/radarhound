@@ -555,7 +555,7 @@ def profile(root, scan_result, cfg, engine):
                 "rh init --refresh" % (_mask_profile_tail_line(reason)[:240],
                                        getattr(engine, "name", "engine")))
 
-    from .snapshot import Snapshot as _ProfileSnapshot
+    from .snapshot import Snapshot as _ProfileSnapshot, strip_agent_files
     from . import gitutil as _profile_gitutil
 
     _snap_obj = _ProfileSnapshot(root, head="HEAD")
@@ -591,6 +591,11 @@ def profile(root, scan_result, cfg, engine):
         return "", {}, "profile: skipped (cannot snapshot: %s)" % (
             _mask_home(_first)[:200],)
     try:
+        try:
+            strip_agent_files(snap, cfg)
+        except (OSError, ValueError) as exc:
+            return "", {}, "profile: skipped (agent files: %s)" % (
+                _mask_home(str(exc))[:200],)
         try:
             result = engine.run(task, str(snap), "readonly", None, None,
                                 "profile.md")

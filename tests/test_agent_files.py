@@ -13,12 +13,14 @@ from pathlib import Path
 from unittest import mock
 
 from radarhound import config as config_mod
+from radarhound import discover as discover_mod
 from radarhound import findings as findings_mod
 from radarhound import output as output_mod
 from radarhound import review as review_mod
 from radarhound import snapshot as snapshot_mod
 from radarhound.engines import template as template_mod
 from radarhound.engines.fake import FakeEngine
+from radarhound.passes import questions as questions_mod
 
 FOLDERS = (".agent", ".agents", ".claude", ".codex", ".cursor", ".gemini",
            ".kilo", ".kilocode", ".opencode", ".qwen")
@@ -142,6 +144,16 @@ class StripAgentFilesTest(_RepoTest):
                 self.assertRaises(OSError):
             snapshot_mod.strip_agent_files(snap, self.cfg)
 
+    def test_a_file_that_cannot_be_moved_is_not_deleted(self):
+        _write(self.repo / "CLAUDE.md", "rules\n")
+        self._commit("agent files")
+        snap = self._snapshot()
+        with mock.patch.object(snapshot_mod.fsutil, "replace_retry",
+                               side_effect=PermissionError("held")), \
+                self.assertRaises(OSError):
+            snapshot_mod.strip_agent_files(snap, self.cfg)
+        self.assertTrue((snap / "CLAUDE.md").is_file())
+
 
 class ReadMovedFilesTest(_RepoTest):
     def setUp(self):
@@ -168,6 +180,21 @@ class ReadMovedFilesTest(_RepoTest):
         for path in ("../CLAUDE.md", "src.py", "CLAUDE.md"):
             self.assertEqual(snapshot_mod.read_path(self.snap, path),
                              self.snap / path)
+
+    def test_a_guard_in_a_moved_file_keeps_its_text(self):
+        _write(self.repo / ".claude" / "run.py",
+               "def run():\n    if locked:\n        return\n    go(1)\n")
+        _write(self.repo / "b.py", "def f():\n    go(2)\n")
+        self._commit("a guard")
+        snap = self._snapshot()
+        snapshot_mod.strip_agent_files(snap, self.cfg)
+        guarded, sites, error = questions_mod.find_sibling_sites(
+            str(snap), {"guard": "check lock", "file": ".claude/run.py",
+                        "line": 2, "action": "go", "grep": "go\\("},
+            self.cfg, set(), 12, 40000)
+        self.assertIsNone(error)
+        self.assertIn("if locked:", str(guarded))
+        self.assertEqual([site["path"] for site in sites], ["b.py"])
 
     def test_the_prompt_says_where_the_copies_are(self):
         engine = template_mod.TemplateEngine("x", {
@@ -282,6 +309,72 @@ class ReviewAgentFilesTest(_RepoTest):
         self.assertEqual(self.seen, [])
         self.assertIn("could not be moved out of the engines' way "
                       "(cannot remove x)", err.getvalue())
+
+    def test_a_resumed_review_says_when_it_skips_the_groups(self):
+        self._config("")
+        config = self.repo / ".radarhound" / "config.toml"
+        _write(config, config.read_text(encoding="utf-8").replace(
+            "sweep", "questions"))
+        _git(self.repo, "checkout", "-f", "-B", "feat", "main")
+        _write(self.repo / "src.py", "print('ho')\n")
+        _git(self.repo, "commit", "-m", "change", "src.py")
+        head = _git(self.repo, "rev-parse", "HEAD")
+        base = _git(self.repo, "rev-parse", "main")
+        question = {"q": "claim", "file": "src.py", "line": 1, "risk": 3,
+                    "chunk": 1, "order": 0, "kept": True, "rank": 1,
+                    "probe_status": "failed", "source": "ask"}
+        saved = {"id": "20260102-000000-" + head[:7], "status": "incomplete",
+                 "hunt_mode": "questions", "head_sha": head,
+                 "base_sha": base, "range": "%s..%s" % (base, head),
+                 "range_from": base, "scope_choice": "auto",
+                 "incremental": False, "files": [], "findings": [],
+                 "decision": {"depth": "deep", "reason": "test"},
+                 "calls": {"count": 0}, "questions": [question],
+                 "chunks": [{"files": ["src.py"], "diff_lines": 1}]}
+        _write(self.repo / ".radarhound" / "reviews" / (
+            saved["id"] + ".json"), json.dumps(saved))
+        err = io.StringIO()
+        with mock.patch.object(
+                snapshot_mod, "strip_agent_files",
+                side_effect=[{}, OSError("cannot remove x")]) as strip, \
+                redirect_stderr(err):
+            info = review_mod.run_review(
+                repo=self.repo, resume=True,
+                engines={"fake": FakeEngine(responses=self._respond)})
+        self.assertIsNotNone(info["json"])
+        self.assertEqual(strip.call_count, 2)
+        self.assertIn("radarhound: finding groups skipped (cannot remove x)",
+                      err.getvalue())
+
+
+class ProfileAgentFilesTest(_RepoTest):
+    def setUp(self):
+        super().setUp()
+        _write(self.repo / "CLAUDE.md", "rules\n")
+        self._commit("agent files")
+        self.seen = []
+
+    def _profile(self):
+        def respond(task, workdir, tools, model, effort):
+            self.seen.append(sorted(
+                name for name in os.listdir(workdir)
+                if name in ("CLAUDE.md", ".rh-agent-files")))
+            return "A small app.\n"
+
+        return discover_mod.profile(self.repo, {"stack": []}, self.cfg,
+                                    FakeEngine(responses=respond))
+
+    def test_the_profile_call_does_not_see_the_agent_files(self):
+        self._profile()
+        self.assertEqual(self.seen, [[".rh-agent-files"]])
+
+    def test_no_profile_call_when_a_file_cannot_be_moved(self):
+        with mock.patch.object(snapshot_mod, "strip_agent_files",
+                               side_effect=OSError("cannot remove x")):
+            answer = self._profile()
+        self.assertEqual(answer, (
+            "", {}, "profile: skipped (agent files: cannot remove x)"))
+        self.assertEqual(self.seen, [])
 
 
 class AgentFilesSettingsTest(unittest.TestCase):

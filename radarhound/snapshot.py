@@ -118,11 +118,8 @@ def strip_agent_files(snap, cfg=None):
             if os.path.islink(name):
                 continue
             copy = snap / AGENT_COPIES / (os.path.relpath(name, snap) + ".txt")
-            try:
-                copy.parent.mkdir(parents=True, exist_ok=True)
-                fsutil.replace_retry(name, copy)
-            except OSError:
-                pass  # no copy to read then; the file itself goes below
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.replace_retry(name, copy)
         _drop(path)
         shown = AGENT_NAMES[os.path.basename(path).lower()]
         counts[shown] = counts.get(shown, 0) + max(1, len(files))
