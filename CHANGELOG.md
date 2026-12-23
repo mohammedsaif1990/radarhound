@@ -6,6 +6,15 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `rh learn --from-github N` learns from a GitHub pull request, as
+  `--from-gitlab` does from a merge request: the findings of the bots in
+  `review_bot_users`, the replies to them, and the answers to Radarhound's own
+  comment. To answer one of its findings, quote the finding's title and write
+  below the quote. Only replies by an owner, member or collaborator of the
+  repository count (#9).
+
 ### Changed
 
 - `rh review --mr N --post` now posts the review on the GitLab merge request.
@@ -16,6 +25,9 @@ change behaviour.
 
 ### Fixed
 
+- `rh learn --from-gitlab N` prints one line and exits 2 when `glab` fails,
+  instead of a traceback, and says how many review bot comments it could not
+  read (#9).
 - `rh review --mr N` prints one line and exits 2 when `glab` cannot read the
   merge request, instead of a traceback (#10).
 - `rh review --pr N --post --resume` says that nothing was posted when the

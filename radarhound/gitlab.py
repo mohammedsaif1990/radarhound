@@ -660,8 +660,6 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     JSON). Idempotent via ``memory/learned_mrs.json``.
     """
     from . import config as config_mod
-    from . import feedback as feedback_mod
-    from .github import COMMENT_MARKER, LATEST_MARKER
 
     root = Path(root)
     if cfg is None:
@@ -686,20 +684,40 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     )
     if not isinstance(discussions, list):
         discussions = []
-    decline_re = decline_regex()
-    repo_label = getattr(cfg, "repo_label", "app") or "app"
     mr_diff_refs = mr_data.get("diff_refs") if isinstance(mr_data.get("diff_refs"), dict) else {}
     mr_head_sha = (
         mr_data.get("head_sha") or mr_data.get("sha") or mr_diff_refs.get("head_sha") or ""
     )
     if not isinstance(mr_head_sha, str):
         mr_head_sha = str(mr_head_sha)
-    key = "%s!%d" % (project, mr_number)
+    return learn_from_threads(
+        root, cfg, discussions, "!%d" % mr_number,
+        "%s!%d" % (project, mr_number),
+        rh_reviews_for_branch(root, source_branch) if source_branch else [],
+        "branch %r" % source_branch, mr_head_sha, memory_dir)
+
+
+def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
+                       head_sha="", memory_dir=None):
+    """Learn from the review threads of one merge or pull request.
+
+    ``discussions`` has the shape of GitLab's API; ``github.py`` builds it
+    from its own comments. ``name`` is ``!12`` or ``#12``, ``key`` its entry
+    in ``learned_mrs.json``, ``reviews`` the Radarhound reviews of it and
+    ``where`` the words for the line that says there are none.
+    """
+    from . import feedback as feedback_mod
+    from .github import COMMENT_MARKER, LATEST_MARKER
+
+    root = Path(root)
+    decline_re = decline_regex()
+    repo_label = getattr(cfg, "repo_label", "app") or "app"
     learned = load_learned(root, memory_dir)
     seen = set(learned.get(key, []))
     newly_seen = set()
+    unread = 0
     summary = {
-        "mr": mr_number, "miss": 0, "bot_accepted": 0, "bot_declined": 0,
+        "mr": int(name[1:]), "miss": 0, "bot_accepted": 0, "bot_declined": 0,
         "accepted": 0, "declined": 0,
     }
 
@@ -752,7 +770,7 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                     try:
                         _applied = feedback_mod.apply_verdict(
                             root, fp, "decline", note_body[:300],
-                            "%s!%d#n%s" % (repo_label, mr_number, note_id),
+                            "%s%s#n%s" % (repo_label, name, note_id),
                             memory_dir=memory_dir,
                         )
                     except KeyError:
@@ -766,7 +784,7 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                     try:
                         _applied = feedback_mod.apply_verdict(
                             root, fp, "accept", note_body[:300],
-                            "%s!%d#n%s" % (repo_label, mr_number, note_id),
+                            "%s%s#n%s" % (repo_label, name, note_id),
                             memory_dir=memory_dir,
                         )
                     except KeyError:
@@ -780,6 +798,7 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
         parsed = parse_bot_note(
             body, first.get("position") or {}, decline_re)
         if parsed is None:
+            unread += 1
             continue
         parsed["note_id"] = first_id
         replies = discussion_replies(discussion, first_id)
@@ -793,7 +812,6 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     fresh = [
         item for item in material if item.get("note_id") not in seen
     ]
-    reviews = rh_reviews_for_branch(root, source_branch) if source_branch else []
     rh_findings = []
     for payload in reviews:
         for finding in payload.get("findings") or []:
@@ -858,12 +876,12 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
         mapping = {}
         if fresh and not reviews:
             print(
-                "radarhound: no Radarhound review for branch "
-                "%r; review bot findings teach but are not misses"
-                % source_branch
+                "radarhound: no Radarhound review for "
+                "%s; review bot findings teach but are not misses"
+                % where
             )
     for index, item in enumerate(fresh):
-        source = "%s!%d#n%s" % (repo_label, mr_number, item.get("note_id"))
+        source = "%s%s#n%s" % (repo_label, name, item.get("note_id"))
         paired = mapping.get(index)
         if paired is not None and 0 <= paired < len(rh_findings):
             rh = rh_findings[paired]
@@ -921,10 +939,10 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
             from . import doctype as doctype_mod
 
             prose_reason = ""
-            if mr_head_sha and item.get("file"):
+            if head_sha and item.get("file"):
                 try:
                     prose_info = doctype_mod.doc_prose_info(
-                        root, mr_head_sha, item.get("file"), cfg)
+                        root, head_sha, item.get("file"), cfg)
                 except Exception:
                     prose_info = None
                 if prose_info is not None and prose_info[0]:
@@ -993,12 +1011,17 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     summary["matcher_error"] = matcher_error
     summary["distill_failed"] = distill_failed
     summary["distill"] = distill_summary
+    if unread:
+        print("radarhound: %d review bot comment%s left out: no severity "
+              "(%s) and title in bold found in %s"
+              % (unread, "" if unread == 1 else "s",
+                 ", ".join(ALL_SEVERITIES), "it" if unread == 1 else "them"))
     if matcher_failed or distill_failed:
         print(
-            "learned from !%d: %d miss, %d bot_accepted, %d bot_declined, "
+            "learned from %s: %d miss, %d bot_accepted, %d bot_declined, "
             "%d accepted, %d declined; matcher failed: %d; distill "
             "failed batches: %d"
-            % (mr_number, summary["miss"], summary["bot_accepted"],
+            % (name, summary["miss"], summary["bot_accepted"],
                summary["bot_declined"], summary["accepted"],
                summary["declined"], matcher_failed, distill_failed)
         )
@@ -1009,9 +1032,9 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                   % (matcher_error, getattr(engine, "name", "engine")))
     else:
         print(
-            "learned from !%d: %d miss, %d bot_accepted, %d bot_declined, "
+            "learned from %s: %d miss, %d bot_accepted, %d bot_declined, "
             "%d accepted, %d declined"
-            % (mr_number, summary["miss"], summary["bot_accepted"],
+            % (name, summary["miss"], summary["bot_accepted"],
                summary["bot_declined"], summary["accepted"],
                summary["declined"])
         )
