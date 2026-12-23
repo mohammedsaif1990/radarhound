@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- The verifier checks that the command or input a finding names as its trigger is accepted by the code that reads it. Before, a finding could be confirmed with a command that the command line refuses (#392).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

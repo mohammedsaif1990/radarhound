@@ -57,6 +57,18 @@ class VerifyParseTest(unittest.TestCase):
         self.assertEqual(verdicts[0]["verdict"], "CONFIRMED")
 
 
+class VerifyTaskTest(unittest.TestCase):
+    def test_the_task_asks_whether_the_trigger_is_accepted(self):
+        # #392: a Major was confirmed with two flags that the command line
+        # refuses together.
+        task = verify_mod.build_task([_finding()])
+        self.assertIn('"trigger": "Run it twice."', task)
+        self.assertIn("open the code that reads the command, flags or input "
+                      "it names", task)
+        self.assertIn("with none, the finding is REFUTED (cite the line that "
+                      "refuses it)", task)
+
+
 class VerifyRunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="rh-test-verify-")).resolve()

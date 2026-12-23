@@ -59,6 +59,11 @@ VERDICT_INSTRUCTION = (
     "open dialog),"
     ' "cost":"quick|heavy" (quick: a few lines, one place; heavy: a design '
     'or several places), "why_call":"one sentence".'
+    " Check the finding's \"trigger\" too: open the code that reads the "
+    "command, flags or input it names. When that code refuses it (a parser "
+    "error, a validation, a guard), the defect cannot happen that way: look "
+    "for a trigger that is accepted and name it in \"why\"; with none, the "
+    "finding is REFUTED (cite the line that refuses it)."
     " A test that the change itself declares a pin of unchanged behaviour (a comment in the test such as 'green on base', 'same as today', 'pin', or the MR description saying so) is meant to pass on the old code: a finding that only says it passes on base, or cannot catch the change, is REFUTED (cite the comment)."
     " REFUTED lines need none of these."
 )
