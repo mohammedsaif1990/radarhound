@@ -6,6 +6,8 @@ change behaviour.
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-23
+
 ### Added
 
 - A probe that answers "no defect" names the files it needed but could not read, such as a file outside the repository, and the report's Questions checked line shows them (#270).
@@ -30,7 +32,7 @@ change behaviour.
 
 ### Fixed
 
-- A review no longer leaves its temporary folders behind: the empty folder made for an engine call is removed when the call ends, and a review removes the `rh-*` folders earlier runs left in the temporary folder when they are over a day old, at most once an hour and never in a dry run, saying how many; on Windows the read-only files git writes no longer keep such a folder from being removed (#366).
+- A review no longer leaves its temporary folders behind: the empty folder made for an engine call is removed when the call ends, and a review removes the `rh-*` folders earlier runs left in the temporary folder when they are over a day old, at most once an hour and never in a dry run, saying how many; on Windows the read-only files git writes no longer keep such a folder from being removed (#366)..
 - The report header gains a `Head:` line with the ref you passed to `--head` and
   the commit it resolved to, so a branch name that is behind your fix is visible;
   the report name's hash suffix is that commit (#359).
@@ -209,8 +211,8 @@ change behaviour.
   line (#248).
 - An engine call that failed (timed out, exited or answered nothing)
   while the computer slept is now run once more, so its question is asked
-  instead of dropped. Asking only the questions a review skipped, without
-  a full re-run, is still to do (#244).
+  instead of dropped. `rh review --resume` asks only the questions a
+  review skipped, without a full re-run (#244).
 - `rh feedback` now says which lesson a warning is about and which
   findings it was learned from, e.g. lesson L1 ("Hold the lock.", learned
   from finding 1a2b...) was saved without the file pattern. It named
@@ -970,6 +972,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.21]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.17...v0.1.18
