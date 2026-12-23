@@ -199,8 +199,18 @@ class SharedFileTest(unittest.TestCase):
         with mock.patch.object(gitutil, "run", old_git):
             for scope in self._scopes():
                 self.assertEqual(self._files(scope), [("big.py", 2, 2, "M")])
-                self.assertIn("the review may also show changes of the base",
-                              scope.baseline_note)
+                self.assertIn("(git before 2.38 cannot, and a shallow clone "
+                              "may lack a commit); the review may also show "
+                              "changes of the base", scope.baseline_note)
+
+    def test_a_diff_that_fails_keeps_every_file_and_says_so(self):
+        self._merge()
+        with mock.patch.object(scope_mod, "changed_files",
+                               side_effect=gitutil.GitError("no object")):
+            answer = scope_mod.drop_base_only(
+                self.repo, ["any file"], self.base, self.last, "feat")
+        self.assertEqual(answer, (["any file"], [], {},
+                                  scope_mod.MERGE_UNREAD_NOTE))
 
     def _tasks(self, **kwargs):
         """What a review asks its engine, as one text."""

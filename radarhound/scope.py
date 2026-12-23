@@ -51,8 +51,9 @@ STALE_BASELINE_NOTE = (
 
 
 MERGE_UNREAD_NOTE = (
-    "git could not tell what merging the base brought into the branch (that "
-    "needs git 2.38 or newer); the review may also show changes of the base")
+    "git could not tell what merging the base brought into the branch (git "
+    "before 2.38 cannot, and a shallow clone may lack a commit); the review "
+    "may also show changes of the base")
 
 
 def baseline_in_base(repo, candidate, merge_base, head_sha):
