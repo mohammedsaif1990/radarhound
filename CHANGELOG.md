@@ -6,6 +6,12 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- An `@word` in a finding, such as a decorator or a package scope, is no
+  longer posted as a mention that notifies the user or group of that name
+  (#388).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
