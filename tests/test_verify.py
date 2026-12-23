@@ -62,9 +62,10 @@ class VerifyTaskTest(unittest.TestCase):
         # #392: a Major was confirmed with two flags that the command line
         # refuses together.
         task = verify_mod.build_task([_finding()])
-        self.assertIn('"trigger": "Run it twice."', task)
         self.assertIn("open the code that reads the command, flags or input "
                       "it names", task)
+        self.assertIn('add it as "trigger":"one sentence" (only in this case)',
+                      task)
         self.assertIn("with none, the finding is REFUTED (cite the line that "
                       "refuses it)", task)
 
@@ -86,6 +87,27 @@ class VerifyRunTest(unittest.TestCase):
             budget, self.calls_file, "r1",
         )
         return engine, kept, refuted, records
+
+    def test_the_accepted_trigger_replaces_the_refused_one(self):
+        # #392: a CONFIRMED finding does not show the verdict's "why".
+        answers = [("CONFIRMED", "Pass one flag."),
+                   ("UNSURE", "Pass one flag."),
+                   ("CONFIRMED", " Run it twice. "), ("CONFIRMED", None)]
+        found = [_finding("Minor", "M%d" % index, 1)
+                 for index in range(len(answers))]
+        found.append(dict(_finding("Minor", "M4", 1), trigger=None))
+        answers.append(("CONFIRMED", "Pass one flag."))
+        lines = [json.dumps({"index": index, "verdict": verdict, "why": "x",
+                             "evidence": [], "trigger": trigger})
+                 for index, (verdict, trigger) in enumerate(answers)]
+        engine, kept, refuted, records = self._run(
+            found, "light", lambda *args: "\n".join(lines))
+        both = ("Pass one flag. (from the verifier; the code refuses the "
+                "first one: Run it twice.)")
+        self.assertEqual([item["trigger"] for item in kept],
+                         [both, both, "Run it twice.", "Run it twice.",
+                          "Pass one flag."])
+        self.assertEqual(found[0]["trigger"], "Run it twice.")
 
     def test_a_failing_engine_stops_the_batches_not_started(self):
         self.cfg.parallel = 1

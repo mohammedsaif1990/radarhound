@@ -62,7 +62,8 @@ VERDICT_INSTRUCTION = (
     " Check the finding's \"trigger\" too: open the code that reads the "
     "command, flags or input it names. When that code refuses it (a parser "
     "error, a validation, a guard), the defect cannot happen that way: look "
-    "for a trigger that is accepted and name it in \"why\"; with none, the "
+    "for a trigger that is accepted and add it as "
+    '"trigger":"one sentence" (only in this case); with none, the '
     "finding is REFUTED (cite the line that refuses it)."
     " A test that the change itself declares a pin of unchanged behaviour (a comment in the test such as 'green on base', 'same as today', 'pin', or the MR description saying so) is meant to pass on the old code: a finding that only says it passes on base, or cannot catch the change, is REFUTED (cite the comment)."
     " REFUTED lines need none of these."
@@ -208,7 +209,8 @@ def _norm_visible(value):
 
 
 def _norm_why_call(value):
-    """Return the one-sentence call reason, or None when absent."""
+    """Return the one-sentence call reason (or the trigger the verifier
+    names, #392), or None when absent."""
     if value is None:
         return None
     try:
@@ -382,6 +384,7 @@ def _verdict_lines(text):
             "likelihood": _norm_choice(obj.get("likelihood"), LIKELIHOODS),
             "cost": _norm_choice(obj.get("cost"), COSTS),
             "why_call": _norm_why_call(obj.get("why_call")),
+            "trigger": _norm_why_call(obj.get("trigger")),
             "relation": _norm_relation(obj.get("relation")),
             "unread": _norm_unread(obj.get("unread")),
         }
@@ -518,6 +521,15 @@ def _split_verdict(finding, verdict):
     clean["likelihood"] = verdict.get("likelihood")
     clean["cost"] = verdict.get("cost")
     clean["why_call"] = verdict.get("why_call")
+    # #392: the code refuses the trigger of the finding and accepts this
+    # one. An answer that only repeats the trigger changes nothing.
+    first = str(finding.get("trigger") or "").strip()
+    if verdict.get("trigger") and verdict["trigger"] != first:
+        clean["trigger"] = verdict["trigger"]
+        if first:
+            clean["trigger"] += (
+                " (from the verifier; the code refuses the first one: %s)"
+                % first)
     # The verifier's own list is the signal; its words are a fallback for
     # an answer without the field (#214 review: prose matching cannot be
     # both complete and free of false alarms).
