@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- `rh review` no longer exits 1 for a complete review when a call failed on one engine and the fallback engine answered in its place. When a complete review still exits 1, because a call of an optional step failed, it now says so and names the step (#383).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

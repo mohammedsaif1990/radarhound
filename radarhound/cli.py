@@ -521,6 +521,14 @@ def _main(argv):
                     _warning = None
                 if _warning:
                     print(_warning, file=sys.stderr)
+            else:
+                _steps = sorted({
+                    str(call.get("stage") or call.get("pass") or "other")
+                    for call in info.get("calls") or []
+                    if isinstance(call, dict) and call.get("failed")})
+                print("radarhound: the review is complete, but the exit code "
+                      "is 1 because of failed calls (%s)"
+                      % (", ".join(_steps) or "other"), file=sys.stderr)
             return 1
         if isinstance(info, dict) and info.get("post_error"):
             return 1

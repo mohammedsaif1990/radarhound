@@ -193,6 +193,10 @@ questions, so run `rh setup` in a terminal.
 
 Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused (a scope of more than `max_scope_files` files, unless `--force`) or git error, 3 an engine has no passing canary or another review is already running (`--wait` waits for it instead), 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again).
 
+A failed call does not count when another engine or a retry answered in its
+place. When a complete review still exits 1, the last lines it prints name the
+steps whose calls failed.
+
 When the range was already reviewed with the same scope, `rh review` runs
 nothing, says when that review ran, and exits 0; the last line it prints is
 the saved report's path. `--again` runs a new review.
