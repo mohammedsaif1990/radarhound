@@ -285,6 +285,9 @@ def comment_body(payload, repo=None, head_sha=None):
             "%d %s" % (counts[sev], sev)
             for sev in order + sorted(set(counts) - set(order))
             if sev in counts)
+        unsure = sum(map(output_mod._is_unsure, findings))
+        if unsure:
+            summary += " (%d unsure)" % unsure
         lines.append("%d finding%s in `%s`: %s." % (
             len(findings), "" if len(findings) == 1 else "s", rng, summary))
     if older and status != "skipped":
@@ -348,6 +351,9 @@ def comment_body(payload, repo=None, head_sha=None):
         similar = len(finding.get("also") or [])
         notes = ("" if output_mod._is_code_finding(finding)
                  else output_mod._label_notes(finding))
+        unsure = output_mod._is_unsure(finding)
+        if unsure:
+            notes += " (unsure)"
         block = ["", "### %s: %s%s" % (_severity(finding),
                                         finding.get("title", ""), notes),
                  location + output_mod.line_mark(finding)
@@ -355,6 +361,10 @@ def comment_body(payload, repo=None, head_sha=None):
                  "", str(finding.get("body", "")).strip()]
         if finding.get("trigger"):
             block += ["", "**Trigger:** %s" % str(finding["trigger"]).strip()]
+        if unsure:
+            block += ["", "**Not confirmed:** %s" % (
+                output_mod._one_line(finding.get("unsure_why") or "")
+                or "it needs a human look")]
         from . import output as output_mod
 
         bad_cites = output_mod.bad_cites_line(finding)

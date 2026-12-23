@@ -566,6 +566,27 @@ class CommentBodyTest(unittest.TestCase):
         self.assertLess(body.index("### Major: Leak"),
                         body.index("### Minor: Small thing"))
 
+    def test_an_unsure_finding_says_so_and_why(self):
+        # #408: it looked like a confirmed one.
+        def finding(title, **extra):
+            return dict({"severity": "Major", "title": title,
+                         "file": "f.py", "line_start": 1, "line_end": 1,
+                         "body": "Body.", "fp": title}, **extra)
+
+        body = github_mod.comment_body({
+            "id": "r1", "range": "a..b", "findings": [
+                finding("Real", verdict="CONFIRMED"),
+                finding("Doubt", verdict="UNSURE", unsure=True,
+                        unsure_why="the caller\nis not here"),
+                finding("Weak test", verdict="UNSURE", kind="test")]})
+        self.assertIn("3 findings in `a..b`: 3 Major (2 unsure).", body)
+        self.assertIn("### Major: Real\n", body)
+        self.assertIn("### Major: Doubt (unsure)\n", body)
+        self.assertIn("**Not confirmed:** the caller is not here\n", body)
+        self.assertIn("### Major: Weak test (tests) (unsure)\n", body)
+        self.assertIn("**Not confirmed:** it needs a human look\n", body)
+        self.assertEqual(body.count("**Not confirmed:**"), 2)
+
     def test_an_incomplete_review_says_why_and_names_a_sleep(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",
                    "hunt_mode": "sweep", "hunt_failures": [{"chunk": 1}],
