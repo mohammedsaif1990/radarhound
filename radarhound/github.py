@@ -363,6 +363,9 @@ def comment_body(payload, repo=None, head_sha=None):
         moved = output_mod.relocated_cites_line(finding)
         if moved:
             block += ["", "_%s_" % moved]
+        same_at = output_mod.same_at_line(finding)
+        if same_at:
+            block += ["", same_at]
         unread = output_mod.source_unread_line(finding)
         if unread:
             block += ["", "_%s_" % unread]

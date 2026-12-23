@@ -357,6 +357,9 @@ def _pre_existing_entry_lines(finding):
             lines.append("Why unsure: %s" % finding["unsure_why"])
     elif finding.get("verdict"):
         lines.append("Verdict: %s" % finding.get("verdict"))
+    _same_at = output_mod.same_at_line(finding)
+    if _same_at:
+        lines.append(_same_at)
     _unread = output_mod.source_unread_line(finding)
     if _unread:
         lines.append(_unread)

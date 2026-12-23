@@ -394,6 +394,17 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
                         unread.append(path)
             if unread:
                 head["unread"] = unread
+        # #56: the group's places, without the ones its members are at.
+        same_at = []
+        for i in ids:
+            for place in items[i - 1].get("same_at") or []:
+                if place not in same_at:
+                    same_at.append(place)
+        own = {"%s:%s" % (items[i - 1].get("file"),
+                            items[i - 1].get("line_start")) for i in ids}
+        same_at = [place for place in same_at if place not in own]
+        if same_at or head.get("same_at"):
+            head["same_at"] = same_at
     info = {"findings": total, "groups": len(groups), "ran": True,
             "reason": ""}
     return findings, info, [record]

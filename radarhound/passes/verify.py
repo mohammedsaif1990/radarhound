@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
@@ -108,6 +109,11 @@ EVIDENCE_RULES = (
     # #309
     "- A number of callers, files or places comes from a search you ran. "
     "Without one, write \"several\".\n"
+    # #317
+    "- A fix that the finding names: check that it settles the defect by "
+    "itself, also against what the parent, the caller or a default sets. "
+    "When more has to change, or you could not check that, say so in "
+    "why_call.\n"
     # #256
     "- \"X does not have Y\", where Y is a new behaviour that this change "
     "adds elsewhere: how far Y reaches is a choice of the change, so X is "
@@ -124,6 +130,16 @@ EVIDENCE_RULES = (
     "log, a comment or a name does not settle it.\n"
     "- Whether something is merged, released or deployed is not in the "
     "files; a finding that needs it is UNSURE."
+)
+
+
+SAME_LINE_INSTRUCTION = (
+    "A finding with \"same_line\" lists other places where a line it cites "
+    "stands word for word. Open each of them. When the finding is "
+    "CONFIRMED, add to its JSON line \"same_at\":[\"path:line\",...]: the "
+    "places, written as given, that have the same defect and need the same "
+    "fix. A place with a check of its own, or where the line does no harm, "
+    "stays out; write \"same_at\":[] when none is left."
 )
 
 
@@ -187,6 +203,8 @@ def build_task(findings, context=None, base_available=False):
                 "title": entry.get("title"),
                 "body": str(entry.get("body") or "")[:400],
             } for earlier_id, entry in _earlier]
+        if finding.get("same_line"):
+            obj["same_line"] = finding["same_line"]
         lines.append(json.dumps(obj))
     lines.append("")
     if context is not None:
@@ -212,6 +230,9 @@ def build_task(findings, context=None, base_available=False):
     lines.append("")
     if any(_earlier_ids(finding) for finding in findings):
         lines.append(RELATION_INSTRUCTION)
+        lines.append("")
+    if any(finding.get("same_line") for finding in findings):
+        lines.append(SAME_LINE_INSTRUCTION)
         lines.append("")
     if base_available:
         lines.append(
@@ -326,6 +347,18 @@ def _norm_relation(value):
     return out
 
 
+def _norm_places(value):
+    """The ``path:line`` entries of an answer's list, ranges cut to their
+    first line."""
+    places = []
+    for item in value if isinstance(value, list) else []:
+        match = re.match(r"(?:\./)?(.+?:\d+)",
+                         str(item).replace("\\", "/").strip())
+        if match:
+            places.append(match.group(1))
+    return places
+
+
 def _norm_unread(value):
     """The files the verifier says it needed but could not read (#207):
     a list of non-empty strings; None when the answer has no such field,
@@ -432,6 +465,7 @@ def _verdict_lines(text):
             "why_call": _norm_why_call(obj.get("why_call")),
             "relation": _norm_relation(obj.get("relation")),
             "unread": _norm_unread(obj.get("unread")),
+              "same_at": _norm_places(obj.get("same_at")),
         }
     return by_index
 
@@ -511,6 +545,7 @@ def _strip_finding(finding):
     clean = dict(finding)
     clean.pop("chunk", None)
     clean.pop("earlier", None)
+    clean.pop("same_line", None)
     return clean
 
 
@@ -551,6 +586,11 @@ def _split_verdict(finding, verdict):
     clean = _strip_finding(finding)
     if verdict["verdict"] == "CONFIRMED":
         clean["verdict"] = "CONFIRMED"
+        # #56: only places that the search found, never a new one.
+        same_at = [place for place in finding.get("same_line") or []
+                   if place in (verdict.get("same_at") or [])]
+        if same_at:
+            clean["same_at"] = same_at
     else:
         clean["verdict"] = "UNSURE"
         clean["unsure"] = True
@@ -741,6 +781,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     task tells the verifier to compare before deciding ``origin``.
     """
     from .. import calllog as calllog_mod
+    from . import same_line as same_line_mod
     from .hunt import engine_defaults as hunt_engine_defaults
 
     model, effort = hunt_engine_defaults(engine)
@@ -768,7 +809,14 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
         workers = 3
     if workers < 1:
         workers = 1
-    batches = list(_batches(list(findings), depth))
+    findings = list(findings)
+    try:
+        findings = same_line_mod.with_same_lines(findings, snapshot, cfg)
+    except Exception as exc:
+        print("verify: other places of the cited lines were not searched "
+              "(%s)" % (str(exc).splitlines() or ["error"])[0][:200],
+              file=sys.stderr)
+    batches = list(_batches(findings, depth))
     try:
         base_available = bool(_write_base_files(snapshot, base_sha, findings))
     except Exception:

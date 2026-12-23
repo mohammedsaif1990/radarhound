@@ -76,7 +76,8 @@ are not raised again, and the verdicts become lessons for later reviews.
 
 ## 4. Fix and review again
 
-Fix only the findings the user asked you to fix. After the fix is committed,
+Fix only the findings the user asked you to fix. A "Same defect at:" line in a
+finding names more places with the same line: fix them with it. After the fix is committed,
 run `{rh} review --scope latest` and present the result the same way.
 
 ## Other commands
