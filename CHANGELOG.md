@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A codex call that fails because the network is down is named a network error, so an offline `rh review` with codex stops after two slow calls too (#328).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
