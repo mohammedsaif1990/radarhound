@@ -1228,14 +1228,16 @@ def render_markdown(payload, chunks, scope):
         )
     except Exception:
         _notes = 0
+    _proposed = "Proposed: %d fix now, %d lean, %d separate task" % (
+        _fix_now, _lean, _separate,
+    )
+    # #285: a finding that asks for the opposite of an earlier one.
+    _choices = sum(
+        1 for item in _code_blocks if item.get("call") == "your choice")
+    if _choices:
+        _proposed += ", %d your choice" % _choices
     if _notes:
-        _proposed = "Proposed: %d fix now, %d lean, %d separate task, %d notes" % (
-            _fix_now, _lean, _separate, _notes,
-        )
-    else:
-        _proposed = "Proposed: %d fix now, %d lean, %d separate task" % (
-            _fix_now, _lean, _separate,
-        )
+        _proposed += ", %d notes" % _notes
     lines.append(_proposed)
     _breakdown = findings_breakdown(payload)
     if _breakdown:
@@ -1659,6 +1661,9 @@ def render_markdown(payload, chunks, scope):
                 else:
                     _line += (" Look for the shared root (a backlog row, "
                               "or a rule two places disagree on).")
+                if finding.get("call") == "your choice":
+                    _line += (" The choice is yours: keep one and decline "
+                              "the other, so that it does not come back.")
                 lines.append(_line)
         _repeats = finding.get("repeats") if isinstance(finding, dict) else None
         if isinstance(_repeats, list):
