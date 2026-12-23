@@ -215,6 +215,7 @@ comment on every key. The ones you will touch first:
 | `gitlab_project` | GitLab project path for `--mr` |
 | `review_bot_users` | Usernames of review bots on GitLab; `rh learn --from-gitlab` learns from their findings and your replies |
 | `rules_yaml_file` | A YAML file of per-path review instructions to load into every review |
+| `read_dirs` | Folders outside the repository that the verify step may read: the other half of a feature in a second repository, a shared plan, the source of a dependency (`~/go/pkg/mod`). Name none that holds secrets |
 
 ## Engines
 
@@ -227,6 +228,9 @@ can be added without code. Shipped templates:
 | `opencode`, `muse` | Experimental. Read-only tools |
 | `agy`, `codex` | Experimental. Tools off |
 | `gemini`, `qwen`, `kilo` | Templates only, never run |
+
+Only an engine with a `read_dir_flag` (the option that gives its CLI one more
+folder to read, `--add-dir` for `claude`) can use `read_dirs`.
 
 Every engine call is logged to `.radarhound/calls.jsonl` with its duration
 and, when the engine reports it, token usage and cost. The review report

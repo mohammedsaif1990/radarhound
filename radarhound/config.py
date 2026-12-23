@@ -70,6 +70,7 @@ class Config:
     spec_globs: list = field(default_factory=list)
     project_profile: bool = True
     profile_max_chars: int = 6000
+    read_dirs: list = field(default_factory=list)
     classifier_effort: str = "low"
     classifier_timeout_s: int = 180
     classifier_breaker: bool = True
@@ -176,6 +177,7 @@ def default_config():
         spec_globs=[],
         project_profile=True,
         profile_max_chars=6000,
+        read_dirs=[],
         distill_every=5,
         distill_batch=40,
         gitlab_project="",
@@ -406,6 +408,7 @@ rules_files = ["CLAUDE.md"]  # extra guideline files (repo-relative globs)
 rules_max_chars = 40000       # max project-rules chars per chunk task
 project_profile = true        # include .radarhound/project.md in review tasks
 profile_max_chars = 6000      # max project-profile chars per chunk task
+read_dirs = []                # folders outside the repository that the verify step may read (a second repository, a dependency cache); none with secrets
 """
     shipped = default_config().engines
     parts = [head]
@@ -521,6 +524,7 @@ _KNOWN_TYPES = {
     "rules_max_chars": "int",
     "project_profile": "bool",
     "profile_max_chars": "int",
+    "read_dirs": "strlist",
 }
 
 #: Allowed values for the enum config keys (B30). ``load`` checks these
@@ -548,6 +552,7 @@ _ENGINE_TYPES = {
     "experimental": "bool",
     "start_gap_seconds": "float",
     "output_json": "bool",
+    "read_dir_flag": "str",
 }
 
 
@@ -827,6 +832,33 @@ def _warn_missing_target_branch(root, branch):
     )
 
 
+def _usable_read_dirs(root, entries):
+    """The folders of ``read_dirs`` as full paths (#204, #384); a relative
+    one starts at ``root``. One that is missing is named and left out, and
+    so is one that holds this repository (an engine would see the working
+    files, not the reviewed commit) or the home folder."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    held = ((os.path.realpath(str(root)), "holds this repository"),
+            (home, "holds your home folder"))
+    folders = []
+    for entry in entries:
+        folder = os.path.realpath(
+            os.path.join(str(root), os.path.expanduser(entry)))
+        why = "" if os.path.isdir(folder) else "is not a folder"
+        for inner, words in held:
+            try:
+                if os.path.commonpath([folder, inner]) == folder:
+                    why = why or words
+            except ValueError:
+                pass  # another drive
+        if why:
+            _warn_once("radarhound: warning: read_dirs: '%s' %s; left out"
+                       % (entry, why))
+        elif folder not in folders:
+            folders.append(folder)
+    return folders
+
+
 def load(root=None):
     """Load and merge config: defaults plus ``.radarhound/config.toml``."""
     root = Path(root) if root is not None else Path.cwd()
@@ -897,6 +929,7 @@ def load(root=None):
             "radarhound: warning: unknown hunt_mode %r, using 'sweep'"
             % (cfg.hunt_mode,))
         cfg.hunt_mode = "sweep"
+    cfg.read_dirs = _usable_read_dirs(root, cfg.read_dirs)
     if cfg.pre_existing not in CHOICES["pre_existing"]:
         print(
             "radarhound: config key 'pre_existing' must be one of %s, "

@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
+from pathlib import Path
 
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
 
@@ -108,7 +110,16 @@ def _clean_description(text):
         return text or ""
 
 
-def build_task(findings, context=None, base_available=False):
+READ_DIRS_INTRO = (
+    "These folders are outside the reviewed repository (a second repository, "
+    "the source of a dependency). When a finding depends on code that is not "
+    "in the repository, look for it there by its full path, and give that "
+    "full path in \"evidence\". Their version may differ from the one the "
+    "change expects; when that matters, say so in \"why\"."
+)
+
+
+def build_task(findings, context=None, base_available=False, read_dirs=()):
     """Build the verify task text for a batch of findings.
 
     ``findings`` are hunt finding dicts; each is embedded as JSON with
@@ -118,7 +129,8 @@ def build_task(findings, context=None, base_available=False):
     chars of the description. ``base_available`` selects the pre-change
     paragraph variant (B10): when True the verifier is told the
     pre-change files are at ``.rh-base/``; when False it is told the
-    base is unavailable.
+    base is unavailable. ``read_dirs`` are the folders outside the
+    repository that the engine may read (#204).
     """
     lines = ["## Findings under review", ""]
     for index, finding in enumerate(findings):
@@ -177,6 +189,9 @@ def build_task(findings, context=None, base_available=False):
             "The pre-change base is unavailable; decide `origin` from "
             "context."
         )
+    if read_dirs:
+        lines += ["", "## More folders to read", "", READ_DIRS_INTRO, ""]
+        lines += ["- " + Path(folder).as_posix() for folder in read_dirs]
     lines.append("")
     return "\n".join(lines)
 
@@ -487,20 +502,21 @@ def source_unread(*texts):
     return any(_UNREAD_RE.search(str(text or "")) for text in texts)
 
 
-def _split_verdict(finding, verdict, snapshot=None):
+def _split_verdict(finding, verdict, snapshot=None, read_dirs=()):
     """Apply one verdict; shared by ``apply()`` and the inline loop.
 
     Returns ``("refuted", entry)`` for REFUTED and ``("kept", clean)``
     for CONFIRMED/UNSURE. The six B10 fields ride on every kept
     finding (None when the model omitted them or the verdict never
     ran); REFUTED lines need none of them. A REFUTED line removes a
-    finding, so without a line of a file in ``snapshot`` in its evidence
-    it is UNSURE (#91).
+    finding, so without a line of a file in ``snapshot`` or ``read_dirs``
+    in its evidence it is UNSURE (#91).
     """
     if verdict["verdict"] == "REFUTED":
         from .. import findings as findings_mod
 
-        if findings_mod.opens_a_cite(verdict["evidence"], snapshot):
+        if findings_mod.opens_a_cite(
+                verdict["evidence"], snapshot, read_dirs):
             return ("refuted", {
                 "finding": _strip_finding(finding),
                 "reason": verdict["why"],
@@ -705,6 +721,16 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     from .hunt import engine_defaults as hunt_engine_defaults
 
     model, effort = hunt_engine_defaults(engine)
+    read_dirs = list(getattr(cfg, "read_dirs", None) or [])
+    if read_dirs:
+        widen = getattr(engine, "with_read_dirs", None)
+        wider = widen(read_dirs) if widen else None
+        if wider is None:
+            print("radarhound: read_dirs is not used: the verify engine '%s' "
+                  "has no option for more folders" % engine_name,
+                  file=sys.stderr)
+            read_dirs = []
+        engine = wider or engine
     kept = []
     refuted = []
     call_records = []
@@ -714,7 +740,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
 
     def apply(batch, verdicts):
         for finding, verdict in zip(batch, verdicts):
-            kind, entry = _split_verdict(finding, verdict, snapshot)
+            kind, entry = _split_verdict(
+                finding, verdict, snapshot, read_dirs)
             if kind == "refuted":
                 refuted.append(entry)
             else:
@@ -791,7 +818,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                     if number not in retry_of:
                         _skip(number, batch, reason)
                     continue
-                task = build_task(batch, context, base_available)
+                task = build_task(
+                    batch, context, base_available, read_dirs)
                 future = pool.submit(_run_batch, task)
                 running[future] = (number, batch, task)
             done, _ = wait(running, return_when=FIRST_COMPLETED)
@@ -883,7 +911,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             for index, finding in enumerate(batch):
                 if index in present:
                     entries.append(_split_verdict(
-                        finding, verdicts[index], snapshot))
+                        finding, verdicts[index], snapshot, read_dirs))
                 else:
                     entries.append(
                         ("kept", _unsure_batch([finding], text)[0]))

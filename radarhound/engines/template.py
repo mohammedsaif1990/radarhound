@@ -210,6 +210,7 @@ SHIPPED_ENGINES = {
         "experimental": False,
         "start_gap_seconds": 0,
         "output_json": True,
+        "read_dir_flag": "--add-dir",
     },
     "claude-opus": {
         "cmd_tools": _claude_base("Read,Grep,Glob"),
@@ -224,6 +225,7 @@ SHIPPED_ENGINES = {
         "experimental": False,
         "start_gap_seconds": 0,
         "output_json": True,
+        "read_dir_flag": "--add-dir",
     },
     "agy": {
         "cmd_tools": _agy_argv(),
@@ -440,6 +442,18 @@ class TemplateEngine:
         self.timeout_s = timeout_s
         self.inline_max_chars = inline_max_chars
 
+    #: Folders outside the workdir that a tools-on call may read.
+    read_dirs = ()
+
+    def with_read_dirs(self, folders):
+        """This engine for calls that may also read ``folders`` (#204), or
+        None when its CLI has no option for that (``read_dir_flag``)."""
+        if not self.spec.get("read_dir_flag"):
+            return None
+        wider = copy.copy(self)
+        wider.read_dirs = tuple(str(folder) for folder in folders)
+        return wider
+
     # -- introspection for the canary -----------------------------------
     @property
     def has_tools_form(self):
@@ -559,6 +573,9 @@ class TemplateEngine:
             for part in argv
         ):
             argv.extend(["--output-format", "json"])
+        if not none_mode:
+            for folder in self.read_dirs:
+                argv.extend([self.spec["read_dir_flag"], folder])
 
         if stdin_template is not None:
             stdin_text = render(stdin_template)

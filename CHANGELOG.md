@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `read_dirs` in the config names folders outside the repository that the verify step may read: a second repository, a shared plan, the source of a dependency. A finding that depends on such code can be settled there instead of ending as `UNSURE` or resting on memory. It works with the `claude` engines; another engine needs a `read_dir_flag` (#204, #384).
+
 ### Changed
 
 - The verifier can remove a finding only when it names a line of code that shows the finding is wrong. A refutation without one, or with a line that does not exist, is kept as `UNSURE` with the verifier's reason. The review JSON keeps the lines of each refutation (#91).
