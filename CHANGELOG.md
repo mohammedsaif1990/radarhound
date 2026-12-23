@@ -38,6 +38,9 @@ change behaviour.
   copy and blames another program only when a replace was refused after
   its retries or Windows reports a sharing violation; any other
   permission error says to check its permissions (#349).
+- `max_scope_files` counts only files with changed lines, so a branch that
+  deletes hundreds of binary files is no longer refused; the refusal says how
+  many of the counted files are deleted and how many files it left out (#364).
 - The README and `rh review --help` say how to get a branch into the review
   clone: push it to the remote and pass `--head <name>`, which is fetched
   from the remote that has it; `--branch` stays the state key (#344).

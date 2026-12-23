@@ -204,7 +204,7 @@ comment on every key. The ones you will touch first:
 | `hunt_engines`, `verify_engine` | Which engine runs each pass |
 | `high_risk` | Globs that always get a deep review |
 | `max_calls_per_review`, `max_minutes` | Budgets for one review |
-| `max_scope_files` | A review of more files than this is refused unless `--force` (default 500, 0 = off) |
+| `max_scope_files` | A review of more files with changed lines than this is refused unless `--force`; binary files and pure renames do not count (default 500, 0 = off) |
 | `backlog_files` | Markdown backlogs; a finding that matches a row is listed as tracked |
 | `github_repo` | GitHub `owner/name` for `--pr`; empty: read from the `origin` remote |
 | `post_quiet_reviews` | With `--post --scope latest`, comment "no new findings" when the new commits are clean (default on) |

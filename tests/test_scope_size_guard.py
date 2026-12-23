@@ -50,6 +50,76 @@ class ScopeSizeGuardTest(unittest.TestCase):
         self.assertIn("max_scope_files (3)", text)
         self.assertIn("--force", text)
 
+    def _add_images(self, count):
+        for number in range(count):
+            (self.repo / ("img%d.bin" % number)).write_bytes(
+                b"\x00\x01" + bytes([number]) * 40)
+        _git(self.repo, "add", "--", "*.bin")
+        _git(self.repo, "commit", "-q", "-m", "images")
+
+    def test_deleted_binary_files_do_not_count(self):
+        _git(self.repo, "checkout", "-q", "main")
+        self._add_images(6)
+        _git(self.repo, "checkout", "-q", "-B", "feat")
+        _git(self.repo, "rm", "-q", "--", "*.bin")
+        _git(self.repo, "commit", "-q", "-m", "drop the images")
+        _commit(self.repo, "f1.py", "feat = 1\n")
+        info, _err = self._review(3)
+        self.assertTrue(info["json"])
+
+    def test_added_binary_files_do_not_count(self):
+        self._add_images(6)
+        info, _err = self._review(4)
+        self.assertTrue(info["json"])
+
+    def test_the_refusal_names_deleted_and_uncounted_files(self):
+        from radarhound.review import run_review
+
+        _git(self.repo, "checkout", "-q", "main")
+        _commit(self.repo, "gone.py", "a = 1\nb = 2\nc = 3\n")
+        _git(self.repo, "checkout", "-q", "-B", "feat")
+        _git(self.repo, "rm", "-q", "gone.py")
+        _git(self.repo, "commit", "-q", "-m", "drop")
+        for number in range(1, 4):
+            _commit(self.repo, "f%d.py" % number, "feat = %d\n" % number)
+        self._add_images(2)
+        _commit(self.repo, "empty.txt", "")
+        _write_config_canary(self.repo, "max_scope_files = 3\n")
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err), \
+                self.assertRaises(SystemExit):
+            run_review(repo=self.repo, base="main", head="feat",
+                       engines=_empty_engines())
+        text = err.getvalue()
+        self.assertIn("4 files with changed lines", text)
+        self.assertIn("1 of them deleted", text)
+        self.assertIn("3 more without changed lines, such as binary files, "
+                      "not counted", text)
+
+    def test_the_scope_of_a_pull_request_counts_the_same_lines(self):
+        from radarhound.review import _resolve_mr_scope
+
+        self._add_images(2)
+        base, head = [_git(self.repo, "rev-parse", ref).strip()
+                      for ref in ("main", "feat")]
+        scope = _resolve_mr_scope(self.repo, base, head, "feat", False, None)
+        self.assertEqual(len(scope.files), 6)
+        self.assertEqual(
+            [item.path for item in scope.files if item.added or item.deleted],
+            ["f1.py", "f2.py", "f3.py", "f4.py"])
+
+    def test_the_refusal_of_plain_changes_has_no_extra_count(self):
+        from radarhound.review import run_review
+
+        _write_config_canary(self.repo, "max_scope_files = 3\n")
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err), \
+                self.assertRaises(SystemExit):
+            run_review(repo=self.repo, base="main", head="feat",
+                       engines=_empty_engines())
+        self.assertIn("4 files with changed lines, more than",
+                      err.getvalue())
+
     def test_force_reviews_it(self):
         info, _err = self._review(3, force=True)
         self.assertTrue(info["json"])
