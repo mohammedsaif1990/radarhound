@@ -149,6 +149,18 @@ class HuntRunTest(unittest.TestCase):
             for line in calls_file.read_text(encoding="utf-8").splitlines()
         ]
         self.assertEqual(passes, ["hunt", "hunt"])
+        # Where the diff starts in the task the engine read (#397).
+        for finding in findings:
+            path = chunks[finding["chunk"] - 1].files[0]
+            task = [call["task"] for call in engine.calls
+                    if diffs[path] in call["task"]][0].split("\n")
+            self.assertEqual(task[finding["diff_offset"]], diffs[path])
+
+    def test_the_diff_offset_counts_the_lines_before_the_diff(self):
+        task = "a\nno diff\ndiff\n+x\nc"
+        for diff, want in (("diff\n+x\n", 2), ("a\nno", 0), ("x", None),
+                           ("", None), (None, None)):
+            self.assertEqual(hunt_mod.diff_offset(task, diff), want)
 
 
 if __name__ == "__main__":

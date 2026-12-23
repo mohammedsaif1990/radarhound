@@ -93,6 +93,76 @@ class RelocateTest(unittest.TestCase):
         self.assertEqual(finding["line_start"], 65)
 
 
+class TaskLineTest(unittest.TestCase):
+    """#397: an engine reads its task as a file, so a line it knows only
+    from the diff is counted from the top of the task."""
+
+    def setUp(self):
+        self.snap = Path(tempfile.mkdtemp(prefix="rh-test-397-"))
+        self.addCleanup(shutil.rmtree, str(self.snap), True)
+        self.diffs = {}
+        for name, size in (("a.py", 200), ("t.py", 67)):
+            lines = ["%s%d = %d" % (name[0], i, i)
+                     for i in range(1, size + 1)]
+            (self.snap / name).write_text(NL.join(lines) + NL,
+                                          encoding="utf-8")
+            self.diffs[name] = _new_file_diff(name, lines)
+
+    def _run(self, files, offset, body):
+        """``body`` with each <N> replaced by the line of the task that
+        shows line N of t.py; returns the finding and those lines."""
+        task = NL.join(["."] * offset + [self.diffs[name]
+                                         for name in files]).split(NL)
+        lines = {i: task.index("+t%d = %d" % (i, i)) + 1
+                 for i in range(1, 68)}
+        for number, line in lines.items():
+            body = body.replace("<%d>" % number, str(line))
+        finding = {"chunk": 1, "file": "a.py", "line_start": 116,
+                   "line_end": 118, "evidence": ["a.py:139"],
+                   "body": body, "diff_offset": offset}
+        findings_mod.relocate_diff_positions(
+            [finding], {1: files}, self.diffs, self.snap)
+        return finding, lines
+
+    def test_a_line_of_the_task_becomes_the_line_of_the_file(self):
+        finding, lines = self._run(
+            ["a.py", "t.py"], 209,
+            "t.py:<15> and <20> pin this, t.py:<34>-<42> too.")
+        self.assertEqual(finding["body"],
+                         "t.py:15 and 20 pin this, t.py:34-42 too.")
+        self.assertEqual((finding["line_start"], finding["line_end"],
+                          finding["evidence"]), (116, 118, ["a.py:139"]))
+        self.assertIn("t.py:%d -> 15" % lines[15],
+                      finding["cites_relocated"])
+        self.assertEqual(
+            findings_mod.flag_bad_citations([finding], self.snap), 0)
+        self.assertNotIn("diff_offset", finding)
+
+    def test_the_cites_of_one_file_move_together(self):
+        # <5> is a line that t.py has as well, <40> is past its end.
+        finding, lines = self._run(["t.py"], 40, "See t.py:<5>-<40>.")
+        self.assertLess(lines[5], 67)
+        self.assertGreater(lines[40], 67)
+        self.assertEqual(finding["body"], "See t.py:5-40.")
+        self.assertEqual(finding["line_start"], 116)
+
+    def test_a_number_that_is_no_line_stays(self):
+        for tail in (" and 900", ", <20> rows", " and 3 more"):
+            with self.subTest(tail):
+                finding, lines = self._run(
+                    ["a.py", "t.py"], 209, "t.py:<15>" + tail)
+                self.assertEqual(
+                    finding["body"],
+                    "t.py:15" + tail.replace("<20>", str(lines[20])))
+
+    def test_a_position_in_the_diff_is_still_mapped(self):
+        finding = {"chunk": 1, "file": "t.py", "line_start": 71,
+                   "diff_offset": 209}
+        findings_mod.relocate_diff_positions(
+            [finding], {1: ["t.py"]}, self.diffs, self.snap)
+        self.assertEqual(finding["cites_relocated"], ["t.py:71 -> 65"])
+
+
 class PositionMapTest(unittest.TestCase):
     def test_added_and_context_lines_are_mapped_removed_are_not(self):
         diff = _change_diff("x.py", 10, ["old"], ["new1", "new2"])

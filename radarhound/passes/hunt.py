@@ -89,6 +89,16 @@ def _truncate_at_line_break(text, max_chars):
     return cut, True
 
 
+def diff_offset(task, diff):
+    """How many lines of ``task`` come before ``diff``, or None without
+    it. An engine reads the task as a file, so it counts a line that it
+    knows only from the diff from the top of the task (#397)."""
+    diff = (diff or "").rstrip()
+    lines = "\n" + task
+    start = lines.find("\n" + diff) if diff else -1
+    return None if start < 0 else lines.count("\n", 0, start)
+
+
 def build_task(chunk_files, chunk_diff, changed_files, prefix=None,
                lessons=None, context=None, context_max_chars=8000,
                is_doc=False, code_lenses=None, doc_lenses=None,
@@ -1406,6 +1416,9 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
         for number, _files, _task, _is_doc in tasks:
             for finding in findings_by_chunk.get(number, []):
                 finding["chunk"] = number
+                if stage != "ask":
+                    finding["diff_offset"] = diff_offset(
+                        _task, chunk_diff(_files))
                 findings.append(finding)
     finally:
         pool.shutdown(wait=True)

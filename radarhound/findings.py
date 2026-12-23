@@ -1000,6 +1000,8 @@ _COUNTED = re.compile(
     r"times|files?|records?|columns?|cells?|tokens?|elements?|calls?|"
     r"errors?|matches|hits?|results?|bugs?|lines|samples?|requests?|"
     r"users?|tests?|cases?)\b", re.IGNORECASE)
+# A cite with more lines of its file: "path:12 and 40" (#397).
+_CITE_LIST_RE = re.compile(_CITE_RE.pattern + "(" + _MORE + ")")
 _PROSE_CITE_RE = re.compile(
     r"(?:(?<![\w/.\\-])(?P<before>" + _CITE_PATH + r")`?"
     r"(?:,|:|\s+at|\s+on)?\s+)?"
@@ -1582,7 +1584,9 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
 
     A hunter that counts lines in its chunk's diff cites ``path:328`` in a
     67-line file when it means line 50. A cite past the end of its file is
-    looked up in that chunk's diff text (and in the file's own diff); it
+    looked up in the task the hunter read, whose diff starts after
+    ``diff_offset`` lines (#397; the key is removed here), then in that
+    chunk's diff text and in the file's own diff; it
     is rewritten only when every such cite of the finding lands on a line
     of that same file there. A cite in words ("lines 574-576") moves with
     them, or alone when it is itself past the end (#325).
@@ -1599,8 +1603,9 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
     reader = _CiteReader(str(snapshot_dir), line_count)
     maps = {}
 
-    def position_maps(finding):
-        """The maps to try: the chunk's diff, then the file's own diff."""
+    def position_maps(finding, offset):
+        """The maps to try: the hunter's task, the chunk's diff, then the
+        file's own diff."""
         out = []
         files = (files_by_chunk or {}).get(finding.get("chunk"))
         if files:
@@ -1610,6 +1615,11 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                          for path in files]
                 maps[key] = _diff_positions(
                     "\n".join(part for part in parts if part))
+            if offset:
+                out.append(tuple(
+                    {position + offset: value
+                     for position, value in found.items()}
+                    for found in maps[key]))
             out.append(maps[key])
         own = _cite_path(finding.get("file"))
         if own and (diff_text_by_file or {}).get(own):
@@ -1639,6 +1649,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
     for finding in findings or []:
         if not isinstance(finding, dict):
             continue
+        offset = finding.pop("diff_offset", None)
         own = _cite_path(finding.get("file"))
         cites = set()
         for key in ("line_start", "line_end"):
@@ -1720,14 +1731,20 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         # cites together when they all land on file lines; map only the
         # past-end ones when that keeps every range forwards (#198).
         everything = sorted(cites)
+        # The hunter may have opened one file and know another only from
+        # the diff, so the cites of one file can move alone (#397).
+        same = [cite for cite in everything
+                if cite[0] in {path for path, _number in past}]
         mapping = None
+        used = None
         if past:
-            for maps_pair in position_maps(finding):
+            for maps_pair in position_maps(finding, offset):
                 for wanted in (sorted(cites.union(*worded)), everything,
-                               past):
+                               same, past):
                     tried = attempt(maps_pair, wanted)
                     if tried and ordered(tried):
                         mapping = tried
+                        used = maps_pair
                         break
                 if mapping:
                     break
@@ -1740,7 +1757,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             # Only the finding's own-file cites move: the quote speaks
             # for its own location, not for a cite of another file.
             mine = [cite for cite in everything if cite[0] == own]
-            for maps_pair in position_maps(finding):
+            for maps_pair in position_maps(finding, offset):
                 # No one-off here: an in-file move needs an exact hit.
                 tried = {}
                 for path, number in mine:
@@ -1776,7 +1793,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
 
         agreed = dict(mapping)
         for group in strays:
-            for maps_pair in position_maps(finding):
+            for maps_pair in position_maps(finding, offset):
                 tried = attempt(maps_pair, group)
                 if tried and rising(group, tried) and all(
                         agreed.get(cite, new) == new
@@ -1817,14 +1834,28 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                           if match.group(3) else None)
                 if first is None and second is None:
                     return match.group(0)
+
+                def more(number):
+                    # Only a line that the file does not have, and no
+                    # count ("app.py:12, 500 rows").
+                    old = int(number.group(0))
+                    new = None
+                    if used and old > line_count(path) and not (
+                            _COUNTED.match(text, match.start(4)
+                                           + number.end())):
+                        new = map_number(used, path, old)
+                    if new:
+                        moved[(path, old)] = new
+                    return str(new or old)
+
                 out = "%s:%d" % (match.group(1),
                                  first if first is not None
                                  else int(match.group(2)))
                 if match.group(3):
                     out += "-%d" % (second if second is not None
                                     else int(match.group(3)))
-                return out
-            return _CITE_RE.sub(repl, text)
+                return out + re.sub(r"\d+", more, match.group(4))
+            return _CITE_LIST_RE.sub(repl, text)
 
         if isinstance(evidence, list):
             finding["evidence"] = [fix(str(item)) for item in evidence]
