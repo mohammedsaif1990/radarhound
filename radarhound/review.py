@@ -4483,18 +4483,6 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             carry_from=_carry_from,
             earlier_reviews=_branch_review_ids,
         )
-        # Findings of earlier reviews in files this range changed (#268).
-        # Their calls are no verify calls: an answer that does not come
-        # leaves them open and the review complete.
-        folded["carried"], folded["carried_gone"], _recheck_calls = (
-            verify_mod.recheck_carried(
-                folded["carried"], verify_engine, verify_name, cfg, snap,
-                budget, calls_file, review_id, context=review_context,
-                raw_dir=raw_dir, base_sha=scope.base_sha))
-        calls.extend(_recheck_calls)
-        findings_mod.settle_carried(
-            root / ".radarhound" / "findings.jsonl", review_id,
-            folded["carried_gone"])
         # Each suppressed finding shows why it was declined (#57).
         from . import feedback as feedback_mod
         feedback_mod.annotate_declined(
@@ -4556,6 +4544,16 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             for _item in folded["findings"]:
                 if isinstance(_item, dict):
                     _item["verdict_alone"] = True
+        # Findings of earlier reviews in files this range changed (#268).
+        # Their calls are no verify calls: an answer that does not come
+        # leaves them open and the review complete. Last, so that the
+        # new findings get the budget first.
+        folded["carried"], folded["carried_gone"], _recheck_calls = (
+            verify_mod.recheck_carried(
+                folded["carried"], verify_engine, verify_name, cfg, snap,
+                budget, calls_file, review_id, context=review_context,
+                raw_dir=raw_dir, base_sha=scope.base_sha))
+        calls.extend(_recheck_calls)
         if _pre_existing_on:
             append_pre_existing_md(
                 root, review_id, _pre_range, folded["findings"], snap)
@@ -4713,6 +4711,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
               % _sleepwatch_mod.minutes_text(_slept_s), file=sys.stderr)
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, payload, chunks, scope)
+    # Only once the report that says so is saved (#268).
+    findings_mod.settle_carried(
+        root / ".radarhound" / "findings.jsonl", review_id,
+        folded["carried_gone"])
 
     if (_scope_choice_str != "commit"
             and str(status) == "reviewed"):
