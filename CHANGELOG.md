@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Security
+
+- The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

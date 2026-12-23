@@ -1002,6 +1002,22 @@ def _chunk_of(path, chunks):
     return ""
 
 
+def _agent_files_line(counts):
+    """The report line for the agent config files that the engines did not
+    load (#92), or "" when there were none."""
+    if not isinstance(counts, dict) or not counts:
+        return ""
+    try:
+        names = sorted(counts, key=lambda name: (-counts[name], name))
+        return ("Agent files: %d not loaded by the engines (%s); "
+                "keep_agent_files = true lets them load"
+                % (sum(counts.values()),
+                   ", ".join("%s %d" % (name, counts[name])
+                             for name in names)))
+    except TypeError:
+        return ""
+
+
 def _tokens_line(tokens):
     """Return the ``Tokens: ...`` report line for a tokens record.
 
@@ -1190,6 +1206,9 @@ def render_markdown(payload, chunks, scope):
     if _slept_text:
         lines.append("Slept: the computer slept for %s during this review"
                      % _slept_text)
+    _agent_files_text = _agent_files_line(payload.get("agent_files"))
+    if _agent_files_text:
+        lines.append(_agent_files_text)
     try:
         _tokens_value = payload.get("tokens")
     except Exception:
