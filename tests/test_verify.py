@@ -92,10 +92,14 @@ class VerifyRunTest(unittest.TestCase):
         # #392: a CONFIRMED finding does not show the verdict's "why".
         answers = [("CONFIRMED", "Pass one flag."),
                    ("UNSURE", "Pass one flag."),
-                   ("CONFIRMED", " Run it twice. "), ("CONFIRMED", None)]
+                   ("CONFIRMED", " Run it twice. "), ("CONFIRMED", None),
+                   # The same trigger in other words, or no trigger.
+                   ("CONFIRMED", "run it  twice"), ("CONFIRMED", "none"),
+                   ("CONFIRMED", "N/A - it is accepted"),
+                   ("CONFIRMED", False)]
         found = [_finding("Minor", "M%d" % index, 1)
                  for index in range(len(answers))]
-        found.append(dict(_finding("Minor", "M4", 1), trigger=None))
+        found.append(dict(_finding("Minor", "M8", 1), trigger=None))
         answers.append(("CONFIRMED", "Pass one flag."))
         lines = [json.dumps({"index": index, "verdict": verdict, "why": "x",
                              "evidence": [], "trigger": trigger})
@@ -105,8 +109,8 @@ class VerifyRunTest(unittest.TestCase):
         both = ("Pass one flag. (from the verifier; the code refuses the "
                 "first one: Run it twice.)")
         self.assertEqual([item["trigger"] for item in kept],
-                         [both, both, "Run it twice.", "Run it twice.",
-                          "Pass one flag."])
+                           [both, both] + ["Run it twice."] * 6
+                           + ["Pass one flag."])
         self.assertEqual(found[0]["trigger"], "Run it twice.")
 
     def test_a_failing_engine_stops_the_batches_not_started(self):
