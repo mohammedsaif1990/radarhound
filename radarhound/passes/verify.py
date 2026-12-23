@@ -107,7 +107,21 @@ EVIDENCE_RULES = (
     "special case.\n"
     # #309
     "- A number of callers, files or places comes from a search you ran. "
-    "Without one, write \"several\"."
+    "Without one, write \"several\".\n"
+    # #256
+    "- \"X does not have Y\", where Y is a new behaviour that this change "
+    "adds elsewhere: how far Y reaches is a choice of the change, so X is "
+    "not broken, and the finding is REFUTED; cite the line that adds Y. "
+    "When the change, its description or a document says that X has Y, the "
+    "finding stands and its origin is introduced. A fix is no new "
+    "behaviour: when X has the defect that the change fixes elsewhere, "
+    "judge it as usual.\n"
+    # #46
+    "- A finding that rests on a file you name in \"unread\" is UNSURE.\n"
+    "- A schedule, a limit or a setting: read the place that defines it. A "
+    "log, a comment or a name does not settle it.\n"
+    "- Whether something is merged, released or deployed is not in the "
+    "files; a finding that needs it is UNSURE."
 )
 
 

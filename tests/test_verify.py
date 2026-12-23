@@ -71,7 +71,12 @@ class VerifyEvidenceTest(unittest.TestCase):
                     ("#365", "declares how the component handles it"),
                     ("#362", "say in why_call that you did not see it"),
                     ("#318", "What a default turns on is no special case"),
-                    ("#309", "comes from a search you ran")):
+                    ("#309", "comes from a search you ran"),
+                    ("#256", "how far Y reaches is a choice of the change"),
+                    ("#256", "A fix is no new behaviour"),
+                    ("#46", "rests on a file you name in \"unread\" is UNSURE"),
+                    ("#46", "read the place that defines it"),
+                    ("#46", "merged, released or deployed is not in the")):
                 self.assertIn(words, rules, issue)
 
 
