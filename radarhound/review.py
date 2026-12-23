@@ -4790,6 +4790,28 @@ def _preload_modules():
     bundled.preload()
 
 
+_SWEPT = False
+
+
+def _sweep_old_temp_folders():
+    """Once per process, remove the temporary folders earlier runs left
+    behind and say how many (#366)."""
+    global _SWEPT
+    if _SWEPT:
+        return
+    _SWEPT = True
+    try:
+        from . import tempsweep
+
+        removed = tempsweep.sweep_if_due()
+    except Exception:
+        return
+    if removed:
+        print("radarhound: removed %d old temporary folder%s left by "
+              "earlier runs" % (removed, "" if removed == 1 else "s"),
+              file=sys.stderr)
+
+
 def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                engines=None, memory_dir=None, mr=None, post=False,
                client=None, title=None, description_file=None,
@@ -4815,6 +4837,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
             again=again, pr=pr, force=force, resume=resume)
+    _sweep_old_temp_folders()
     from . import config as config_mod
     from . import project as project_mod
 

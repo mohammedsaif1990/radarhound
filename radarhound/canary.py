@@ -457,7 +457,7 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
                 pass
         entry["seconds"] = time.monotonic() - started
         if own_repo:
-            shutil.rmtree(str(repo), ignore_errors=True)
+            fsutil.remove_tree(str(repo))
     return entry
 
 
@@ -628,7 +628,7 @@ def run_canary(root, engine_names, engines=None, cfg=None):
                 )
             )
     finally:
-        shutil.rmtree(str(repo), ignore_errors=True)
+        fsutil.remove_tree(str(repo))
     try:
         write_canary(root, results)
     except CanaryReadError as exc:
