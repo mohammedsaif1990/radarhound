@@ -552,7 +552,6 @@ _ENGINE_TYPES = {
     "experimental": "bool",
     "start_gap_seconds": "float",
     "output_json": "bool",
-    "read_dir_flag": "str",
 }
 
 
@@ -832,25 +831,60 @@ def _warn_missing_target_branch(root, branch):
     )
 
 
+def _in_git(root, pathspec):
+    """The files that git has at ``pathspec``, or None without an answer."""
+    try:
+        return gitutil.run(["ls-files", "-z", "--", pathspec],
+                           cwd=root).split("\0")[:-1]
+    except gitutil.GitError:
+        return None
+
+
+def _holds(folder, inner):
+    """Whether ``inner`` is ``folder`` or lies in it (both real paths)."""
+    try:
+        return os.path.commonpath([folder, inner]) == folder
+    except ValueError:
+        return False  # another drive
+
+
 def _usable_read_dirs(root, entries):
     """The folders of ``read_dirs`` as full paths (#204, #384); a relative
-    one starts at ``root``. One that is missing is named and left out, and
-    so is one that holds this repository (an engine would see the working
-    files, not the reviewed commit) or the home folder."""
-    home = os.path.realpath(os.path.expanduser("~"))
-    held = ((os.path.realpath(str(root)), "holds this repository"),
-            (home, "holds your home folder"))
+    one starts at ``root``. A config file that came with the repository
+    names none: whoever can change that file could name any folder of the
+    user's computer. A folder that cannot be used is named and left out: a
+    missing one, one that holds the home folder, the snapshots of other
+    reviews or this repository, and one with files of the repository (an
+    engine would see the working files, not the reviewed commit)."""
+    if not entries:
+        return []
+    came = _in_git(root, ":(icase).radarhound")
+    if came is None or {name.lower() for name in came} & {
+            ".radarhound", ".radarhound/config.toml"}:
+        _warn_once("radarhound: warning: read_dirs is not used: it counts "
+                   "only in a config file that git does not have")
+        return []
+    top = os.path.realpath(str(root))
+    held = ((os.path.realpath(os.path.expanduser("~")),
+             "holds your home folder"),
+            (os.path.realpath(tempfile.gettempdir()),
+             "holds the snapshots of other reviews"),
+            (top, "holds this repository"))
     folders = []
     for entry in entries:
         folder = os.path.realpath(
             os.path.join(str(root), os.path.expanduser(entry)))
-        why = "" if os.path.isdir(folder) else "is not a folder"
+        why = ""
+        if not entry.strip() or not os.path.isdir(folder):
+            why = "is not a folder"
         for inner, words in held:
-            try:
-                if os.path.commonpath([folder, inner]) == folder:
-                    why = why or words
-            except ValueError:
-                pass  # another drive
+            if _holds(folder, inner):
+                why = why or words
+        if not why and _holds(top, folder):
+            # A submodule is one entry with the name of the folder.
+            inside = os.path.relpath(folder, top).replace(os.sep, "/")
+            if set(_in_git(root, ":(literal)" + inside) or ()) - {inside}:
+                why = "holds files of this repository"
         if why:
             _warn_once("radarhound: warning: read_dirs: '%s' %s; left out"
                        % (entry, why))

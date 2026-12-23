@@ -8,7 +8,7 @@ change behaviour.
 
 ### Added
 
-- `read_dirs` in the config names folders outside the repository that the verify step may read: a second repository, a shared plan, the source of a dependency. A finding that depends on such code can be settled there instead of ending as `UNSURE` or resting on memory. It works with the `claude` engines; another engine needs a `read_dir_flag` (#204, #384).
+- `read_dirs` in the config names folders outside the repository that the verify step may read: a second repository, a shared plan, the source of a dependency. A finding that depends on such code can be settled there instead of ending as `UNSURE` or resting on memory. It works with the `claude` engines, and only in a config file that is not committed (#204, #384).
 
 ### Changed
 

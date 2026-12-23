@@ -304,8 +304,7 @@ def source_unread_run_note(findings, most=3):
     if len(hit) > most:
         named.append("%d more" % (len(hit) - most))
     return ("the verifier could not read source it wanted for %d checked "
-            "finding%s (%s); %s partly on memory. The config key read_dirs "
-            "names folders outside the repository that it may read" % (
+            "finding%s (%s); %s partly on memory" % (
                 len(hit), "" if len(hit) == 1 else "s", "; ".join(named),
                 "that verdict rests" if len(hit) == 1
                 else "those verdicts rest"))

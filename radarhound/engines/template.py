@@ -210,7 +210,6 @@ SHIPPED_ENGINES = {
         "experimental": False,
         "start_gap_seconds": 0,
         "output_json": True,
-        "read_dir_flag": "--add-dir",
     },
     "claude-opus": {
         "cmd_tools": _claude_base("Read,Grep,Glob"),
@@ -225,7 +224,6 @@ SHIPPED_ENGINES = {
         "experimental": False,
         "start_gap_seconds": 0,
         "output_json": True,
-        "read_dir_flag": "--add-dir",
     },
     "agy": {
         "cmd_tools": _agy_argv(),
@@ -431,6 +429,12 @@ def _add_usage(first, second):
     return total
 
 
+#: The option of an engine's CLI for one more folder to read (#204). It is
+#: no config key: for another CLI the same option can allow writing there,
+#: and ``rh canary`` does not check it.
+READ_DIR_FLAGS = {"claude": "--add-dir", "claude-opus": "--add-dir"}
+
+
 class TemplateEngine:
     """One command-template engine."""
 
@@ -447,8 +451,8 @@ class TemplateEngine:
 
     def with_read_dirs(self, folders):
         """This engine for calls that may also read ``folders`` (#204), or
-        None when its CLI has no option for that (``read_dir_flag``)."""
-        if not self.spec.get("read_dir_flag"):
+        None when its CLI has no option for that."""
+        if self.name not in READ_DIR_FLAGS:
             return None
         wider = copy.copy(self)
         wider.read_dirs = tuple(str(folder) for folder in folders)
@@ -575,7 +579,7 @@ class TemplateEngine:
             argv.extend(["--output-format", "json"])
         if not none_mode:
             for folder in self.read_dirs:
-                argv.extend([self.spec["read_dir_flag"], folder])
+                argv.extend([READ_DIR_FLAGS[self.name], folder])
 
         if stdin_template is not None:
             stdin_text = render(stdin_template)

@@ -3,14 +3,15 @@
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from radarhound import config as config_mod
-from radarhound import output as output_mod
 from radarhound.budget import Budget
 from radarhound.engines import template as template_mod
 from radarhound.engines.fake import FakeEngine
@@ -27,6 +28,11 @@ class ReadDirsTest(unittest.TestCase):
         (self.repo / ".radarhound").mkdir(parents=True)
         self.server.mkdir()
         (self.server / "api.py").write_text("one\ntwo\n", encoding="utf-8")
+        self._git("init", "-q")
+
+    def _git(self, *args):
+        subprocess.run(["git", *args], cwd=self.repo, check=True,
+                       capture_output=True)
 
     def _load(self, *entries):
         """The loaded ``read_dirs`` and what the loader printed."""
@@ -45,12 +51,58 @@ class ReadDirsTest(unittest.TestCase):
     def test_a_folder_that_cannot_be_used_is_named_and_left_out(self):
         for entry, why in (("../gone", "is not a folder"),
                            ("../server/api.py", "is not a folder"),
+                           ("", "is not a folder"),
                            ("..", "holds this repository"),
                            (".", "holds this repository"),
-                           ("~", "holds your home folder")):
+                           ("~", "holds your home folder"),
+                           (tempfile.gettempdir(),
+                            "holds the snapshots of other reviews")):
             folders, err = self._load(entry, "../server")
             self.assertEqual(folders, [str(self.server)], entry)
             self.assertIn("read_dirs: '%s' %s; left out" % (entry, why), err)
+
+    def test_a_folder_on_another_drive_can_be_used(self):
+        with mock.patch.object(config_mod.os.path, "commonpath",
+                               side_effect=ValueError("two drives")):
+            self.assertEqual(self._load("../server"),
+                             ([str(self.server)], ""))
+
+    def test_a_folder_in_the_repository_needs_files_that_git_ignores(self):
+        for name in ("vendor", "packages"):
+            (self.repo / name).mkdir()
+            (self.repo / name / "a.py").write_text("x\n", encoding="utf-8")
+        self._git("add", "vendor")
+        folders, err = self._load("vendor", "packages")
+        self.assertEqual(folders, [str(self.repo / "packages")])
+        self.assertIn("'vendor' holds files of this repository", err)
+
+    def test_a_config_file_that_git_has_names_no_folder(self):
+        self.assertEqual(self._load("../server")[0], [str(self.server)])
+        self._git("add", "-f", ".radarhound/config.toml")
+        folders, err = self._load("../server")
+        self.assertEqual(folders, [])
+        self.assertIn("read_dirs is not used: it counts only in a config "
+                      "file that git does not have", err)
+        self._git("mv", ".radarhound/config.toml", ".radarhound/Config.toml")
+        self.assertEqual(self._load("../server")[0], [])
+
+    def test_without_an_answer_from_git_no_folder_is_used(self):
+        with mock.patch.object(config_mod.gitutil, "run",
+                               side_effect=config_mod.gitutil.GitError("no")):
+            self.assertEqual(self._load("../server")[0], [])
+            self.assertEqual(self._load(), ([], ""))
+
+    def test_a_config_file_cannot_give_an_engine_the_option(self):
+        path = self.repo / ".radarhound" / "config.toml"
+        path.write_text('[engines.codex]\nread_dir_flag = "--add-dir"\n',
+                        encoding="utf-8")
+        config_mod._WARNED.clear()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            spec = config_mod.load(self.repo).engines["codex"]
+        self.assertNotIn("read_dir_flag", spec)
+        self.assertIn("unknown config key 'engines.codex.read_dir_flag'",
+                      err.getvalue())
 
     def _argv(self, name, tools, folders):
         engine = template_mod.TemplateEngine(
@@ -70,9 +122,11 @@ class ReadDirsTest(unittest.TestCase):
                          self._argv("claude", "none", []))
         self.assertIsNone(self._argv("codex", "readonly", ["/a"]))
 
-    def _verify(self, evidence, wide=True):
+    def _verify(self, evidence, wide=True, read_dirs=None, **answer):
         """Verify one finding that the engine refutes with ``evidence``:
         ``(kept, refuted, the task, the folders the engine got)``."""
+        if read_dirs is None:
+            read_dirs = [str(self.server)]
         given = []
 
         class Engine(FakeEngine):
@@ -83,7 +137,7 @@ class ReadDirsTest(unittest.TestCase):
 
         engine = Engine({"*": json.dumps({
             "index": 0, "verdict": "REFUTED", "why": "the server checks it",
-            "evidence": [evidence]})})
+            "evidence": [evidence], **answer})})
         tree = self.top / "tree"
         tree.mkdir(exist_ok=True)
         self.err = io.StringIO()
@@ -91,7 +145,7 @@ class ReadDirsTest(unittest.TestCase):
             kept, refuted, _calls = verify_mod.run_verify(
                 [{"file": "a.py", "line_start": 1, "title": "No check"}], 2,
                 engine, "fake",
-                SimpleNamespace(parallel=1, read_dirs=[str(self.server)]),
+                SimpleNamespace(parallel=1, read_dirs=read_dirs),
                 tree, Budget(5, 5), self.top / "calls.jsonl", "r1")
         return kept, refuted, engine.calls[0], given
 
@@ -113,10 +167,17 @@ class ReadDirsTest(unittest.TestCase):
         self.assertIn("read_dirs is not used: the verify engine 'fake' has "
                       "no option for more folders", self.err.getvalue())
 
-    def test_the_note_on_unread_source_names_the_key(self):
-        note = output_mod.source_unread_run_note(
-            [{"title": "t", "file": "a.go", "source_unread": True}])
-        self.assertIn("The config key read_dirs names folders", note)
+    def test_the_key_is_named_only_where_it_can_help(self):
+        hint = "the config key read_dirs can name folders"
+        unread = {"verdict": "CONFIRMED",
+                  "why": "I could not read the dependency"}
+        for wide, read_dirs, shown in ((True, [], True), (False, [], False),
+                                       (True, [str(self.server)], False)):
+            kept = self._verify("a.py:1", wide, read_dirs, **unread)[0]
+            self.assertTrue(kept[0]["source_unread"])
+            self.assertEqual(hint in self.err.getvalue(), shown)
+        self._verify("a.py:1", True, [], verdict="CONFIRMED", why="yes")
+        self.assertNotIn(hint, self.err.getvalue())
 
 
 if __name__ == "__main__":
