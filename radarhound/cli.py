@@ -122,6 +122,10 @@ def build_parser():
     review.add_argument("--wait", action="store_true", help="when another review is running in this repo, wait for it to end instead of exiting 3")
     review.add_argument("--force", action="store_true",
                         help="review a scope of more files than max_scope_files")
+    sub.add_parser(
+        "ci", usage="rh ci [options of rh review]",
+        help="in a GitHub Actions job: review the pull request that started "
+             "it and post the review")
     running = sub.add_parser(
         "running",
         help="list radarhound reviews and distillations running on this "
@@ -435,7 +439,14 @@ def main(argv=None):
 
 
 def _main(argv):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args, rest = parser.parse_known_args(argv)
+    if args.cmd == "ci":
+        from .ci import run as run_ci
+
+        return run_ci(rest)
+    if rest:
+        parser.error("unrecognized arguments: %s" % " ".join(rest))
     memory_dir = getattr(args, "memory_dir", None)
     if memory_dir == ".radarhound/memory":
         pass

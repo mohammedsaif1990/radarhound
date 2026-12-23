@@ -1,0 +1,69 @@
+name: Radarhound review
+description: Reviews a pull request with your own coding agent and posts one comment
+author: Mohammedsaif Kordia
+branding:
+  icon: search
+  color: orange
+
+inputs:
+  engine-package:
+    description: The npm package of the engine's command line; empty when the runner has it already
+    default: "@anthropic-ai/claude-code"
+  args:
+    description: Options for rh review, separated by spaces
+    default: --scope latest
+  github-token:
+    description: The token that reads the pull request and writes the comment
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.13"
+        update-environment: false
+    # What the next push needs to be reviewed on its own. Not the config:
+    # it belongs to the repository.
+    - uses: actions/cache/restore@v6
+      with:
+        path: |
+          .radarhound/state.json
+          .radarhound/canary.json
+          .radarhound/post-pending.json
+          .radarhound/findings.jsonl
+          .radarhound/reviews
+        key: radarhound-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: radarhound-${{ github.event.pull_request.number }}-
+    - name: Install Radarhound
+      shell: bash
+      env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        ENGINE_PACKAGE: ${{ inputs.engine-package }}
+      run: |
+        "$PYTHON" -m venv "$RUNNER_TEMP/radarhound"
+        "$RUNNER_TEMP/radarhound/bin/python" -m pip install --quiet "$GITHUB_ACTION_PATH"
+        if [ -n "$ENGINE_PACKAGE" ]; then
+          npm install --global --prefix "$RUNNER_TEMP/radarhound" "$ENGINE_PACKAGE"
+        fi
+    - name: Review the pull request
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REVIEW_ARGS: ${{ inputs.args }}
+      run: |
+        set -f
+        PATH="$RUNNER_TEMP/radarhound/bin:$PATH"
+        rh ci $REVIEW_ARGS
+    # Also after a review that ended with an error: its state is needed.
+    - uses: actions/cache/save@v6
+      if: ${{ !cancelled() }}
+      with:
+        path: |
+          .radarhound/state.json
+          .radarhound/canary.json
+          .radarhound/post-pending.json
+          .radarhound/findings.jsonl
+          .radarhound/reviews
+        key: radarhound-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
