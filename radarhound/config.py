@@ -330,7 +330,7 @@ review_test_only = true         # review a range that changes only test files (l
 chunk_diff_lines = 1200         # max diff lines per chunk
 parallel = 3                    # parallel engine calls per review
 max_calls_per_review = 40       # engine call budget per review
-max_scope_files = 500           # refuse a review of more files than this unless --force (0 = off)
+max_scope_files = 500           # refuse a review of more files with changed lines than this unless --force; binary files do not count (0 = off)
 max_minutes = 30                # wall-clock budget per review in minutes
 calls_per_file = 4              # extra engine calls per changed file (0 = off)
 max_calls_ceiling = 1500        # hard cap for the scaled call budget

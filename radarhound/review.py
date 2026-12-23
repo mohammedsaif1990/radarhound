@@ -4037,16 +4037,29 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     # to an old merge base) is refused before the first engine call, not
     # priced after the run. It comes after the saved-review lookup above,
     # which costs nothing and must still answer for a large range.
+    # A file with no changed lines (a binary file, a pure rename) gives the
+    # engines nothing to read, so it does not count (#364).
     _scope_limit = int(getattr(cfg, "max_scope_files", 0) or 0)
-    if (_scope_limit > 0 and len(scope.files) > _scope_limit
+    _sized = [item for item in scope.files if item.added or item.deleted]
+    if (_scope_limit > 0 and len(_sized) > _scope_limit
             and not force and not dry_run):
+        _removed = sum(1 for item in _sized if item.status == "D")
+        _unread = len(scope.files) - len(_sized)
+        _parts = []
+        if _removed:
+            _parts.append("%d of them deleted" % _removed)
+        if _unread:
+            _parts.append("%d more, binary or only renamed, not counted"
+                          % _unread)
+        _detail = " (%s)" % "; ".join(_parts) if _parts else ""
         _narrow = ("narrow it (--base <ref>), "
                    if mr is None and pr is None else "")
-        _fail("the scope holds %d files, more than max_scope_files (%d), "
+        _fail("the scope holds %d files with changed lines%s, more than "
+              "max_scope_files (%d), "
               "so it would cost far more than a normal review; %sraise "
               "max_scope_files in the config, or pass --force to review "
               "it anyway"
-              % (len(scope.files), _scope_limit, _narrow), code=2)
+              % (len(_sized), _detail, _scope_limit, _narrow), code=2)
 
     try:
         _pre_existing_on = config_mod.effective_pre_existing_on(
