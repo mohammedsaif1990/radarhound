@@ -69,10 +69,55 @@ class RerunCommandTest(unittest.TestCase):
 
     def test_a_value_is_quoted_for_every_shell(self):
         for value, word in (("feat/x", "feat/x"), ("HEAD~1", '"HEAD~1"'),
-                            ("two  words", '"two words"'), ("", '""'),
+                            ("two  words", '"two  words"'), ("", '""'),
+                            ("one\r\n\ntwo", '"one two"'),
+                            ("a,b", '"a,b"'), ("@me", '"@me"'),
+                            ("me@x", "me@x"), ("100% ok", '"100% ok"'),
                             ("cost $5", "'cost $5'"),
+                            ("C:\\my notes", '"C:\\my notes"'),
+                            ("\\\\host\\a b", "'\\\\host\\a b'"),
                             ("C:\\my notes\\", "'C:\\my notes\\'")):
             self.assertEqual(review_mod._quote_arg(value), word)
+
+
+class FinishCommandTest(unittest.TestCase):
+    OPEN = {"status": "incomplete", "hunt_mode": "questions",
+            "incremental": False,
+            "questions": [{"kept": True, "rank": 1, "probe_status": "ok"},
+                          {"kept": True, "rank": 2,
+                           "probe_status": "skipped"}]}
+
+    def _command(self, flags, **changes):
+        return review_mod._finish_command(dict(self.OPEN, **changes), flags)
+
+    def test_open_questions_are_resumed(self):
+        self.assertEqual(self._command(
+            {"pr": 12, "full": True, "again": True, "resume": False,
+             "pre_existing": "off", "no_fetch": True}),
+            "rh review --pr 12 --resume --no-fetch")
+
+    def test_a_flag_that_resume_refuses_keeps_the_command(self):
+        for name in ("base", "head", "branch", "scope"):
+            with self.subTest(flag=name):
+                self.assertEqual(self._command({name: "x", "full": True}),
+                                 "rh review --%s x --full" % name)
+
+    def test_a_review_that_resume_refuses_keeps_the_command(self):
+        for changes in ({"status": "reviewed"}, {"hunt_mode": "sweep"},
+                        {"questions": []}, {"hunt_skipped": [1]},
+                        {"hunt_failures": [{"chunk": 1}]},
+                        {"verify_failures": [{"batch": 1}]}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self._command({"again": True}, **changes),
+                                 "rh review --again")
+
+    def test_a_resume_that_cannot_go_on_starts_over(self):
+        failed = {"verify_failures": [{"batch": 1}]}
+        self.assertEqual(self._command({"pr": 12, "resume": True}, **failed),
+                         "rh review --pr 12 --full")
+        self.assertEqual(
+            self._command({"resume": True}, incremental=True, **failed),
+            "rh review")
 
 
 class RerunLineTest(unittest.TestCase):
@@ -89,6 +134,9 @@ class RerunLineTest(unittest.TestCase):
         self.assertEqual(
             output_mod.rerun_line(dict(self.RECORD, command="rh 'a`b'")),
             "> Run it again with: ``rh 'a`b'``")
+        self.assertEqual(
+            output_mod.rerun_line(dict(self.RECORD, command="rh 'a``b'")),
+            "> Run it again with: ```rh 'a``b'```")
 
     def test_the_command_line_prints_it(self):
         _, err = _cli(["review"], dict(
@@ -125,11 +173,12 @@ class ReportCommandTest(unittest.TestCase):
         return repo
 
     def _review(self, repo, answer="", **flags):
-        """Review with one canned answer; "" makes every call fail."""
+        """Review with one canned answer, or with a function that gives
+        each call's answer; "" makes a call fail."""
+        engine = FakeEngine(answer if callable(answer) else {"*": answer})
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             info = review_mod.run_review(
-                repo=repo, engines={"fake": FakeEngine({"*": answer})},
-                **flags)
+                repo=repo, engines={"fake": engine}, **flags)
         return info, Path(info["md"]).read_text(encoding="utf-8")
 
     def test_the_printed_command_gives_the_same_flags(self):
@@ -160,6 +209,41 @@ class ReportCommandTest(unittest.TestCase):
             self._repo(), answer='{"done": true, "files_read": 1}')
         self.assertEqual(info["status"], "reviewed")
         self.assertNotIn("Run it again with", text)
+
+    def test_the_printed_resume_asks_only_the_open_question(self):
+        question = json.dumps({"q": "it prints", "file": "code.py",
+                               "line": 1, "risk": 5, "lens": "state",
+                               "look_at": []})
+        checked = json.dumps({"no_defect": True, "why": "guarded",
+                              "evidence": ["code.py:1"]})
+        for flags in ({}, {"full": True, "again": True}):
+            with self.subTest(flags=flags):
+                repo = self._repo()
+                (repo / ".radarhound" / "config.toml").write_text(
+                    'hunt_engines = ["fake"]\nverify_engine = "fake"\n'
+                    'ask_engine = "fake"\nhunt_mode = "questions"\n'
+                    'triage_engine = ""\n', encoding="utf-8")
+                asked, probe = [], [""]
+
+                def answer(task, *_):
+                    if "lines plus the last one" not in task:
+                        return probe[0]
+                    asked.append(task)
+                    return question + '\n{"done": true}'
+
+                info, text = self._review(repo, answer=answer, **flags)
+                self.assertEqual(info["status"], "incomplete")
+                self.assertEqual(info["command"], "rh review --resume")
+                self.assertIn(
+                    "\n> Run it again with: `rh review --resume`\n", text)
+                probe[0] = checked + '\n{"done": true, "files_read": 1}'
+                again, _ = _cli(shlex.split(info["command"])[1:],
+                                {"status": "reviewed"})
+                done, _ = self._review(repo, answer=answer, **{
+                    key: value for key, value in again.items() if value})
+                self.assertEqual(done["status"], "reviewed")
+                self.assertEqual(done["resumed_from"], info["id"])
+                self.assertEqual(len(asked), 1)
 
     def test_a_resumed_review_names_the_resume(self):
         repo = self._repo()

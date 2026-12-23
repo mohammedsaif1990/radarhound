@@ -963,7 +963,8 @@ def rerun_line(record):
     command = str((record or {}).get("command") or "")
     if not command or incomplete_summary(record) is None:
         return None
-    fence = "``" if "`" in command else "`"
+    runs = re.findall("`+", command)
+    fence = "`" * (1 + max(map(len, runs), default=0))
     return "> Run it again with: %s%s%s" % (fence, command, fence)
 
 
