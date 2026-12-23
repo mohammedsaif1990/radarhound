@@ -19,7 +19,7 @@ is the text of a changed file (``readFileSync`` and its relatives).
 
 from __future__ import annotations
 
-import os
+import posixpath
 import re
 
 #: Set to a note string when the candidate-file cap stops the scan,
@@ -37,8 +37,14 @@ _JS_STRING = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
 _JS_PIN_RE = re.compile(
     r"\.(includes?|toContain|contain)\(\s*" + _JS_STRING + r"\s*,?\s*\)",
     re.S)
-#: What is no code: a template may go over several lines.
-_JS_NO_CODE_RE = re.compile(_JS_STRING + r"|//[^\n]*|/\*.*?\*/", re.S)
+#: The inside of a regular expression; a slash in brackets does not end it.
+_JS_REGEX_BODY = r"(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+"
+#: What is no code: a template may go over several lines, and a slash
+#: after one of these characters opens a regular expression (28, 5b and
+#: 7b are the three opening brackets).
+_JS_NO_CODE_RE = re.compile(
+    _JS_STRING + r"|//[^\n]*|/\*.*?\*/"
+    r"|(?<=[\x28\x5b\x7b,=:!&|?;\n])[ \t]*/(?![/*])" + _JS_REGEX_BODY + "/", re.S)
 #: A call that gives the text of a file, at the start of an expression. A
 #: read from another object than ``fs`` (an archive, a file system in
 #: memory) is none.
@@ -49,8 +55,13 @@ _JS_READ_RE = re.compile(
 #: assignment, a loop, a pattern, a parameter.
 _JS_REBOUND = (
     r"(?<![\w$.])%(name)s(?:\s*(?:\+|&&|\|\||\?\?)?=(?!=)|\s+(?:of|in)\b)"
-    r"|[{\[](?:[^{}\[\]=]*[^{}\[\]=\w$.])?%(name)s\b[^{}\[\]=]*[}\]]\s*=(?!=)"
+    r"|(?:\{|(?<![\w$)\]])\[)(?:[^{}\[\]=]*[^{}\[\]=\w$.])?%(name)s\b[^{}\[\]=]*[}\]]\s*=(?!=)"
     r"|\((?:[^()]*[^()\w$.])?%(name)s\b[^()]*\)\s*(?::[^=;{}()]*)?(?:=>|\{)")
+#: A condition, which looks like the parameters of a function.
+_JS_CONDITION_RE = re.compile(r"\b(?:if|while|switch)\s*\(")
+#: What may stand before the first string of a path.
+_JS_PATH_CALLS = (r"\s*(?:(?:[\w$]+\.)*(?:join|resolve|fileURLToPath|new\s+URL)"
+                    r"\(\s*)*")
 
 _UNESCAPES = {
     '"': '"',
@@ -94,7 +105,9 @@ def _js_unescape(raw):
         number = match[1] or match[2] or match[3]
         return (chr(int(number, 16)) if number
                 else _JS_UNESCAPES.get(match[4], match[4]))
-    return _JS_ESCAPE_RE.sub(char, raw)
+    # Two escapes can stand for one character.
+    return _JS_ESCAPE_RE.sub(char, raw).encode(
+        "utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def _has_unescaped_dollar(raw):
@@ -133,11 +146,13 @@ def _names_file(test, text, path):
 
 
 def _js_file_read(subject, text, code, pos):
-    """The end of the path of the file whose text ``subject`` is at
-    ``pos``, as far as the test spells it out, or "".
+    """The file whose text ``subject`` is at ``pos``: ``(start, path)``,
+    or None. ``start`` is "test" for a path from the folder of the test
+    file, "run" for one from the folder that the tests run in, and "" when
+    a variable holds the folders before ``path``.
 
     ``subject`` is a read call, or a variable declared as one. A text that
-    is cut or changed after the read gives "", and so does a variable that
+    is cut or changed after the read gives None, and so does a variable that
     may have another value at ``pos``. ``code`` is ``_only_code(text)``.
     """
     if _IDENT_RE.match(subject):
@@ -145,9 +160,10 @@ def _js_file_read(subject, text, code, pos):
         starts = [match.end() for match in re.finditer(
             r"\b(?:const|let|var)\s+%s\s*(?::\s*\w+\s*)?=(?!=)" % subject,
             code[:pos]) if not 0 <= _bracket(code, match.end(), 1) < pos]
-        if not starts or re.search(_JS_REBOUND % {"name": subject},
-                                   code[starts[-1]:pos]):
-            return ""
+        if not starts or re.search(
+                _JS_REBOUND % {"name": subject},
+                _JS_CONDITION_RE.sub(" ", code[starts[-1]:pos])):
+            return None
         text, code = text[starts[-1]:], code[starts[-1]:]
     else:
         text, code = subject, _only_code(subject, True)
@@ -156,35 +172,56 @@ def _js_file_read(subject, text, code, pos):
     if end < 0 or re.match(
             r"(?:\s*\.\s*toString\([^()]*\))*\s*(?!\.\s*toString\()[.?\[(+]",
             code[end + 1:]):
-        return ""
-    parts = [literal[1:-1] for literal
-             in re.findall(_JS_STRING, text[read.end():end])]
-    while parts and "." not in _basename(parts[-1]):
-        parts.pop()  # the encoding
-    folders = []
-    for part in "/".join(parts).split("/"):
-        if "${" in part:
-            folders = []
-        elif part == "..":
-            folders = folders[:-1]
-        elif part not in ("", "."):
-            folders.append(part)
-    return "/".join(folders)
-
-
-def _js_path(end, test, paths):
-    """Which of ``paths`` the test file ``test`` means by the path ``end``:
-    the one next to it, that is with the most folders in common. None when
-    two are equally near."""
-    def near(path):
-        return (len(os.path.commonprefix(
-            [test.split("/")[:-1], path.split("/")])), path == end)
-
-    fits = sorted((path for path in paths if end
-                   and ("/" + path).endswith("/" + end)), key=near)
-    if not fits or (len(fits) > 1 and near(fits[-1]) == near(fits[-2])):
         return None
-    return fits[-1]
+    text, code = text[read.end():end], code[read.end():end]
+    parts = [match for match in _JS_NO_CODE_RE.finditer(text) if match[1]]
+    while parts and "." not in _basename(parts[-1][1][1:-1]):
+        parts.pop()  # the encoding
+    if not parts:
+        return None
+    lead = code[:parts[0].start()]
+    start = ""
+    of_test = r"(?:__dirname|import\.meta\.dirname)\s*,\s*|(?<=URL.)"
+    if re.fullmatch(_JS_PATH_CALLS + "(?:" + of_test + ")", lead) and (
+            "URL(" not in lead or "import.meta.url" in code):
+        start = "test"
+    elif re.fullmatch(_JS_PATH_CALLS + r"(?:process\.cwd\(\)\s*,\s*)?", lead):
+        start = "run"
+    path = ""
+    for number, part in enumerate(parts):
+        if number:
+            gap = code[parts[number - 1].end():part.start()].strip()
+            if gap[:1] != "," or gap[-1:] != ",":
+                return None
+            if gap != ",":  # a folder in a variable
+                start = path = ""
+        path += "/" + part[1][1:-1]
+    if start == "run" and path.startswith("/${__dirname}/"):
+        start, path = "test", path[len("/${__dirname}"):]
+    if "${" in path:
+        start, path = "", re.sub(r".*\$\{[^/]*", "", path, flags=re.S)
+    return start, posixpath.normpath(path.lstrip("/"))
+
+
+def _js_path(read, test, paths):
+    """Which of ``paths`` the test file ``test`` reads, or None; ``read``
+    is what ``_js_file_read`` gives. A path from the folder of the test is
+    exact. Of any other only the end is sure, so just one file may end with
+    it, or just one that lies next to or above the test when the path is
+    from the folder that the tests run in."""
+    if read is None:
+        return None
+    start, path = read
+    if start == "test":
+        fits = [posixpath.normpath(posixpath.join(
+            posixpath.dirname(test), path))]
+    else:
+        end = "/" + re.sub(r"^(?:\.\./)+", "", path)
+        fits = [item for item in paths if ("/" + item).endswith(end)]
+        if start == "run" and len(fits) > 1:
+            fits = [item for item in fits
+                    if test.startswith(item[:len(item) - len(end) + 1])]
+    return fits[0] if len(fits) == 1 and fits[0] in paths else None
 
 
 def _pin_lines(text, js):

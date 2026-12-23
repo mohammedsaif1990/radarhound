@@ -17,14 +17,16 @@ class JsPinTest(unittest.TestCase):
 
         The change replaces GONE by NEW in public/app.js.
         """
-        files = {"public/app.js": "import { GONE } from './x.js';\n",
+        files = {"public/app.js": "import { GONE } from './x.js';\n"
+                                  "// GONE \U0001f600\n",
                  "public/other.js": "// GONE\n"}
         for number, text in enumerate(tests):
             files[name.replace("app", "app%03d" % number)] = text
         repo, base = _make_repo(files)
         self.addCleanup(shutil.rmtree, str(repo), True)
         head = _change(repo, {
-            "public/app.js": "import { NEW } from './x.js';\n"})
+            "public/app.js": "import { NEW } from './x.js';\n"
+                             "// NEW \U0001f600\n"})
         return [(int(finding["file"].split("app")[1][:3]),
                  finding["line_start"],
                  "expects contains" in finding["title"])
@@ -73,11 +75,15 @@ class JsPinTest(unittest.TestCase):
             "let src: string = readFileSync(`${DIR}/app.js`).toString();\n",
             "const src = readFileSync(\n  join(DIR, 'app.js'),\n  'utf8',\n"
             ");\n",
-            "const src = fs.promises.readFile('app.js').toString('utf8')"
+            "const src = await fs.promises.readFile('app.js', 'utf8');\n",
+            "const src = readFileSync('app.js').toString('utf8')"
             ".toString();\n",
             'const src = "";\n' + READ,
             '{ const src = render(); }\n' + READ,
-            READ + 'if (src === other.src) same(src, { src });\n')
+            READ + 'if (src === other.src) same(src, { src });\n',
+            READ + 'if (!src) {\n  fail();\n}\n',
+            READ + 'while (src.length) { stop(); }\n',
+            READ + 'seen[src] = 1;\n')
         others = (
             'import { src } from "../public/app.js";\n',
             'const src = require("../public/app.js").text;\n',
@@ -110,27 +116,50 @@ class JsPinTest(unittest.TestCase):
             list(range(len(reads))) + [len(tests) - 1])
 
     def test_the_path_tells_files_of_one_name_apart(self):
-        files = {"packages/a/src/index.ts": "GONE", "src/index.ts": "GONE",
-                 "packages/b/src/index.ts": "GONE"}
-        for name, read in (
-                ("packages/a/tests/near.test.ts", "'../src/index.ts'"),
-                ("packages/b/tests/other.test.ts", "'../src/index.ts'"),
-                ("tests/full.test.ts", "'packages', 'a', 'src/index.ts'"),
-                ("tests/full_other.test.ts", "'packages/b/src/index.ts'"),
-                ("tests/root.test.ts", "'src/index.ts'"),
-                ("tests/unclear.test.ts", "'index.ts'"),
-                ("tests/variable.test.ts", "`packages/${name}/index.ts`")):
-            files[name] = (
-                "const src = readFileSync(join(DIR, %s), 'utf8');\n"
-                "assert.ok(src.includes('GONE'));\n" % read)
+        index = "packages/a/src/index.ts"
+        changed = [index, "packages/a/main.ts", "packages/a/lib/only.ts"]
+        files = dict.fromkeys(changed + [
+            "src/index.ts", "packages/b/src/index.ts", "packages/b/main.ts",
+            "public/index.js", "lib/index.js"], "GONE")
+        near = "packages/a/tests/%s.test.ts"
+        found = {
+            near % "dirname": "join(__dirname, '..', 'src', 'index.ts')",
+            near % "url": "new URL('../src/index.ts', import.meta.url)",
+            near % "template": "`${__dirname}/../src/index.ts`",
+            near % "run": "'main.ts'",
+            "tests/full.test.ts": "join(DIR, 'packages', 'a/src/index.ts')",
+            "tests/run_root.test.ts": "'packages/a/src/index.ts'",
+            "tests/one.test.ts": "join(DIR, 'packages', name, 'lib/only.ts')"}
+        not_found = {
+            near % "above": "join(__dirname, '../../../src/index.ts')",
+            near % "none": "join(__dirname, 'main.ts')",
+            near % "variable": "join(DIR, 'src/index.ts')",
+            "packages/b/tests/b.test.ts": "join(__dirname, '../main.ts')",
+            "packages/b/tests/run.test.ts": "'main.ts'",
+            "tests/root.test.ts": "'src/index.ts'",
+            "tests/unclear.test.ts": "'main.ts'",
+            "tests/template.test.ts": "`packages/${name}/main.ts`",
+            "tests/either.test.ts": "old ? 'x.ts' : 'lib/only.ts'"}
+        for name, read in {**found, **not_found}.items():
+            files[name] = ("const src = readFileSync(%s, 'utf8');\n"
+                           "assert.ok(src.includes('GONE'));\n" % read)
         repo, base = _make_repo(files)
         self.addCleanup(shutil.rmtree, str(repo), True)
-        head = _change(repo, {"packages/a/src/index.ts": "NEW"})
+        head = _change(repo, dict.fromkeys(changed, "NEW"))
         self.assertEqual(
-            [finding["file"] for finding in structure_mod.stale_text_pins(
-                repo, _scope(base, head, "packages/a/src/index.ts"),
-                _cfg())],
-            ["packages/a/tests/near.test.ts", "tests/full.test.ts"])
+            sorted(finding["file"] for finding in
+                   structure_mod.stale_text_pins(
+                       repo, _scope(base, head, *changed), _cfg())),
+            sorted(found))
+
+    def test_a_quote_in_a_regular_expression_opens_no_string(self):
+        clean = "const clean = (s) => s.replace(/[/`]/g, '');\n"
+        self.assertEqual(
+            [number for number, _line, _wanted in self._found(
+                clean + READ + "assert.ok(src.includes('GONE'));\n"
+                "const sample = `x`;\n",
+                "// `\nconst half = (a) / 2;\n" + READ
+                + "assert.ok(src.includes('GONE'));\n")], [0, 1])
 
     def test_a_template_over_several_lines_is_no_code(self):
         sample = "const sample = `\n%sassert.ok(src.includes('GONE'));\n`;\n"
@@ -141,11 +170,12 @@ class JsPinTest(unittest.TestCase):
             [(2, 5, True)])
 
     def test_reads_the_escapes_of_javascript(self):
+        pair = "'GONE ~uD83D~uDE00'".replace("~", "\\")
         tests = [READ + "assert.ok(src.includes(%s));\n" % text
                  for text in (r"'\x47ONE'", r"'\u0047ONE'", r"'\u{47}ONE'",
-                              r"'GONE } from \'.\/x.js'", "'GO\\\nNE'")]
+                              r"'GONE } from \'.\/x.js'", "'GO\\\nNE'", pair)]
         self.assertEqual([number for number, _line, _wanted
-                          in self._found(*tests)], list(range(5)))
+                          in self._found(*tests)], list(range(6)))
 
     def test_other_tests_do_not_use_up_the_limit(self):
         repo, base = _make_repo({
