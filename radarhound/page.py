@@ -367,8 +367,10 @@ def build_page(root, limit=30) -> str:
 
 
 def _cut(text, width):
-    """Return ``text`` on one line, cut to ``width`` characters."""
-    text = " ".join(str(text).split())
+    """Return ``text`` on one line, cut to ``width`` characters. A control
+    character, such as the start of a terminal escape, becomes a space."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(text))
+    text = " ".join(text.split())
     return text if len(text) <= width else text[:width - 3] + "..."
 
 

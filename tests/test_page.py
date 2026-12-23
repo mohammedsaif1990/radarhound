@@ -232,6 +232,27 @@ class SummaryTest(unittest.TestCase):
         self.assertTrue(globs[0].endswith("..."))
         self.assertLess(len(globs[0]), 80)
 
+    def test_control_characters_do_not_reach_the_terminal(self):
+        _write_review(self.tmp, "2026-01-01t00", _payload(
+            "\x1b[2Jr1", status="\x1b[31mreviewed\x9b\x07"))
+        self.assertIn(
+            "  [2Jr1  [31mreviewed, 1 files, 1.0 min, "
+            "Critical 0, Major 0, Minor 0", self._page())
+
+    def test_print_writes_the_html_without_the_summary(self):
+        _write_review(self.tmp, "2026-01-01t00", _payload("r1"))
+        lines = self._page("--print")
+        self.assertIn("</html>", lines)
+        self.assertFalse([line for line in lines if line.startswith(
+            ("options: ", "recent runs"))])
+
+    def test_a_limit_of_zero_or_less_lists_no_run(self):
+        _write_review(self.tmp, "2026-01-01t00", _payload("r1"))
+        for limit in ("0", "-1"):
+            with self.subTest(limit=limit):
+                self.assertIn(
+                    "recent runs: none", self._page("--limit=" + limit))
+
 
 class RefreshTest(unittest.TestCase):
     def setUp(self):
