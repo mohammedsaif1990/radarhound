@@ -108,6 +108,15 @@ _ERROR_ANSWER = re.compile(
     r"|\{.*\"error\"", re.IGNORECASE)
 
 
+#: The exit code Windows gives a process that found no memory. A start that
+#: the system refuses for the same reason gets it on every platform (#21).
+NO_MEMORY_RC = 0xC0000017
+#: Windows ends a process that cannot start with one of these: no memory,
+#: the commit limit, a library that failed to load (seen when memory is out).
+_NO_START_CODES = (NO_MEMORY_RC, 0xC000012D, 0xC0000142)
+NO_START = "cannot start: out of memory"
+
+
 def _network_failure(line, answer=""):
     """True when the engine's last stderr line, or a one-line answer,
     names a DNS or connection error, which no retry inside the run can
@@ -129,7 +138,8 @@ def _network_failure(line, answer=""):
 
 def failure_reason(result, rc=None, answer=None):
     """One short line on why an engine call failed, or None when it did
-    not: "timed out", "exit 2: <last stderr line>" or "empty answer".
+    not: "timed out", "exit 2: <last stderr line>", "empty answer" or
+    :data:`NO_START`.
 
     ``result`` is the :class:`EngineResult` (or None when the call
     raised); ``rc`` and ``answer`` override its fields. Never raises.
@@ -153,6 +163,8 @@ def failure_reason(result, rc=None, answer=None):
             reason = "timed out"
         elif code is None:
             reason = "no exit code"
+        elif code & 0xFFFFFFFF in _NO_START_CODES:
+            reason = NO_START
         elif code != 0:
             reason = "exit %d" % code
         elif not str(answer).strip():

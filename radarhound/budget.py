@@ -6,6 +6,8 @@ import time
 import math
 import sys
 
+from .engines import NO_START
+
 # #222: a failed call noted this long after a wake, on the monotonic
 # clock, is taken for the sleep's: calls in flight across a sleep fail
 # around the wake, several at once when they run in parallel.
@@ -164,6 +166,7 @@ class Budget:
         self.hit = None
         self.fail_streak = 0
         self.last_failure = None
+        self.no_start = None
         self.net_streak = 0
         self._net_noted_at = None
 
@@ -354,6 +357,9 @@ class Budget:
                         self._net_noted_at = ended
                     return
                 self.fail_streak = self.fail_streak + 1
+                self.no_start = (
+                    NO_START if str(error or "").startswith(NO_START)
+                    else None)
                 if not network:
                     self.net_streak = 0
                     self._net_noted_at = None
@@ -371,6 +377,7 @@ class Budget:
                 self.net_streak = 0
                 self._net_noted_at = None
                 self.last_failure = None
+                self.no_start = None
         except Exception:
             pass
 
@@ -384,6 +391,9 @@ class Budget:
             streak = int(self.fail_streak)
         except (TypeError, ValueError):
             streak = 0
+        if limit > 0 and getattr(self, "no_start", None):
+            # #21: every further call would fail the same way, at once.
+            return "engine %s" % self.no_start
         if limit > 0 and streak >= limit:
             text = "engine failing: %d calls in a row failed" % streak
             if getattr(self, "last_failure", None):

@@ -962,7 +962,9 @@ def incomplete_warning(record):
         tail += (" The computer slept for %s during this review; run the "
                  "review again." % slept)
     n, m, unit, reason, verify_failed = summary
-    if not slept and str(reason or "").startswith("engine failing"):
+    if not slept and str(reason or "").startswith("engine cannot start"):
+        tail += " Free some memory, then run the review again."
+    elif not slept and str(reason or "").startswith("engine failing"):
         if "; last: " in str(reason):
             tail += (" Each failed call is in .radarhound/calls.jsonl "
                      "(with the engine's last error line, when it printed "

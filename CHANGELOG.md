@@ -6,6 +6,12 @@ change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- A review stops at the first engine call whose process cannot start for
+  lack of memory, and says so: "engine cannot start: out of memory". Before,
+  it went on until `engine_fail_streak` calls in a row had failed (#21).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
