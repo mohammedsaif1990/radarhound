@@ -2,14 +2,19 @@
 
 import os
 import shutil
+import stat
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
+from radarhound import canary as canary_mod
+from radarhound import fsutil
 from radarhound import review as review_mod
 from radarhound import tempsweep
 from radarhound.engines import template as template_mod
+from radarhound.engines.fake import FakeEngine
 
 
 def _old(path, days):
@@ -60,6 +65,70 @@ class SweepStaleTest(unittest.TestCase):
     def test_a_missing_base_gives_zero(self):
         gone = os.path.join(self.base, "missing")
         self.assertEqual(tempsweep.sweep_stale(gone), 0)
+
+
+class ReadOnlyFilesTest(unittest.TestCase):
+    """Git writes its objects read-only; Windows will not delete those."""
+
+    def setUp(self):
+        self.base = tempfile.mkdtemp(prefix="rh-test-ro-")
+        self.addCleanup(fsutil.remove_tree, self.base)
+
+    def _make(self, name):
+        path = os.path.join(self.base, name)
+        os.makedirs(os.path.join(path, "objects"))
+        held = os.path.join(path, "objects", "blob")
+        with open(held, "w") as handle:
+            handle.write("x")
+        os.chmod(held, stat.S_IREAD)
+        _old(path, 2)
+        return path
+
+    def test_remove_tree_removes_a_folder_with_a_read_only_file(self):
+        path = self._make("repo")
+        self.assertTrue(fsutil.remove_tree(path))
+        self.assertFalse(os.path.exists(path))
+
+    def test_remove_tree_of_a_missing_folder_does_not_raise(self):
+        self.assertTrue(fsutil.remove_tree(os.path.join(self.base, "no")))
+
+    def test_remove_tree_says_when_the_folder_stays(self):
+        path = self._make("repo")
+        with mock.patch.object(fsutil.shutil, "rmtree"):
+            self.assertFalse(fsutil.remove_tree(path))
+
+    def test_the_sweep_removes_a_folder_with_a_read_only_file(self):
+        path = self._make("rh-canary-old")
+        self.assertEqual(tempsweep.sweep_stale(self.base), 1)
+        self.assertFalse(os.path.exists(path))
+
+    def test_folders_that_stay_do_not_use_up_the_limit(self):
+        for name in ("rh-canary-1", "rh-canary-2", "rh-env-1"):
+            self._make(name)
+        real = fsutil.remove_tree
+
+        def stuck(path):
+            return "canary" not in path and real(path)
+
+        with mock.patch.object(fsutil, "remove_tree", stuck):
+            self.assertEqual(tempsweep.sweep_stale(self.base, limit=1), 1)
+        self.assertEqual(sorted(os.listdir(self.base)),
+                         ["rh-canary-1", "rh-canary-2"])
+
+    def test_a_canary_leaves_no_folder_behind(self):
+        old = tempfile.tempdir
+        tempfile.tempdir = self.base
+        self.addCleanup(setattr, tempfile, "tempdir", old)
+        root = os.path.join(self.base, "root")
+        os.mkdir(root)
+        engine = FakeEngine(responses=lambda *_args: "nothing")
+        canary_mod.check_engine(engine)
+        with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            canary_mod.run_canary(Path(root), ["fake"],
+                                  engines={"fake": engine})
+        self.assertEqual(
+            [name for name in os.listdir(self.base)
+             if name.startswith("rh-canary-")], [])
 
 
 class SweepIfDueTest(unittest.TestCase):

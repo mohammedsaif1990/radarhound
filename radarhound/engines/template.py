@@ -643,13 +643,15 @@ class TemplateEngine:
         """Run the engine once on ``task`` in ``workdir``; the empty
         folder a call made for the engine is removed when it ends (#366).
         """
+        from .. import fsutil
+
         made = []
         try:
             return self._run_built(task, workdir, tools, model, effort,
                                    task_name, made)
         finally:
             for folder in made:
-                shutil.rmtree(folder, ignore_errors=True)
+                fsutil.remove_tree(folder)
 
     def _run_built(self, task, workdir, tools, model, effort, task_name,
                    made):

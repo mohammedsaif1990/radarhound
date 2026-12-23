@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
 import time
+
+from . import fsutil
 
 # The folders radarhound itself makes in the temporary folder.
 PREFIXES = ("rh-env-", "rh-canary-", "rh-learn-", "rh-doctype-",
@@ -20,7 +21,8 @@ def sweep_stale(base=None, max_age_s=MAX_AGE_S, limit=LIMIT):
     """Remove folders in ``base`` (the temporary folder) that start with a
     prefix radarhound uses and were last changed over ``max_age_s``
     seconds ago, at most ``limit`` of them per call. Returns how many
-    were removed. Never raises; a folder it cannot remove stays.
+    were removed. Never raises; a folder it cannot remove stays and does
+    not count toward ``limit``, so it never keeps the others from going.
     """
     removed = 0
     try:
@@ -29,8 +31,6 @@ def sweep_stale(base=None, max_age_s=MAX_AGE_S, limit=LIMIT):
         found = []
         with os.scandir(base) as entries:
             for entry in entries:
-                if len(found) >= limit:
-                    break
                 if not entry.name.startswith(PREFIXES):
                     continue
                 try:
@@ -42,8 +42,9 @@ def sweep_stale(base=None, max_age_s=MAX_AGE_S, limit=LIMIT):
                     continue
                 found.append(entry.path)
         for path in found:
-            shutil.rmtree(path, ignore_errors=True)
-            if not os.path.exists(path):
+            if removed >= limit:
+                break
+            if fsutil.remove_tree(path):
                 removed += 1
     except OSError:
         pass
