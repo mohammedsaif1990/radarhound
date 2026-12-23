@@ -5,6 +5,7 @@ import json
 import shutil
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 from radarhound import config as config_mod
 from radarhound import output as output_mod
@@ -26,9 +27,9 @@ def _finding(fp, name="f.py", **more):
                  "origin": "introduced"}, **more)
 
 
-def _rounds(now, reviews, store=None):
+def _rounds(now, reviews, store=None, head_sha=None):
     found = variants_mod.rounds_of(now, reviews, store or {},
-                                   config_mod.Config())
+                                   config_mod.Config(), head_sha)
     return [(review_id, [item["fp"] for item in items])
             for review_id, items in found]
 
@@ -42,8 +43,7 @@ class RoundsTest(unittest.TestCase):
             "c": {"findings": [
                 _finding("5", verdict="UNSURE"),
                 _finding("6", origin="pre-existing"),
-                _finding("7", "docs/f.md"), _finding("8"), "no finding",
-                _finding("0", group=1, group_head=False)]},
+                _finding("7", "docs/f.md"), _finding("8"), "no finding"]},
             "d": {"findings": None}}
         self.assertEqual(
             _rounds([_finding("9"), _finding("3")], reviews,
@@ -51,13 +51,38 @@ class RoundsTest(unittest.TestCase):
             [("a", ["1"]), ("b", ["3", "4"]), ("", ["9"])])
         self.assertEqual(_rounds([_finding("3")], reviews), [])
 
-    def test_a_review_that_was_finished_later_is_one_round(self):
+    def test_the_reviews_of_one_commit_are_one_round(self):
+        reviews = {
+            "a": {"findings": [_finding("1")], "head_sha": "c1"},
+            "b": {"findings": [_finding("1"), _finding("2")],
+                  "head_sha": "c1"},
+            "c": {"findings": [_finding("3")], "head_sha": "c2"}}
+        now = [_finding("3"), _finding("4")]
         self.assertEqual(
-            _rounds([_finding("3")], {
-                "a": {"findings": [_finding("1")]},
-                "b": {"findings": [_finding("1"), _finding("2")],
-                      "resumed_from": "a"}}),
-            [("b", ["1", "2"]), ("", ["3"])])
+            _rounds(now, reviews, head_sha="c3"),
+            [("b", ["1", "2"]), ("c", ["3"]), ("", ["4"])])
+        self.assertEqual(
+            _rounds(now, reviews, head_sha="c2"),
+            [("b", ["1", "2"]), ("", ["3", "4"])])
+
+    def test_a_group_counts_once_even_without_its_head(self):
+        def group(head, **more):
+            return [_finding("m1", group=1, group_head=False),
+                    _finding("m2", group=1, group_head=False),
+                    _finding(head, group=1, group_head=True, **more)]
+
+        for findings, store, want in (
+                (group("h"), {}, ["h"]),
+                (group("h", verdict="UNSURE"), {}, ["m1"]),
+                (group("h"), {"h": {"status": "declined"}}, ["m1"])):
+            with self.subTest(want=want, store=store):
+                self.assertEqual(
+                    _rounds(findings, {}, store), [("", want)])
+        # An earlier round had the same defect: the group is not new.
+        self.assertEqual(
+            _rounds(group("h") + [_finding("n", group=2, group_head=True)],
+                    {"a": {"findings": [_finding("h")]}}),
+            [("a", ["h"]), ("", ["n"])])
 
     def test_the_newest_ten_rounds_are_kept(self):
         reviews = {"r%02d" % number: {"findings": [_finding(str(number))]}
@@ -184,6 +209,22 @@ class ReviewTest(unittest.TestCase):
                       "(unparsed)", errors)
         self.assertEqual(len(stored["findings"]), 1)
 
+    def test_a_step_that_fails_leaves_the_review_as_it_is(self):
+        with mock.patch.object(variants_mod, "rounds_of",
+                               side_effect=RuntimeError("no rounds")):
+            stored, _report, tasks, errors = self._review(0)
+        self.assertEqual(tasks, [])
+        self.assertIn("was skipped (no rounds)", errors)
+        self.assertEqual(len(stored["findings"]), 1)
+
+    def test_a_commit_reviewed_again_is_no_new_round(self):
+        self._review(0)
+        for number in (1, 2):
+            stored, _report, tasks, _errors = self._run(
+                number, base="main", again=True, full=True)
+            self.assertEqual(len(stored["findings"]), 1)
+            self.assertEqual(tasks, [])
+
     def test_a_resumed_review_is_one_round_with_its_first_part(self):
         from tests.test_resume import _payload, _question
 
@@ -196,14 +237,16 @@ class ReviewTest(unittest.TestCase):
         reviews.mkdir(parents=True, exist_ok=True)
         for day, fp in enumerate(("first", "second", "third"), 1):
             stored = _payload(
-                "2026010%d-000000-%s" % (day, head[:7]), head=head,
+                "2026010%d-000000-%s" % (day, head[:7]),
+                  head=head if fp == "third" else fp * 7,
                 status="incomplete" if fp == "third" else "complete",
                 range_from=base, base_sha=base, incremental=False,
                 branch="feat", files=[], calls={"count": 0},
                 decision={"depth": "deep", "reason": "test"},
                 chunks=[{"files": ["f.py"], "diff_lines": 1}],
                 questions=[dict(_question(1, "failed"), file="f.py")],
-                findings=[_finding(fp, line_end=3, severity="Major")])
+                findings=[_finding(fp, line_end=3, severity="Major",
+                                     group=1, group_head=True)])
             (reviews / (stored["id"] + ".json")).write_text(
                 json.dumps(stored), encoding="utf-8")
         stored, report, tasks, _errors = self._run(0, resume=True)

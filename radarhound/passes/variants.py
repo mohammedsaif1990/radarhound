@@ -29,41 +29,54 @@ def _code_findings(findings, cfg):
             and finding_kind(str(item.get("file") or ""), cfg) == "code"]
 
 
-def _counts(item, store):
-    """Whether a finding is one of its round: not declined, and of several
-    that say the same (a group) only the head."""
-    if "group" in item and not item.get("group_head"):
-        return False
-    return (store.get(item.get("fp")) or {}).get("status") != "declined"
+def _fresh(findings, seen, store):
+    """The findings of one review that no earlier review reported and
+    nobody declined. Several that say the same (a group) count once, as
+    the head when that is one of them. ``seen`` gets all of them."""
+    groups = {}
+    for place, item in enumerate(findings):
+        key = "g%s" % item["group"] if "group" in item else place
+        groups.setdefault(key, []).append(item)
+    fresh = []
+    for members in groups.values():
+        if any(item.get("fp") in seen for item in members):
+            continue
+        members = [item for item in members if (store.get(
+            item.get("fp")) or {}).get("status") != "declined"]
+        fresh += sorted(
+            members, key=lambda item: not item.get("group_head"))[:1]
+    seen.update(item.get("fp") for item in findings)
+    return fresh
 
 
-def rounds_of(findings, reviews, store, cfg):
+def rounds_of(findings, reviews, store, cfg, head_sha=None):
     """``[(review id, findings)]``, oldest first; this round is the last
     one and has no id. A finding is in the round that reported it first.
-    Those that do not count (see ``_counts``) and those in files without a
-    finding of this round are left out, and so is a round without any."""
+    Reviews of one commit are one round, whether one was run again or
+    finished by another; those of ``head_sha`` belong to this round.
+    Findings in files without one of this round are left out, and so is a
+    round without any."""
     from ..findings import _stored_rows
 
-    resumed = {stored.get("resumed_from") for stored in reviews.values()}
-    seen, earlier = set(), []
+    seen, commits = set(), {}
     for review_id, stored in reviews.items():
-        if review_id in resumed:
-            continue  # the review that finished it holds its findings
-        fresh = [item for item in _code_findings(
+        commit = stored.get("head_sha") or review_id
+        if commit == head_sha:
+            continue
+        fresh = _fresh(_code_findings(
             _stored_rows(stored, "findings")
-            + _stored_rows(stored, "mode_hidden"), cfg)
-            if item.get("fp") not in seen]
-        seen.update(item.get("fp") for item in fresh)
-        earlier.append(
-            (review_id, [item for item in fresh if _counts(item, store)]))
-    now = [item for item in _code_findings(findings, cfg)
-           if item.get("fp") not in seen and _counts(item, store)]
+            + _stored_rows(stored, "mode_hidden"), cfg), seen, store)
+        commits.setdefault(commit, []).extend(
+            (review_id, item) for item in fresh)
+    now = _fresh(_code_findings(findings, cfg), seen, store)
     files = {item.get("file") for item in now}
-    rounds = [(review_id, [item for item in items
-                           if item.get("file") in files])
-              for review_id, items in earlier]
-    rounds = [entry for entry in rounds if entry[1]][-(ROUNDS_MAX - 1):]
-    return rounds + [("", now)] if now else []
+    rounds = []
+    for found in commits.values():
+        found = [entry for entry in found if entry[1].get("file") in files]
+        if found:
+            # Named after the last review of the commit that adds one.
+            rounds.append((found[-1][0], [item for _id, item in found]))
+    return rounds[-(ROUNDS_MAX - 1):] + [("", now)] if now else []
 
 
 def _named(rounds):
@@ -124,27 +137,36 @@ def parse_variants(text, rounds):
 
 
 def find_variants(findings, reviews, store_path, engine, engine_name, cfg,
-                  snapshot, budget, calls_file, review_id, raw_dir=None):
+                  snapshot, budget, calls_file, review_id, raw_dir=None,
+                  head_sha=None):
     """``(the problem or None, call records)`` for this round's findings.
 
-    ``reviews`` are the earlier reviews of the branch by id, oldest first.
-    There is no call before the third round with findings in one file."""
+    ``reviews`` are the earlier reviews of the branch by id, oldest first,
+    and ``head_sha`` is the commit of this one. There is no call before the
+    third round with findings in one file. A failure prints one line and
+    never reaches the review."""
     from .. import findings as findings_mod
     from .group import tools_off_call
 
+    records = []
     try:
-        store = findings_mod.load_store(store_path)
-    except (OSError, ValueError):
-        store = {}
-    rounds = rounds_of(findings, reviews, store, cfg)
-    if len(rounds) < ROUNDS_MIN or budget.check():
-        return None, []
-    text, why, record = tools_off_call(
-        build_task(rounds), "variants", engine, engine_name, snapshot,
-        budget, calls_file, review_id, raw_dir=raw_dir)
-    found = parse_variants(text, rounds) if why is None else None
-    if found is None:
-        print("radarhound: the look for variants of one problem was skipped "
-              "(%s)" % (why or "unparsed"), file=sys.stderr)
+        try:
+            store = findings_mod.load_store(store_path)
+        except (OSError, ValueError):
+            store = {}
+        rounds = rounds_of(findings, reviews, store, cfg, head_sha)
+        if len(rounds) < ROUNDS_MIN or budget.check():
+            return None, records
+        text, why, record = tools_off_call(
+            build_task(rounds), "variants", engine, engine_name, snapshot,
+            budget, calls_file, review_id, raw_dir=raw_dir)
+        records.append(record)
+        found = parse_variants(text, rounds) if why is None else None
+        if found is not None:
+            return found or None, records
         record["failed"] = True
-    return found or None, [record]
+    except Exception as exc:
+        why = str(exc) or type(exc).__name__
+    print("radarhound: the look for variants of one problem was skipped "
+          "(%s)" % (why or "unparsed"), file=sys.stderr)
+    return None, records

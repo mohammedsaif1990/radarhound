@@ -3261,6 +3261,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     folded = {"findings": [], "suppressed": [],
               "still_open": [], "carried": []}
     _branch_review_ids = set()
+    _earlier_reviews = {}
     if ranks:
         by_rank = {}
         for item in source.get("questions") or []:
@@ -3396,14 +3397,13 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                     new_shown, verify_engine, verify_name, cfg,
                     _snap2, budget, calls_file, review_id,
                     raw_dir=raw_dir)
-            # The review that is finished here is a part of this round.
+            # The saved findings lose their group numbers: the new ones
+            # are numbered from one again.
             variants, variant_calls = variants_mod.find_variants(
-                saved_findings + new_shown,
-                {_id: _stored for _id, _stored in _earlier_reviews.items()
-                 if _id != source.get("id")},
+                stripped_saved + new_shown, _earlier_reviews,
                 root / ".radarhound" / "findings.jsonl", verify_engine,
                 verify_name, cfg, _snap2, budget, calls_file, review_id,
-                raw_dir=raw_dir)
+                raw_dir=raw_dir, head_sha=scope.head_sha)
     except Exception:
         _grouped, grouping, group_calls = list(new_shown), {
             "ran": False, "findings": 0, "groups": 0}, []
@@ -4561,7 +4561,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             folded["findings"], _earlier_reviews,
             root / ".radarhound" / "findings.jsonl", verify_engine,
             verify_name, cfg, snap, budget, calls_file, review_id,
-            raw_dir=raw_dir)
+            raw_dir=raw_dir, head_sha=scope.head_sha)
         calls.extend(variant_calls)
         if _pre_existing_on:
             append_pre_existing_md(
