@@ -3387,6 +3387,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         [item for item in folded.get("still_open", [])
          if isinstance(item, dict)], saved_ids)
     from .passes import group as group_mod
+    from .passes import variants as variants_mod
+    variants, variant_calls = None, []
     try:
         with snapshot_mod.Snapshot(root, head=scope.head_sha) as _snap2:
             _grouped, grouping, group_calls = \
@@ -3394,10 +3396,18 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                     new_shown, verify_engine, verify_name, cfg,
                     _snap2, budget, calls_file, review_id,
                     raw_dir=raw_dir)
+            # The review that is finished here is a part of this round.
+            variants, variant_calls = variants_mod.find_variants(
+                saved_findings + new_shown,
+                {_id: _stored for _id, _stored in _earlier_reviews.items()
+                 if _id != source.get("id")},
+                root / ".radarhound" / "findings.jsonl", verify_engine,
+                verify_name, cfg, _snap2, budget, calls_file, review_id,
+                raw_dir=raw_dir)
     except Exception:
         _grouped, grouping, group_calls = list(new_shown), {
             "ran": False, "findings": 0, "groups": 0}, []
-    calls.extend(group_calls or [])
+    calls.extend((group_calls or []) + variant_calls)
     try:
         findings_mod.record_groups(
             root / ".radarhound" / "findings.jsonl", new_shown,
@@ -3499,6 +3509,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     # findings; saved entries keep last_review = the source id
     # because only new findings went through apply_review above.
     merged["findings"] = list(shown_findings)
+    if variants:
+        merged["variants"] = variants
     merged["mode_hidden"] = list(resume_mod._union_by_fp(
         source.get("mode_hidden"), hidden_findings))
     try:
@@ -4543,6 +4555,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             for _item in folded["findings"]:
                 if isinstance(_item, dict):
                     _item["verdict_alone"] = True
+        from .passes import variants as variants_mod
+
+        variants, variant_calls = variants_mod.find_variants(
+            folded["findings"], _earlier_reviews,
+            root / ".radarhound" / "findings.jsonl", verify_engine,
+            verify_name, cfg, snap, budget, calls_file, review_id,
+            raw_dir=raw_dir)
+        calls.extend(variant_calls)
         if _pre_existing_on:
             append_pre_existing_md(
                 root, review_id, _pre_range, folded["findings"], snap)
@@ -4635,6 +4655,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         mode_hidden=hidden_findings,
         **_budget_payload_kwargs(cfg),
     )
+    if variants:
+        payload["variants"] = variants
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total

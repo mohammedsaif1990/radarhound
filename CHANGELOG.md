@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- When findings of three or more review rounds of a branch are variants of one problem, the report says so under `## Variants of one problem`, names them and proposes another design instead of the next patch. That takes one small engine call, only from the third round with findings in the same file on (#63).
+
 ### Changed
 
 - The verify step sees what earlier reviews of the branch refuted in the same file, with the reason, and checks a new finding against it, so a settled point does not come back as a new Major (#355).
