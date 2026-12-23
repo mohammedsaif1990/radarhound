@@ -80,13 +80,18 @@ class StartFailureTest(unittest.TestCase):
                          "engine cannot start: out of memory")
 
     def test_the_warning_says_what_to_do(self):
-        text = output_mod.incomplete_warning({
-            "status": "incomplete", "chunks": [1, 2], "hunt_failures": [1],
-            "hunt_skipped": [2], "budget_hit": "engine " + NO_START})
-        self.assertIn("2 of 2 hunt chunks not answered", text)
-        self.assertIn(NO_START, text)
-        self.assertIn("Free some memory, then run the review again.", text)
-        self.assertIn(".radarhound/calls.jsonl", text)
+        for slept in (0, 600):
+            text = output_mod.incomplete_warning({
+                "status": "incomplete", "chunks": [1, 2],
+                "hunt_failures": [1], "hunt_skipped": [2],
+                "budget_hit": "engine " + NO_START, "slept_seconds": slept})
+            with self.subTest(slept=slept):
+                self.assertIn("2 of 2 hunt chunks not answered", text)
+                self.assertIn(NO_START, text)
+                self.assertIn(
+                    "Free some memory, then run the review again.", text)
+                self.assertIn(".radarhound/calls.jsonl", text)
+                self.assertNotIn("slept", text)
 
 
 if __name__ == "__main__":

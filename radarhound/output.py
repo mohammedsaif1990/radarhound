@@ -952,21 +952,22 @@ def incomplete_warning(record):
 
     A review during which the computer slept gets one more sentence:
     the failures are then the sleep's, and running it again is the fix.
+    An engine that cannot start lacks memory, with or without a sleep.
     """
     summary = incomplete_summary(record)
     if summary is None:
         return None
     slept = _slept_minutes_text(record)
     tail = " This is not a clean result."
-    if slept:
-        tail += (" The computer slept for %s during this review; run the "
-                 "review again." % slept)
     n, m, unit, reason, verify_failed = summary
-    if not slept and str(reason or "").startswith("engine cannot start"):
+    if str(reason or "").startswith("engine cannot start"):
         tail += (" Free some memory, then run the review again. The failed "
                  "call is in .radarhound/calls.jsonl (with the engine's last "
                  "error line, when it printed one).")
-    elif not slept and str(reason or "").startswith("engine failing"):
+    elif slept:
+        tail += (" The computer slept for %s during this review; run the "
+                 "review again." % slept)
+    elif str(reason or "").startswith("engine failing"):
         if "; last: " in str(reason):
             tail += (" Each failed call is in .radarhound/calls.jsonl "
                      "(with the engine's last error line, when it printed "
