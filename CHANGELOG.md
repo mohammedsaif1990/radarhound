@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- The check that predicts which source-text tests a change breaks reads what the assertion wants: `assertFalse(text.contains("x"))`, `.that(text.contains("x")).isFalse()` and `!text.contains("x")` want the text absent. A `contains` whose assertion it cannot read, such as one in an `if` or in a lambda, gives no finding (#367).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

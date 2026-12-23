@@ -9,7 +9,8 @@ exact and needs no model call.
 stale string pin: a ``.contains("<lit>")`` whose literal is in the
 base text but not in the head (watched) text, or a
 ``.doesNotContain("<lit>")`` whose literal is absent at base but
-present at head.
+present at head. A ``.contains`` inside ``assertFalse(...)`` or
+``that(...).isFalse()`` is a pin of the second kind (#367).
 """
 
 from __future__ import annotations
@@ -252,55 +253,89 @@ def _collect_scope_defs(test_text):
     return valid, unknown
 
 
-def _extract_assert_subject(line, pin_start):
-    """Return the ``assertThat(...)`` subject before ``pin_start`` or None."""
-    idx = line.rfind("assertThat", 0, pin_start)
-    while idx != -1:
-        before_ok = idx == 0 or not (line[idx - 1].isalnum() or line[idx - 1] == "_")
-        if not before_ok:
-            idx = line.rfind("assertThat", 0, idx)
-            continue
-        pos = idx + len("assertThat")
-        while pos < len(line) and line[pos] in " \t":
-            pos += 1
-        if pos >= len(line) or line[pos] != "(":
-            idx = line.rfind("assertThat", 0, idx)
-            continue
-        depth = 1
-        kpos = pos + 1
-        in_str = False
-        esc = False
-        while kpos < len(line):
-            char = line[kpos]
-            if in_str:
-                if esc:
-                    esc = False
-                elif char == "\\":
-                    esc = True
-                elif char == '"':
-                    in_str = False
-                kpos += 1
-                continue
-            if char == '"':
-                in_str = True
-                kpos += 1
-                continue
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            kpos += 1
-        if depth != 0:
-            idx = line.rfind("assertThat", 0, idx)
-            continue
-        close_pos = kpos
-        if line[close_pos + 1:pin_start].strip() != "":
-            idx = line.rfind("assertThat", 0, idx)
-            continue
-        return line[pos + 1:close_pos]
-    return None
+#: Strings, characters and comments: brackets in them do not count.
+_NO_CODE_RE = re.compile(
+    r'"""(?:.|\n)*?"""|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\''
+    r"|//[^\n]*|/\*(?:.|\n)*?\*/")
+#: The calls that take the searched text, or a condition about it.
+_THAT_RE = re.compile(r"(?:assertT|expectT|t)hat")
+_TRUE_RE = re.compile(r"(?:XCT)?[Aa]ssert(?:True)?|check|require")
+_FALSE_RE = re.compile(r"(?:XCT)?[Aa]ssertFalse")
+_IS_BOOL_RE = re.compile(
+    r"\)\s*\.\s*is(?:EqualTo\(\s*)?(true|false)\b", re.IGNORECASE)
+
+
+def _only_code(text):
+    """``text`` with every string and comment blanked, same length."""
+    return _NO_CODE_RE.sub(
+        lambda match: re.sub(r"[^\n]", " ", match.group()), text)
+
+
+def _bracket(code, pos, step):
+    """Where the bracket around ``pos`` opens (``step`` -1) or closes (1),
+    or -1."""
+    inner, outer = (")]}", "([{") if step < 0 else ("([{", ")]}")
+    depth = 0
+    pos += min(step, 0)
+    while 0 <= pos < len(code):
+        if code[pos] in outer:
+            if not depth:
+                return pos
+            depth -= 1
+        elif code[pos] in inner:
+            depth += 1
+        pos += step
+    return -1
+
+
+def _name_before(code, pos):
+    """``(start, name)`` of the name in front of ``pos``."""
+    end = len(code[:pos].rstrip())
+    name = re.search(r"\w*\Z", code[max(0, end - 100):end]).group()
+    return end - len(name), name
+
+
+def _read_assertion(text, code, start, end):
+    """``(wanted, subject)`` of the ``.contains("...")`` at ``start:end``.
+
+    ``wanted`` says whether the test wants the text to be there; it is None
+    when the assertion around it cannot be read (an ``if``, a ``val``, a
+    condition inside a lambda). ``subject`` is the expression whose text is
+    searched. ``code`` is ``_only_code(text)``.
+    """
+    pos = start
+    while True:
+        close = len(code[:pos].rstrip()) - 1
+        called = code[close:close + 1] == ")"
+        if called:
+            pos = max(0, _bracket(code, close, -1))
+        opened = pos
+        pos, name = _name_before(code, pos)
+        if called and _THAT_RE.fullmatch(name):
+            return True, text[opened + 1:close].strip()
+        before = code[:pos].rstrip()
+        if not name or not before.endswith("."):
+            break
+        pos = len(before.rstrip(".?!"))
+    subject = text[pos:start].strip()
+    wanted = True
+    while code[pos - 1:pos] == "!":
+        wanted = not wanted
+        pos -= 1
+    opened = _bracket(code, pos, -1)
+    if (not name or opened < 0
+            or code[:pos].rstrip()[-1] not in "({,"
+            or code[end:].lstrip()[:1] not in (")", "}", ",")):
+        return None, None
+    name = _name_before(code, opened)[1]
+    if _TRUE_RE.fullmatch(name):
+        return wanted, subject
+    if _FALSE_RE.fullmatch(name):
+        return not wanted, subject
+    result = _IS_BOOL_RE.match(code, _bracket(code, end, 1))
+    if result and _THAT_RE.fullmatch(name):
+        return wanted == (result.group(1).lower() == "true"), subject
+    return None, None
 
 
 def _resolve_subject(subject, valid, unknown):
@@ -623,8 +658,10 @@ def stale_text_pins(root, scope, cfg):
             val_files = _collect_val_files(text)
         except Exception:
             val_files = {}
-        lines = text.splitlines()
-        for number, line in enumerate(lines, 1):
+        code = _only_code(text)
+        line_end = 0
+        for number, line in enumerate(text.splitlines(keepends=True), 1):
+            line_start, line_end = line_end, line_end + len(line)
             if '"""' in line:
                 continue
             for pin_match in _PIN_RE.finditer(line):
@@ -634,7 +671,16 @@ def stale_text_pins(root, scope, cfg):
                 method = pin_match.group(1)
                 literal = _unescape(raw)
                 raw_line = line.strip()
-                subject = _extract_assert_subject(line, pin_match.start())
+                pin_start = line_start + pin_match.start()
+                if code[pin_start] != ".":
+                    continue  # in a comment
+                wanted, subject = _read_assertion(
+                    text, code, pin_start, line_start + pin_match.end())
+                if method == "contains":
+                    if wanted is None:
+                        continue
+                    if not wanted:
+                        method = "doesNotContain"
                 if subject is None:
                     scope_kind = ("whole",)
                 else:
