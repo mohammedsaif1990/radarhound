@@ -34,10 +34,13 @@ _PLACEHOLDER_RE = re.compile(r"(?:^|/)(?:foo|bar|baz|path/to)(?=[/.])")
 _EXAMPLE_RE = re.compile(
     r"\b(?:for\s+(?:example|instance)|such\s+as|e\.g\.|an?\s+example"
     r"|(?:example|sample)\s+(?:file|path)s?)(?![\w/-])", re.IGNORECASE)
-_SENTENCE_END_RE = re.compile(r"(?<!e\.g)(?<!i\.e)[.!?][\"')*_`]*\s")
+_SENTENCE_END_RE = re.compile(
+    r"(?<!e\.g)(?<!i\.e)[.!?][\"')*_`]*\s", re.IGNORECASE)
 # A line that starts a new paragraph: blank, or a list item, a heading, a
 # table row, a quote or a fence.
 _BLOCK_RE = re.compile(r"\s*(?:$|[-*+]\s|\d+[.)]\s|[#|>]|```|~~~)")
+# Of these, a line that is a block of its own: the next one starts anew.
+_ONE_LINE_RE = re.compile(r"\s*(?:[#|]|```|~~~)")
 MAX_PER_REVIEW = 50
 
 
@@ -121,7 +124,8 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
             if line_no - 1 not in added_by_doc[doc] or _BLOCK_RE.match(text):
                 before = ""
             citations = _citations(text, before)
-            before = "%s %s" % (before, text)
+            before = ("" if _ONE_LINE_RE.match(text)
+                      else "%s %s" % (before, text))
             for ref, example in citations.items():
                 candidates = [ref]
                 if doc_dir:

@@ -126,6 +126,19 @@ class CitedPathsTest(unittest.TestCase):
             [entry["ref"][4] for entry in entries[5:]], list("abdeh"))
         self.assertEqual(total, 10)
 
+    def test_an_example_ends_with_its_sentence_or_its_block(self):
+        lines = ["E.g. `src/a.py`, i.e. `src/b.py`", ""]
+        for block in ("## Example files", "| an example |", "```for example"):
+            lines += [block, "See `src/x.py`", ""]
+        for block in ("+ ", "1. ", "2) ", "# ", "| ", "> ", "``` ", "~~~ "):
+            lines += ["For example:", block + "`src/x.py`", ""]
+        entries, _total = docrefs_mod.missing_refs(
+            {"a.md": dict(enumerate(lines, 1))}, set(), {"src"})
+        self.assertEqual([(entry["ref"], entry.get("example", False))
+                          for entry in entries],
+                         [("src/x.py", False)] * 11
+                         + [("src/a.py", True), ("src/b.py", True)])
+
     def test_a_placeholder_name_is_not_a_path(self):
         self.assertEqual(
             docrefs_mod.cited_paths(
