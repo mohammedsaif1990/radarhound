@@ -377,14 +377,18 @@ def _where(finding):
     return "%s:%s" % (path, line) if line else str(path)
 
 
-def _where_marked(finding):
-    """``_where`` with `` (changed line)`` or `` (unchanged line)`` when
-    the review could tell which of the two it is (#360)."""
+def line_mark(finding):
+    """`` (changed line)`` or `` (unchanged line)`` for the place a test or
+    doc finding cites (#360). "" when the review could not tell, and for a
+    code finding, which is listed by whether the change introduced it."""
     mark = finding.get("in_diff")
-    if mark is None:
-        return _where(finding)
-    return "%s (%s line)" % (
-        _where(finding), "changed" if mark else "unchanged")
+    if mark is None or _is_code_finding(finding):
+        return ""
+    return " (changed line)" if mark else " (unchanged line)"
+
+
+def _where_marked(finding):
+    return _where(finding) + line_mark(finding)
 
 
 def _label_notes(finding):
@@ -1577,10 +1581,11 @@ def render_markdown(payload, chunks, scope):
         ))
         lines.append("")
         if finding.get("file"):
-            lines.append("%s:%s-%s" % (
+            lines.append("%s:%s-%s%s" % (
                 finding.get("file", ""),
                 finding.get("line_start", ""),
                 finding.get("line_end", ""),
+                line_mark(finding),
             ))
         else:
             # #164: say so rather than print ":-" or nothing.

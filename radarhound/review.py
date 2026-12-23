@@ -4979,10 +4979,11 @@ def _finding_md_block(finding):
         "" if _out._is_code_finding(finding) else _out._label_notes(finding)))
     lines.append("")
     if finding.get("file"):
-        lines.append("%s:%s-%s" % (
+        lines.append("%s:%s-%s%s" % (
             finding.get("file", ""),
             finding.get("line_start", ""),
             finding.get("line_end", ""),
+            _out.line_mark(finding),
         ))
     else:
         lines.append("(no file location)")

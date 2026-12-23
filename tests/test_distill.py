@@ -360,16 +360,28 @@ class DistillTest(unittest.TestCase):
         self.assertEqual(summary["failed"], 2)
         self.assertEqual(summary["not_tried"], 3)
         self.assertIn("distilled 0 items in 2 batches: ", out.getvalue())
-        # #360: the line after it says what it cost and where the result is.
+        # #360: the line after it does not claim that lessons were made.
         self.assertEqual(
             out.getvalue().splitlines()[-1],
-            "  this took 2 engine calls (fake); verdicts, declines included, "
-            "feed the lessons in %s" % lessons_mod.lessons_md_path(self.repo))
+            "  this took 2 engine calls (fake); no batch worked, so the "
+            "verdicts stay collected")
         self.assertIn("calls.jsonl); 3 batches not tried: engine failing: "
                       "2 calls in a row failed", out.getvalue())
         self.assertFalse(any(
             item["distilled"]
             for item in feedback_mod.load_feedback(self.repo)))
+
+    def test_a_call_that_worked_names_the_lessons_file(self):
+        from contextlib import redirect_stdout
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self._run([_item("declined", "app/a.py", 0)], [],
+                      '{"op":"skip","items":[0]}\n{"done": true}\n')
+        self.assertEqual(
+            out.getvalue().splitlines()[-1],
+            "  this took 1 engine call (fake); verdicts, declines included, "
+            "feed the lessons in %s" % lessons_mod.lessons_md_path(self.repo))
 
     def test_failed_call_leaves_batch_undistilled(self):
         items = [_item("accepted", "app/zero.py", 0),

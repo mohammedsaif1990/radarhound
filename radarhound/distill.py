@@ -639,10 +639,13 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
     )
     calls = batches - not_tried
     if calls:
-        print("  this took %d engine call%s (%s); verdicts, declines "
-              "included, feed the lessons in %s"
-              % (calls, "" if calls == 1 else "s", engine_name,
-                 lessons_mod.lessons_md_path(root, memory_dir)))
+        if distilled:
+            outcome = ("verdicts, declines included, feed the lessons in %s"
+                       % lessons_mod.lessons_md_path(root, memory_dir))
+        else:
+            outcome = "no batch worked, so the verdicts stay collected"
+        print("  this took %d engine call%s (%s); %s"
+              % (calls, "" if calls == 1 else "s", engine_name, outcome))
     return {
         "distilled": distilled,
         "batches": batches,

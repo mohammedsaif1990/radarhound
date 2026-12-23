@@ -10,6 +10,7 @@ from unittest import mock
 
 from radarhound import config as config_mod
 from radarhound import findings as findings_mod
+from radarhound import github as github_mod
 from radarhound import output as output_mod
 from radarhound import review as review_mod
 from radarhound.passes import verify as verify_mod
@@ -60,6 +61,26 @@ class ReportMarkTest(docs_tests.FilterOrderTest):
         text = output_mod.render_markdown(payload, [], scope)
         self.assertIn("- Minor t_test.py:1 (changed line) New", text)
         self.assertIn("  - Minor d.md:1 (unchanged line) Old", text)
+
+    def test_blocks_and_comments_show_the_marks(self):
+        found = [
+            docs_tests._finding("t_test.py", "test", "Major", in_diff=True),
+            docs_tests._finding("d.md", "doc", "Major", in_diff=False),
+            docs_tests._finding("app.py", "code", "Major", in_diff=True),
+        ]
+        payload, scope = docs_tests._payload(found)
+        texts = {
+            "report": output_mod.render_markdown(payload, [], scope),
+            "comment": github_mod.comment_body(payload, "o/r", "a" * 40),
+            "note": "\n".join(map(review_mod._finding_md_block, found)),
+        }
+        for name, text in texts.items():
+            with self.subTest(name):
+                marked = [line for line in text.splitlines()
+                          if "changed line)" in line]
+                self.assertEqual(len(marked), 2, marked)
+                self.assertRegex(marked[0], r"t_test\.py.* \(changed line\)$")
+                self.assertRegex(marked[1], r"d\.md.* \(unchanged line\)$")
 
     def test_a_review_marks_its_findings_and_the_structure_pins(self):
         self._fake_repo()

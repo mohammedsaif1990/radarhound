@@ -27,7 +27,8 @@ What changed in each release: [CHANGELOG.md](https://github.com/mohammedsaif1990
 4. **Report.** `reviews/<id>.md` and `.json`, with a severity, a proposed call
    (`fix now`, `lean`, `backlog`) and a fix cost on every finding. Under
    `## Tests and docs`, `(changed line)` marks a cited line this change added
-   and `(unchanged line)` one it did not touch.
+   and `(unchanged line)` one it did not touch; a posted comment marks its
+   test and doc findings the same way.
 5. **Learn.** `rh feedback <fingerprint> accept|decline` records your call.
    Feedback is distilled into short project lessons that later hunts read, and
    a declined finding is not raised again. That takes an engine call after

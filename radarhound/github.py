@@ -350,7 +350,8 @@ def comment_body(payload, repo=None, head_sha=None):
                  else output_mod._label_notes(finding))
         block = ["", "### %s: %s%s" % (_severity(finding),
                                         finding.get("title", ""), notes),
-                 location + (" (+%d similar)" % similar if similar else ""),
+                 location + output_mod.line_mark(finding)
+                 + (" (+%d similar)" % similar if similar else ""),
                  "", str(finding.get("body", "")).strip()]
         if finding.get("trigger"):
             block += ["", "**Trigger:** %s" % str(finding["trigger"]).strip()]
