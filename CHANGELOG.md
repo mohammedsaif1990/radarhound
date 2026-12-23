@@ -6,6 +6,13 @@ change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- In the list of cited paths that do not exist, a path that its sentence
+  gives as an example ("for example", "such as", "e.g.") stands last and is
+  marked "(as an example)", and a path with a placeholder name such as
+  `foo` or `path/to` is not listed (#368).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

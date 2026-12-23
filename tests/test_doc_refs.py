@@ -106,6 +106,34 @@ class CitedPathsTest(unittest.TestCase):
             ["radarhoud/cli.py", "lib/x.py"])
 
 
+    def test_a_path_given_as_an_example_is_marked_and_stands_last(self):
+        # #368: illustrative paths were listed like stale citations.
+        added = {"a.md": {
+            1: "- For example, `src/a.py` or `src/b.py`. See `src/c.py`.",
+            2: "- Skips generated files, such",
+            3: "  as `src/d.py`,",
+            4: "  e.g. in `src/e.py`! Then src/f.py",
+            5: "- src/g.py is an item of its own",
+            7: "An example path: `src/h.py`",
+            9: "src/i.py is above, for instance src/i.py",
+            11: "examples/x.md names src/j.py for example",
+        }}
+        entries, total = docrefs_mod.missing_refs(added, set(), {"src"})
+        self.assertEqual(
+            [entry["ref"][4] for entry in entries if "example" not in entry],
+            list("cfgij"))
+        self.assertEqual(
+            [entry["ref"][4] for entry in entries[5:]], list("abdeh"))
+        self.assertEqual(total, 10)
+
+    def test_a_placeholder_name_is_not_a_path(self):
+        self.assertEqual(
+            docrefs_mod.cited_paths(
+                "path/to/a.py, src/foo.py, foo/b.py, src/bar/c.py; but "
+                "src/food.py, bars/d.py and my-path/to.py"),
+            ["src/food.py", "bars/d.py", "my-path/to.py"])
+
+
 class FindInRepoTest(unittest.TestCase):
     def test_only_added_lines_and_only_missing_paths(self):
         repo = Path(tempfile.mkdtemp(prefix="rh-test-docrefs-"))
@@ -190,12 +218,14 @@ class ReasonAndReportTest(unittest.TestCase):
             "rid1", scope, decision, [], [], [], [], [], [], None,
             {"hunt": "?", "verify": "?"}, 1.0)
         payload["doc_missing_refs"] = [
-            {"doc": "a.md", "line": 2, "ref": "src/gone.py"}]
+            {"doc": "a.md", "line": 2, "ref": "src/gone.py"},
+            {"doc": "a.md", "line": 3, "ref": "src/x.py", "example": True}]
         md = output_mod.render_markdown(payload, [], scope)
         self.assertIn("## Paths cited in changed docs that do not exist", md)
-        self.assertIn("- a.md:2 cites `src/gone.py`", md)
+        self.assertIn("- a.md:2 cites `src/gone.py`\n", md)
+        self.assertIn("- a.md:3 cites `src/x.py` (as an example)\n", md)
         self.assertNotIn("more not shown", md)
-        payload["doc_missing_refs_total"] = 51
+        payload["doc_missing_refs_total"] = 52
         md = output_mod.render_markdown(payload, [], scope)
         self.assertIn("- ... and 50 more not shown", md)
         del payload["doc_missing_refs"]
