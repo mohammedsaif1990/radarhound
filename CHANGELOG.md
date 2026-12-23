@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A review after the base was merged into the branch no longer reports the base's own changes as new. In a file that both changed, it now reads only the lines of the branch, which `git merge-tree` tells apart (git 2.38 or newer). In a file where that merge has a conflict, it reads all lines that differ from the base (#201).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

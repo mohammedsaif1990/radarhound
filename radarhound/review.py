@@ -1054,41 +1054,10 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
             range_from = base_sha
             incremental = False
             baseline_note = scope_mod.STALE_BASELINE_NOTE
-    diff_range = "%s..%s" % (range_from, head_sha)
-    numstat_raw = gitutil.run(
-        ["diff", "-z", "--numstat", "-M", diff_range], cwd=str(root))
-    status_raw = gitutil.run(
-        ["diff", "-z", "--name-status", "-M", diff_range], cwd=str(root))
-    numbers = scope_mod._parse_numstat(numstat_raw)
-    statuses = scope_mod._parse_name_status(status_raw)
-    files = []
-    for new_path, (added, deleted, old) in numbers.items():
-        status, old_from_status = statuses.get(new_path, ("M", None))
-        old_path = old if old is not None else old_from_status
-        files.append(
-            scope_mod.ChangedFile(
-                path=new_path,
-                added=added,
-                deleted=deleted,
-                status=status,
-                old_path=old_path,
-            )
-        )
-    for new_path, (status, old_path) in statuses.items():
-        if new_path not in numbers:
-            files.append(
-                scope_mod.ChangedFile(
-                    path=new_path,
-                    added=0,
-                    deleted=0,
-                    status=status,
-                    old_path=old_path,
-                )
-            )
-    files.sort(key=lambda item: item.path)
-    base_only = []
+    files = scope_mod.changed_files(root, range_from, head_sha)
+    base_only, starts = [], {}
     if incremental:
-        files, base_only = scope_mod.drop_base_only(
+        files, base_only, starts = scope_mod.drop_base_only(
             root, files, base_sha, range_from, head_sha)
     return scope_mod.Scope(
         base_sha=base_sha,
@@ -1098,6 +1067,7 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
         incremental=incremental,
         base_only=base_only,
         baseline_note=baseline_note,
+        starts=starts,
     )
 
 
@@ -1493,14 +1463,15 @@ def _doc_changed_lines(root, scope, paths):
     start = (getattr(scope, "range_from", None)
              or getattr(scope, "base_sha", None))
     head = getattr(scope, "head_sha", None)
+    starts = getattr(scope, "starts", None) or {}
     out = {}
     if not start or not head:
         return out
     for path in paths:
         try:
             diff = gitutil_mod.run(
-                ["diff", "--no-color", "--no-ext-diff", start, head, "--",
-                 path], cwd=str(root))
+                ["diff", "--no-color", "--no-ext-diff",
+                 starts.get(path, start), head, "--", path], cwd=str(root))
         except Exception:
             continue
         out[path] = (findings_mod._diff_line_texts(diff, "+"),
@@ -3061,6 +3032,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     from . import findings as findings_mod
     from . import gitutil
     from . import output as output_mod
+    from . import github as github_mod
     from . import resume as resume_mod
     from . import snapshot as snapshot_mod
     from .passes import verify as verify_mod
@@ -3094,9 +3066,12 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     try:
         # The commit, not the name: a merge request's branch may be
         # missing here, and a tag of that name would win (#316).
+        # The base of the source review, not the default one: it decides
+        # which lines a merge of it brought in (#201).
+        base = str(source.get("base_sha") or "")
         scope = scope_mod.resolve(
-            root, None, scope.head_sha, False, {key: source_range_from},
-            key=key)
+            root, base if github_mod._has_commit(root, base) else None,
+            scope.head_sha, False, {key: source_range_from}, key=key)
     except Exception:
         _fail("cannot resume %s: cannot rebuild the scope of the source "
               "review" % source.get("id"), code=2)
@@ -3117,7 +3092,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     diff_text_by_file = {}
     for item in scope.files:
         diff_text_by_file[item.path] = gitutil.run(
-            ["diff", "%s..%s" % (scope.range_from, scope.head_sha),
+              ["diff", "%s..%s" % (scope.start_of(item.path), scope.head_sha),
              "--", item.path],
             cwd=root,
         )
@@ -4148,7 +4123,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     diff_text_by_file = {}
     for item in scope.files:
         text = gitutil.run(
-            ["diff", "%s..%s" % (scope.range_from, scope.head_sha), "--", item.path],
+            ["diff", "%s..%s" % (scope.start_of(item.path), scope.head_sha),
+             "--", item.path],
             cwd=root,
         )
         diff_text_by_file[item.path] = text
@@ -5115,38 +5091,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
 
     started = _time.monotonic()
     root = Path(repo) if repo is not None else Path.cwd()
-    diff_range = "%s..%s" % (base_sha, head_sha)
-    numstat_raw = gitutil.run(
-        ["diff", "-z", "--numstat", "-M", diff_range], cwd=str(root))
-    status_raw = gitutil.run(
-        ["diff", "-z", "--name-status", "-M", diff_range], cwd=str(root))
-    numbers = scope_mod._parse_numstat(numstat_raw)
-    statuses = scope_mod._parse_name_status(status_raw)
-    files = []
-    for new_path, (added, deleted, old) in numbers.items():
-        status, old_from_status = statuses.get(new_path, ("M", None))
-        old_path = old if old is not None else old_from_status
-        files.append(
-            scope_mod.ChangedFile(
-                path=new_path,
-                added=added,
-                deleted=deleted,
-                status=status,
-                old_path=old_path,
-            )
-        )
-    for new_path, (status, old_path) in statuses.items():
-        if new_path not in numbers:
-            files.append(
-                scope_mod.ChangedFile(
-                    path=new_path,
-                    added=0,
-                    deleted=0,
-                    status=status,
-                    old_path=old_path,
-                )
-            )
-    files.sort(key=lambda item: item.path)
+    files = scope_mod.changed_files(root, base_sha, head_sha)
     scope = scope_mod.Scope(
         base_sha=base_sha,
         head_sha=head_sha,

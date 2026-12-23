@@ -678,7 +678,8 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 pack = related_mod.build_pack(
                     root, getattr(scope, "head_sha", ""),
                     getattr(scope, "range_from", ""),
-                    chunk_file_list, cfg)
+                    chunk_file_list, cfg,
+                    starts=getattr(scope, "starts", None))
                 related_text = pack.text or ""
                 related_stats = dict(pack.stats or {})
             except Exception as exc:
