@@ -515,14 +515,17 @@ class MentionTest(unittest.TestCase):
                      "[x](https://h.example/@types/a.ts#L1)",
                      "see https://h.example/@types/a.ts", "a @ b",
                      "```py\n@cached\ndef f():\n```\nend",
-                     "```\n@a\n```py\n@b\n```", "~~~\n@cached\n"):
+                     "```\n@a\n```py\n@b\n```", "~~~\n@cached\n",
+                     "   ```\r\n@a\r\n   ```", "````\n```\n@a\n````"):
             with self.subTest(text):
                 self.assertEqual(github_mod._no_mentions(text), text)
 
     def test_a_backtick_that_opens_no_code_hides_no_mention(self):
         for text in ("a ` b @ann", "a ` b\n\n@ann ` c", "\\` @ann `",
                      "`` a ` @ann", "```x``` @ann", "```py\nx\n```\n@ann",
-                     "(https://h.example/a)@ann"):
+                     "(https://h.example/a)@ann", "<https://h.example>@ann",
+                     "```\r\nx\r\n```\r\n@ann", "```\nx\n```` \n@ann",
+                     "    ```\n@ann"):
             with self.subTest(text):
                 self.assertEqual(github_mod._no_mentions(text),
                                  text.replace("@", "@\u200b"))

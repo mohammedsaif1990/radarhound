@@ -31,7 +31,7 @@ _MAX_COMMENT_CHARS = 60000  # GitHub's limit is 65536
 # an address. The last branch is the mention itself.
 _MENTION_RE = re.compile(
     r"^ {0,3}(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})"
-    r".*?(?:\n {0,3}(?P=fence)[`~]*[ \t]*$|\Z)"
+    r".*?(?:\n {0,3}(?P=fence)[`~]*[ \t\r]*$|\Z)"
     r"|(?<![\\`])(?P<tick>`+)(?!`)[^\n]*?(?<!`)(?P=tick)(?!`)"
     r"|https?://[^\s()<>]+"
     r"|(?P<at>(?<!\w)@)(?=\w)", re.MULTILINE | re.DOTALL)
