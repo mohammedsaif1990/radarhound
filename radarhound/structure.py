@@ -11,6 +11,10 @@ base text but not in the head (watched) text, or a
 ``.doesNotContain("<lit>")`` whose literal is absent at base but
 present at head. A ``.contains`` inside ``assertFalse(...)`` or
 ``that(...).isFalse()`` is a pin of the second kind (#367).
+
+JavaScript and TypeScript tests are read too (#71):
+``src.includes("...")`` and ``expect(src).toContain("...")``, when ``src``
+is the text of a changed file (``readFileSync`` and its relatives).
 """
 
 from __future__ import annotations
@@ -26,8 +30,19 @@ last_cap_note = None
 #: ``"..."`` literal (escaped chars allowed inside).
 _PIN_RE = re.compile(r"\.(contains|doesNotContain)\(\"((?:[^\"\\]|\\.)*)\"\)")
 
+#: The test files that are read as JavaScript (#71).
+_JS_EXTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+_JS_STRING = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
+_JS_PIN_RE = re.compile(
+    r"\.(includes?|toContain|contain)\(\s*" + _JS_STRING + r"\s*,?\s*\)")
+#: A call that gives the text of a file, at the start of an expression.
+_JS_READ_RE = re.compile(
+    r"\s*(?:await\s+)?(?:\w+\s*\.\s*)*read(?:Text)?File(?:Sync)?\s*\(")
+
 _UNESCAPES = {
     '"': '"',
+    "'": "'",
+    "`": "`",
     "\\": "\\",
     "$": "$",
     "n": "\n",
@@ -81,6 +96,54 @@ def _show_text(root, sha, path):
         return gitutil.run(["show", "%s:%s" % (sha, path)], cwd=root)
     except Exception:
         return ""
+
+
+def _names_file(text, path, js):
+    """True when a string literal of ``text`` ends with the name of ``path``."""
+    return any(_basename(path) + quote in text
+               for quote in ("\"'`" if js else '"'))
+
+
+def _js_file_read(subject, text, code, pos):
+    """The name of the file whose text ``subject`` is at ``pos``, or None.
+
+    ``subject`` is a read call, or a variable whose last declaration before
+    ``pos`` is one. A text that is cut or changed after the read is None.
+    ``code`` is ``_only_code(text)``.
+    """
+    if _IDENT_RE.match(subject):
+        declared = list(re.finditer(
+            r"\b(?:const|let|var)\s+%s\s*(?::\s*\w+\s*)?=(?!=)" % subject,
+            code[:pos]))
+        if not declared:
+            return None
+        text, code = text[declared[-1].end():], code[declared[-1].end():]
+    else:
+        text, code = subject, _only_code(subject)
+    read = _JS_READ_RE.match(code)
+    end = _bracket(code, read.end(), 1) if read else -1
+    if end < 0 or re.match(r"\s*\.\s*(?!toString\()", code[end + 1:]):
+        return None
+    names = [_basename(literal[1:-1])
+             for literal in re.findall(_JS_STRING, text[read.end():end])]
+    names = [name for name in names if "." in name]
+    return names[-1] if names else None
+
+
+def _pin_lines(text, js):
+    """Yield ``(line number, line, offset, matches)``: the assertions of a
+    test file and the offset of their positions in ``text``."""
+    if js:
+        lines = text.split("\n")
+        for match in _JS_PIN_RE.finditer(text):
+            number = text.count("\n", 0, match.start()) + 1
+            yield number, lines[number - 1], 0, [match]
+        return
+    offset = 0
+    for number, line in enumerate(text.splitlines(keepends=True), 1):
+        if '"""' not in line:
+            yield number, line, offset, _PIN_RE.finditer(line)
+        offset += len(line)
 
 
 def _collect_pins(test_text):
@@ -258,12 +321,13 @@ _NO_CODE_RE = re.compile(
     r'"""(?:.|\n)*?"""|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\''
     r"|`[^`\n]*`|//[^\n]*|/\*(?:.|\n)*?\*/")
 #: The calls that take the searched text, or a condition about it.
-_THAT_RE = re.compile(r"(?:assertT|expectT|t)hat")
+_THAT_RE = re.compile(r"(?:assertT|expectT|t)hat|expect")
 _TRUE_RE = re.compile(
-    r"(?:XCT)?[Aa]ssert(?:True)?|check|#?require|#expect")
+    r"(?:XCT)?[Aa]ssert(?:True)?|check|#?require|#expect|ok")
 _FALSE_RE = re.compile(r"(?:XCT)?[Aa]ssertFalse")
 _IS_BOOL_RE = re.compile(
-    r"\)\s*\.\s*is(?:EqualTo\(\s*)?(true|false)\b", re.IGNORECASE)
+    r"\)\s*\.\s*(?:is(?:EqualTo\(\s*)?|to(?:Be|Equal|StrictEqual)\(?\s*)"
+    r"(true|truthy|false|falsy)\b", re.IGNORECASE)
 
 
 def _only_code(text):
@@ -315,9 +379,9 @@ def _read_assertion(text, code, start, end):
         pos, name = _name_before(code, pos)
         if called and _THAT_RE.fullmatch(name):
             return wanted, text[opened + 1:close].strip()
-        if called and name == "not":
-            wanted = not wanted
         before = code[:pos].rstrip()
+        if name == "not" and (called or before.endswith(".")):
+            wanted = not wanted
         if not name or not before.endswith("."):
             break
         pos = len(before.rstrip(".?!"))
@@ -338,7 +402,7 @@ def _read_assertion(text, code, start, end):
         return not wanted, subject
     result = _IS_BOOL_RE.match(code, _bracket(code, end, 1))
     if result and _THAT_RE.fullmatch(name):
-        return wanted == (result.group(1).lower() == "true"), subject
+        return wanted == (result.group(1)[0] in "tT"), subject
     return None, None
 
 
@@ -497,7 +561,8 @@ def _grep_candidate_paths(root, head_sha, basenames):
 
     args = ["grep", "-l", "-F"]
     for name in basenames:
-        args += ["-e", name + '"']
+        for quote in "\"'`":
+            args += ["-e", name + quote]
     args += [head_sha, "--"]
     try:
         out = gitutil.run(args, cwd=root)
@@ -600,7 +665,7 @@ def stale_text_pins(root, scope, cfg):
                 break
             text = _show_text(root, head_sha, path)
             head_texts[path] = text
-            if any((name + '"') in text for name in basenames):
+            if any(_names_file(text, name, True) for name in basenames):
                 examined.append(path)
         if capped:
             last_cap_note = (
@@ -648,8 +713,9 @@ def stale_text_pins(root, scope, cfg):
     findings = []
     for path in examined:
         text = head_texts[path]
+        js = path.endswith(_JS_EXTS)
         named = [item for item in changed
-                 if (_basename(item.path) + '"') in text]
+                 if _names_file(text, item.path, js)]
         if not named:
             continue
         watched_text = "\n".join(watched[item.path] for item in named)
@@ -663,16 +729,16 @@ def stale_text_pins(root, scope, cfg):
         except Exception:
             val_files = {}
         code = _only_code(text)
-        line_end = 0
-        for number, line in enumerate(text.splitlines(keepends=True), 1):
-            line_start, line_end = line_end, line_end + len(line)
-            if '"""' in line:
-                continue
-            for pin_match in _PIN_RE.finditer(line):
+        for number, line, line_start, matches in _pin_lines(text, js):
+            for pin_match in matches:
                 raw = pin_match.group(2)
-                if _has_unescaped_dollar(raw):
-                    continue
                 method = pin_match.group(1)
+                if js:
+                    if raw[0] == "`" and "${" in raw:
+                        continue
+                    raw, method = raw[1:-1], "contains"
+                elif _has_unescaped_dollar(raw):
+                    continue
                 literal = _unescape(raw)
                 if literal not in base_text and literal not in watched_text:
                     continue
@@ -687,7 +753,7 @@ def stale_text_pins(root, scope, cfg):
                         continue
                     if not wanted:
                         method = "doesNotContain"
-                if subject is None:
+                if subject is None or js:
                     scope_kind = ("whole",)
                 else:
                     try:
@@ -702,10 +768,14 @@ def stale_text_pins(root, scope, cfg):
                 pin_base = base_text
                 if subject is not None:
                     try:
-                        target = _subject_file(
-                            subject, val_files, valid_scopes)
+                        target = (
+                            _js_file_read(subject, text, code, pin_start)
+                            if js else _subject_file(
+                                subject, val_files, valid_scopes))
                     except Exception:
                         target = None
+                    if js and target is None:
+                        continue  # not the text of a file
                     if target is not None:
                         narrowed = [item for item in named
                                     if _basename(item.path) == target]

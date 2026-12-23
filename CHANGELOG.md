@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- The check that predicts which source-text tests a change breaks reads JavaScript and TypeScript tests: `assert.ok(src.includes("..."))`, `expect(src).toContain("...")` and their opposites, when `src` is the text of a changed file (`readFileSync`). It needs no model call (#71).
+
 ### Fixed
 
 - The check that predicts which source-text tests a change breaks reads what the assertion wants: `assertFalse(text.contains("x"))`, `.that(text.contains("x")).isFalse()` and `!text.contains("x")` want the text absent. A `contains` whose assertion it cannot read, such as one in an `if` or in a lambda, gives no finding (#367).

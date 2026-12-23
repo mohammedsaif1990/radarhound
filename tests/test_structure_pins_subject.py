@@ -178,13 +178,13 @@ class AssertionDirectionTest(unittest.TestCase):
             'assertThat(host.contains("%s")).isEqualTo(false)',
             'assertFalse("why", host.contains("%s"))',
             'assertTrue(!host.contains("%s"))',
+            'expect(host.contains("%s")).toBe(false)',
             'assertFalse { host.contains("%s") }',
             'assert!(!host.contains("%s"));',
             'expectThat(host).not().contains("%s")')
         says_neither = (
             'assertThat(host) // .contains("%s")',
             'assertThat(host) /* .contains("%s") */',
-            'expect(host.contains("%s")).toBe(false)',
             'if (host.contains("%s")) return',
             'val has = host.contains("%s")',
             'assertTrue(host.lines().none { it.contains("%s") })',
