@@ -1041,8 +1041,10 @@ def _warn_engine_without_canary(root, key, value):
     try:
         from . import config as config_mod
 
-        entries = canary_mod.read_canary(root)
         cfg = config_mod.load(root)
+        # As a review does: another worktree may have the result (#329).
+        canary_mod.adopt_from_worktrees(root, cfg, names)
+        entries = canary_mod.read_canary(root)
     except (Exception, SystemExit):
         return
     for name in names:

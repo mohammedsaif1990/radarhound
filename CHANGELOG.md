@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- `rh review` in a new worktree no longer asks for `rh canary` again: it takes over a passing result from another worktree of the same repository, when the engine command is the same and the result is at most 30 days old (#329).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
