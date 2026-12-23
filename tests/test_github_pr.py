@@ -587,6 +587,26 @@ class CommentBodyTest(unittest.TestCase):
         self.assertIn("**Not confirmed:** it needs a human look\n", body)
         self.assertEqual(body.count("**Not confirmed:**"), 2)
 
+    def test_the_home_folder_of_the_reviewer_is_not_posted(self):
+        # #408 review: the comment is public, the report is not.
+        from unittest import mock
+
+        home = "\\".join(["C:", "Users", "me"])
+        with mock.patch.object(Path, "home", return_value=home):
+            body = github_mod.comment_body({
+                "id": "r1", "range": "a..b", "findings": [{
+                    "severity": "Major", "file": "f.py", "line_start": 1,
+                    "title": "Reads %s" % home,
+                    "body": "See `%s\\a.py`." % home,
+                    "trigger": "opens C:/Users/me/b.py",
+                    "verdict": "UNSURE",
+                    "unsure_why": "no right to read %s\\c.py" % home}]})
+        self.assertIn("### Major: Reads ~ (unsure)\n", body)
+        self.assertIn("See `~\\a.py`.", body)
+        self.assertIn("**Trigger:** opens ~/b.py\n", body)
+        self.assertIn("**Not confirmed:** no right to read ~\\c.py\n", body)
+        self.assertNotIn("Users", body)
+
     def test_an_incomplete_review_says_why_and_names_a_sleep(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",
                    "hunt_mode": "sweep", "hunt_failures": [{"chunk": 1}],
