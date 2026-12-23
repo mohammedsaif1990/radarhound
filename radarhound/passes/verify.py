@@ -78,6 +78,39 @@ RELATION_INSTRUCTION = (
 )
 
 
+# Each line answers a verdict that was given without the look that
+# would have settled it.
+EVIDENCE_RULES = (
+    # #257
+    "- What the repository can answer, look up: open the file, search for "
+    "the name. UNSURE is only for what the repository cannot answer; say in "
+    "\"why\" what is missing.\n"
+    # #70
+    "- \"This test or check always passes\", \"it cannot catch this\" or "
+    "\"this worked before\": read the pre-change code it is about first. "
+    "When you cannot, the finding is UNSURE.\n"
+    # #339
+    "- \"This does not compile\", or a tool refuses it: that takes a build "
+    "log, a CI result, or the rule of the version the repository uses. A "
+    "warning is not a failure. With none of these the finding is UNSURE.\n"
+    # #365
+    "- State that is lost on a restart, a rotation or another configuration "
+    "change: read the file that declares how the component handles it (a "
+    "manifest, a service or deployment file).\n"
+    # #362
+    "- \"visible\": when another part of the repository shows or handles the "
+    "result (the caller, the app, the page), read that part too. When that "
+    "part is not here, say in why_call that you did not see it.\n"
+    # #318
+    "- \"likelihood\": judge it from the defaults the repository states "
+    "(language, platform, configuration). What a default turns on is no "
+    "special case.\n"
+    # #309
+    "- A number of callers, files or places comes from a search you ran. "
+    "Without one, write \"several\"."
+)
+
+
 def _earlier_ids(finding):
     """``[(id, entry), ...]`` for the finding's earlier findings (#43)."""
     earlier = finding.get("earlier")
@@ -153,6 +186,10 @@ def build_task(findings, context=None, base_available=False):
         if desc_shown:
             lines.append(desc_shown)
         lines.append("")
+    lines.append("## Before you answer")
+    lines.append("")
+    lines.append(EVIDENCE_RULES)
+    lines.append("")
     lines.append("## Verdict")
     lines.append("")
     lines.append(VERDICT_INSTRUCTION)

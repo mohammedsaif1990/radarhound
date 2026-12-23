@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- The verifier gets rules on what to read before it answers: look up what the repository can answer (#257), read the old code before it confirms that a test always passes (#70), confirm a compile error only with a build log, a CI result or the compiler's rule (#339), read the manifest before it confirms a loss on rotation (#365), read the part that shows the result before it calls a failure silent (#362), judge how often something happens from the repository's own defaults (#318), and count callers only with a search (#309).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
