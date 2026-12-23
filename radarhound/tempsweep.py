@@ -7,6 +7,7 @@ import tempfile
 import time
 
 from . import fsutil
+from . import running
 
 # The folders radarhound itself makes in the temporary folder.
 PREFIXES = ("rh-env-", "rh-canary-", "rh-learn-", "rh-doctype-",
@@ -53,14 +54,17 @@ def sweep_stale(base=None, max_age_s=MAX_AGE_S, limit=LIMIT):
 
 def sweep_if_due(base=None, every_s=EVERY_S, limit=LIMIT):
     """``sweep_stale``, but at most once per ``every_s`` seconds: a file
-    in the temporary folder records the last sweep, so a huge folder is
-    not read again by every run. When a sweep hit its ``limit`` the file
-    is dropped, so the next run goes on with the rest. Returns how many
-    were removed (0 when a sweep is not due yet). Never raises.
+    records the last sweep, so a huge folder is not read again by every
+    run. It is in the user's own folder of running reviews, because the
+    temporary folder can be shared with other users. When a sweep hit its
+    ``limit`` the file is dropped, so the next run goes on with the rest.
+    Returns how many were removed (0 when a sweep is not due yet). Never
+    raises.
     """
     try:
-        base = str(base or tempfile.gettempdir())
-        stamp = os.path.join(base, STAMP)
+        where = running.folder()
+        where.mkdir(parents=True, exist_ok=True)
+        stamp = os.path.join(str(where), STAMP)
         try:
             if time.time() - os.stat(stamp).st_mtime < every_s:
                 return 0
@@ -69,7 +73,7 @@ def sweep_if_due(base=None, every_s=EVERY_S, limit=LIMIT):
         with open(stamp, "a"):
             pass
         os.utime(stamp, None)
-    except OSError:
+    except (OSError, RuntimeError):
         return 0
     removed = sweep_stale(base, limit=limit)
     if removed >= limit:

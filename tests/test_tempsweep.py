@@ -12,6 +12,7 @@ from unittest import mock
 from radarhound import canary as canary_mod
 from radarhound import fsutil
 from radarhound import review as review_mod
+from radarhound import running
 from radarhound import tempsweep
 from radarhound.engines import template as template_mod
 from radarhound.engines.fake import FakeEngine
@@ -135,6 +136,11 @@ class SweepIfDueTest(unittest.TestCase):
     def setUp(self):
         self.base = tempfile.mkdtemp(prefix="rh-test-due-")
         self.addCleanup(shutil.rmtree, self.base, True)
+        self.own = tempfile.mkdtemp(prefix="rh-test-own-")
+        self.addCleanup(shutil.rmtree, self.own, True)
+        patch = mock.patch.dict(os.environ, {running.ENV_DIR: self.own})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def _make(self, name):
         path = os.path.join(self.base, name)
@@ -153,7 +159,7 @@ class SweepIfDueTest(unittest.TestCase):
     def test_an_old_stamp_lets_the_next_call_sweep(self):
         self._make("rh-env-one")
         tempsweep.sweep_if_due(self.base)
-        _old(os.path.join(self.base, tempsweep.STAMP), 1)
+        _old(os.path.join(self.own, tempsweep.STAMP), 1)
         second = self._make("rh-env-two")
         self.assertEqual(tempsweep.sweep_if_due(self.base), 1)
         self.assertFalse(os.path.exists(second))
@@ -167,6 +173,21 @@ class SweepIfDueTest(unittest.TestCase):
     def test_a_missing_base_gives_zero(self):
         gone = os.path.join(self.base, "missing")
         self.assertEqual(tempsweep.sweep_if_due(gone), 0)
+
+    def test_the_stamp_is_in_the_users_own_folder(self):
+        # Another user's stamp in a shared temporary folder must not
+        # keep this user's folders from being swept.
+        with open(os.path.join(self.base, tempsweep.STAMP), "w"):
+            pass
+        self._make("rh-env-one")
+        self.assertEqual(tempsweep.sweep_if_due(self.base), 1)
+        self.assertEqual(os.listdir(self.own), [tempsweep.STAMP])
+
+    def test_no_home_folder_gives_zero(self):
+        old = self._make("rh-env-one")
+        with mock.patch.object(running, "folder", side_effect=RuntimeError):
+            self.assertEqual(tempsweep.sweep_if_due(self.base), 0)
+        self.assertTrue(os.path.exists(old))
 
 
 class CallFolderTest(unittest.TestCase):
@@ -216,6 +237,20 @@ class ReviewSweepTest(unittest.TestCase):
         self.assertEqual(sweep.call_count, 1)
         said = "".join(str(c.args[0]) for c in err.write.call_args_list)
         self.assertIn("removed 3 old temporary folders", said)
+
+    def test_a_dry_run_does_not_sweep(self):
+        # `--dry-run` promises to write nothing.
+        with mock.patch.object(review_mod, "_sweep_old_temp_folders") as sweep:
+            with mock.patch.object(
+                    review_mod, "_run_review_impl", return_value="dry"):
+                self.assertEqual(review_mod.run_review(dry_run=True), "dry")
+        self.assertEqual(sweep.call_count, 0)
+
+    def test_a_real_run_sweeps(self):
+        with mock.patch.object(review_mod, "_sweep_old_temp_folders",
+                               side_effect=KeyError("swept")):
+            with self.assertRaisesRegex(KeyError, "swept"):
+                review_mod.run_review()
 
 
 if __name__ == "__main__":

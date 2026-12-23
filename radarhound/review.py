@@ -4827,7 +4827,6 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
     newest incomplete questions-mode review of the same range/head.
     """
     _preload_modules()
-    _sweep_old_temp_folders()
     if dry_run:
         return _run_review_impl(
             repo=repo, base=base, head=head, full=full,
@@ -4838,6 +4837,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
             again=again, pr=pr, force=force, resume=resume)
+    _sweep_old_temp_folders()
     from . import config as config_mod
     from . import project as project_mod
 
