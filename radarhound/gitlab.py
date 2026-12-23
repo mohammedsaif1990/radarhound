@@ -524,17 +524,18 @@ def _record_bot_paired(root, fp, key, memory_dir=None):
         pass
 
 
-def _has_accept_verdict(root, fp, memory_dir=None):
-    """True when finding ``fp`` is accepted or fixed already: its status
-    in the store, or a feedback item of kind accepted that nothing
-    superseded (#74)."""
+def _has_verdict(root, fp, memory_dir=None):
+    """True when finding ``fp`` is accepted, fixed or declined already:
+    its status in the store, or a feedback item of kind accepted that
+    nothing superseded (#74, #403)."""
     from . import feedback as feedback_mod
     from . import findings as findings_mod
 
     try:
         store = findings_mod.load_store(
             Path(root) / ".radarhound" / "findings.jsonl")
-        if (store.get(fp) or {}).get("status") in ("accepted", "fixed"):
+        if (store.get(fp) or {}).get("status") in (
+                "accepted", "fixed", "declined"):
             return True
         return any(
             isinstance(item, dict) and item.get("fp") == fp
@@ -771,9 +772,10 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                             summary["declined"] += 1
                         _record_bot_paired(root, fp, key, memory_dir)
             else:
-                if fp and _has_accept_verdict(root, fp, memory_dir):
-                    # Accepted or fixed already (rh feedback, or an earlier
-                    # pairing): its lessons were credited then (#74).
+                if fp and _has_verdict(root, fp, memory_dir):
+                    # It has a verdict already (rh feedback, or an earlier
+                    # pairing): its lessons were credited then (#74), and
+                    # a bot's comment takes back no decline (#403).
                     _record_bot_paired(root, fp, key, memory_dir)
                 elif fp:
                     try:

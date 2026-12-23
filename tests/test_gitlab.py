@@ -226,6 +226,19 @@ class GitLabLearnTest(unittest.TestCase):
             store_path)[FP_PAIRED]["history"]]
         self.assertIn("bot_paired", events)
 
+    def test_a_declined_finding_stays_declined(self):
+        # #403: nobody answered the bot's comment on the same problem.
+        from radarhound.config import load as load_config
+
+        feedback_mod.apply_verdict(self.repo, FP_PAIRED, "decline", "No.")
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertEqual(summary["accepted"], 0)
+        record = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")[FP_PAIRED]
+        self.assertEqual(record["status"], "declined")
+        self.assertEqual(record["history"][-1]["event"], "bot_paired")
+
     def test_an_accept_verdict_in_feedback_is_not_credited_again(self):
         from radarhound.config import load as load_config
 
