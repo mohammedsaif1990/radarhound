@@ -33,6 +33,10 @@ change behaviour.
 - The report header gains a `Head:` line with the ref you passed to `--head` and
   the commit it resolved to, so a branch name that is behind your fix is visible;
   the report name's hash suffix is that commit (#359).
+- `rh feedback` says whether a verdict made an engine call: how many verdicts
+  are collected for the next lessons, or how many calls turned them into
+  lessons and where `lessons.md` is. The findings under `## Tests and docs`
+  say whether the cited line is a changed or an unchanged one (#360).
 - The message for a locked state file names both the file and its new
   copy and blames another program only when a replace was refused after
   its retries or Windows reports a sharing violation; any other

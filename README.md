@@ -25,10 +25,13 @@ What changed in each release: [CHANGELOG.md](https://github.com/mohammedsaif1990
 3. **Verify.** A separate pass tries to refute each finding and drops the ones
    it cannot prove. Duplicates are grouped into one finding per root cause.
 4. **Report.** `reviews/<id>.md` and `.json`, with a severity, a proposed call
-   (`fix now`, `lean`, `backlog`) and a fix cost on every finding.
+   (`fix now`, `lean`, `backlog`) and a fix cost on every finding. Under
+   `## Tests and docs`, `(changed line)` marks a cited line this change added
+   and `(unchanged line)` one it did not touch.
 5. **Learn.** `rh feedback <fingerprint> accept|decline` records your call.
    Feedback is distilled into short project lessons that later hunts read, and
-   a declined finding is not raised again.
+   a declined finding is not raised again. That takes an engine call after
+   every `distill_every` verdicts (default 5); the command says when it made one.
 
 Some checks need no model at all, for example predicting which source-text
 tests a change will break.

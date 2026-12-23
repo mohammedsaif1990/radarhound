@@ -360,6 +360,11 @@ class DistillTest(unittest.TestCase):
         self.assertEqual(summary["failed"], 2)
         self.assertEqual(summary["not_tried"], 3)
         self.assertIn("distilled 0 items in 2 batches: ", out.getvalue())
+        # #360: the line after it says what it cost and where the result is.
+        self.assertEqual(
+            out.getvalue().splitlines()[-1],
+            "  this took 2 engine calls (fake); verdicts, declines included, "
+            "feed the lessons in %s" % lessons_mod.lessons_md_path(self.repo))
         self.assertIn("calls.jsonl); 3 batches not tried: engine failing: "
                       "2 calls in a row failed", out.getvalue())
         self.assertFalse(any(

@@ -215,6 +215,34 @@ class GroupVerdictCliTest(GroupVerdictTest):
         self.assertTrue(lines[0].startswith("recorded accept for head"), out)
         self.assertEqual(lines[-1], "distilled 5 items")
 
+    def test_a_verdict_without_a_distillation_says_so(self):
+        # #360: nothing said whether a verdict costs a model call.
+        code, out, err = self._cli(["feedback", "head", "decline"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            out.splitlines()[-1],
+            "  no engine call made; 1 of 5 verdicts collected, then an "
+            "engine call turns them into lessons")
+        code, out, err = self._cli(["feedback", "head", "decline"])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("engine call", out)
+        code, out, err = self._cli(
+            ["feedback", "--miss", "--file", "a.py", "--title", "t"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("  no engine call made; 2 of 5 verdicts", out)
+
+    def test_a_verdict_with_distillation_off_names_the_command(self):
+        folder = self.root / ".radarhound"
+        folder.mkdir(exist_ok=True)
+        (folder / "config.toml").write_text(
+            "distill_every = 0\n", encoding="utf-8")
+        code, out, err = self._cli(["feedback", "head", "decline"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            out.splitlines()[-1],
+            "  no engine call made; `rh learn --distill` turns the 1 "
+            "collected verdicts into lessons")
+
     def test_output_before_a_refusal_is_still_printed(self):
         # #189 review: what the record step printed before it exited is
         # not lost.

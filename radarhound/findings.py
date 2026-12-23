@@ -522,6 +522,35 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     return corrected
 
 
+def mark_changed_lines(findings, scope, diff_text_by_file):
+    """Set ``in_diff`` on every finding that cites a line (#360): True when
+    the change added one of the cited lines, False when it added none. No
+    mark when the diff cannot tell: no cited line, or a file that was
+    renamed, copied or deleted or has no diff text."""
+    texts = diff_text_by_file or {}
+    added = {}
+    for item in getattr(scope, "files", None) or []:
+        status = str(getattr(item, "status", "") or "").upper()
+        text = texts.get(str(item.path))
+        # The path-limited diff of a renamed file shows every line as added.
+        known = text and not getattr(item, "old_path", None) and (
+            status[:1] not in ("R", "C", "D"))
+        added[_norm_path(item.path)] = added_lines(text) if known else None
+    for finding in findings or []:
+        path = _norm_path(finding.get("file"))
+        try:
+            first = int(finding.get("line_start") or 0)
+            last = max(first, int(finding.get("line_end") or first))
+        except (TypeError, ValueError):
+            continue
+        if not path or first < 1:
+            continue
+        lines = next((added[name] for name in added
+                      if _is_touched(path, (name,))), set())
+        if lines is not None:
+            finding["in_diff"] = any(first <= n <= last for n in lines)
+
+
 _MISSING_NAME_WORDS = (
     "import", "not defined", "undefined", "nameerror", "unresolved",
     "missing symbol", "missing name", "no such name", "cannot resolve",

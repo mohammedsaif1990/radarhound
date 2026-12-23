@@ -14,7 +14,9 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
+from radarhound import findings as findings_mod
 from radarhound import resume as resume_mod
 
 
@@ -876,7 +878,7 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
             decision={"depth": "deep", "reason": "test"},
             calls={"count": 0},
             chunks=[{"files": ["a.py"], "diff_lines": 1}],
-            questions=[_question(1, "ok")],
+            questions=[_question(1, "ok"), _question(2, "failed")],
             findings=[], mode_hidden=[_finding("H1")])
         (reviews_dir / (source["id"] + ".json")).write_text(
             json.dumps(source), encoding="utf-8")
@@ -884,10 +886,13 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
         def respond(task, workdir, tools, model, effort):
             return '{"done": true, "files_read": 0}\n'
 
-        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        with redirect_stdout(io.StringIO()), redirect_stderr(
+                io.StringIO()), mock.patch.object(
+                    findings_mod, "mark_changed_lines") as mark:
             info = run_review(repo=repo, resume=True,
                               engines={"fake": FakeEngine(
                                   responses=respond)})
+        self.assertEqual(mark.call_count, 1)  # #360
         self.assertIsNotNone(info["json"])
         data = json.loads(
             Path(info["json"]).read_text(encoding="utf-8"))

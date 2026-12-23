@@ -712,7 +712,8 @@ def _main_feedback(args, memory_dir=None):
             sys.stdout.write(later.getvalue())
             return exc.code if isinstance(exc.code, int) else 2
         print("recorded miss for %s" % args.file)
-        sys.stdout.write(later.getvalue())
+        sys.stdout.write(later.getvalue()
+                         or _no_call_note(root, {}, memory_dir))
         return 0
     if args.fp is None or args.verb is None:
         print(
@@ -746,7 +747,27 @@ def _main_feedback(args, memory_dir=None):
     try:
         return _print_feedback(args, item or {})
     finally:
-        sys.stdout.write(later.getvalue())
+        sys.stdout.write(later.getvalue()
+                         or _no_call_note(root, item or {}, memory_dir))
+
+
+def _no_call_note(root, item, memory_dir=None):
+    """The line after a verdict that set off no distillation (#360): it
+    made no engine call, and when the verdicts become lessons. "" when the
+    verdict was not counted."""
+    from . import config as config_mod
+    from . import feedback as feedback_mod
+
+    if item.get("already"):
+        return ""
+    waiting = feedback_mod.undistilled_count(root, memory_dir)
+    every = config_mod.load(root).distill_every
+    if every > 0:
+        return ("  no engine call made; %d of %d verdicts collected, then "
+                "an engine call turns them into lessons\n"
+                % (waiting, every))
+    return ("  no engine call made; `rh learn --distill` turns the %d "
+            "collected verdicts into lessons\n" % waiting)
 
 
 def _print_feedback(args, item):
