@@ -85,6 +85,9 @@ class GlabClient:
                 try:
                     return json.loads(completed.stdout or "null")
                 except ValueError as exc:
+                    if method != "GET":
+                        # The write is done; only its answer is unreadable.
+                        return None
                     last_error = "bad JSON: %s" % exc
                 break
             last_error = (completed.stderr or "").strip() or (

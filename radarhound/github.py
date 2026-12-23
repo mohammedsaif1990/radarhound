@@ -59,6 +59,9 @@ class GhClient:
                 try:
                     return json.loads(completed.stdout or "null")
                 except ValueError as exc:
+                    if method != "GET":
+                        # The write is done; only its answer is unreadable.
+                        return None
                     raise GhError("bad JSON from gh api %s: %s" % (path, exc))
             last_error = (completed.stderr or "").strip() or (
                 "exit %d" % completed.returncode)

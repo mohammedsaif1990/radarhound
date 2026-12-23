@@ -107,6 +107,16 @@ class ClientWriteTest(unittest.TestCase):
                 NOTES, method="POST", fields={"body": "x"})
         self.assertEqual(run.call_count, 1)
 
+    def test_a_write_with_an_unreadable_answer_is_done(self):
+        # Told as a failure, a review of the latest push is posted twice.
+        for module, client in ((gitlab_mod, gitlab_mod.GlabClient()),
+                               (github_mod, github_mod.GhClient())):
+            with self.subTest(module.__name__), self._run(0, "<html>") as run:
+                self.assertIsNone(client.api("x", method="POST", fields={}))
+                self.assertEqual(run.call_count, 1)
+                with self.assertRaisesRegex(Exception, "bad JSON"):
+                    client.api("x")
+
 
 class QuickActionTest(unittest.TestCase):
     def test_only_a_line_that_is_a_quick_action_is_escaped(self):
