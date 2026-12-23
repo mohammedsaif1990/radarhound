@@ -115,7 +115,9 @@ EVIDENCE_RULES = (
     "When the change, its description or a document says that X has Y, the "
     "finding stands and its origin is introduced. A fix is no new "
     "behaviour: when X has the defect that the change fixes elsewhere, "
-    "judge it as usual.\n"
+    "judge it as usual. Neither is a value or a note that the change shows "
+    "in one output (a report, a comment, a JSON file) and leaves out of "
+    "another output of the same data: judge that as usual too.\n"
     # #46
     "- A finding that rests on a file you name in \"unread\" is UNSURE.\n"
     "- A schedule, a limit or a setting: read the place that defines it. A "

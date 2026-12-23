@@ -73,10 +73,14 @@ class VerifyEvidenceTest(unittest.TestCase):
                     ("#318", "What a default turns on is no special case"),
                     ("#309", "comes from a search you ran"),
                     ("#256", "how far Y reaches is a choice of the change"),
+                    ("#256", "is REFUTED; cite the line that adds Y"),
+                    ("#256", "stands and its origin is introduced"),
                     ("#256", "A fix is no new behaviour"),
+                    ("#256", "leaves out of another output of the same data"),
                     ("#46", "rests on a file you name in \"unread\" is UNSURE"),
                     ("#46", "read the place that defines it"),
-                    ("#46", "merged, released or deployed is not in the")):
+                    ("#46", "merged, released or deployed is not in the"),
+                    ("#46", "a finding that needs it is UNSURE")):
                 self.assertIn(words, rules, issue)
 
 
