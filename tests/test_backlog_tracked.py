@@ -335,6 +335,51 @@ class ReversesTest(unittest.TestCase):
         self.assertEqual(finding["call"], "your choice")
         self.assertEqual(finding["reverses"][0]["fp"], old_fp)
 
+    def test_a_reversal_taken_back_leaves_the_record(self):
+        old_fp = self._fix_first()
+        self._second(relation={old_fp: "reverses"})
+        again = _finding(title="New different ask", line=59, name="F")
+        again["earlier_relation"] = {old_fp: "unrelated"}
+        out = findings_mod.apply_review(
+            self.store, "r3", [again], ["F"], self.tmp,
+            earlier_reviews={"r1", "r2"})
+        record = findings_mod.load_store(self.store)[
+            out["findings"][0]["fp"]]
+        self.assertNotIn("reverses", record)
+
+    def test_the_link_does_not_depend_on_the_order_of_the_findings(self):
+        # The old finding is raised again first, 50 lines further down.
+        old = _finding(title="Old ask", line=56, name="F")
+        old_fp = findings_mod.apply_review(
+            self.store, "r1", [dict(old)], ["F"],
+            self.tmp)["findings"][0]["fp"]
+        text = (self.tmp / "F").read_text(encoding="utf-8")
+        (self.tmp / "F").write_text("new\n" * 50 + text, encoding="utf-8")
+        old["line_start"] = 106
+        new = _finding(title="New different ask", line=59, name="F")
+        new["earlier_relation"] = {old_fp: "reverses"}
+        out = findings_mod.apply_review(
+            self.store, "r2", [old, new], ["F"], self.tmp,
+            earlier_reviews={"r1"})
+        self.assertEqual(out["findings"][0]["fp"], old_fp)
+        self.assertEqual(
+            [entry["fp"] for entry in out["findings"][1].get("reverses")
+             or []], [old_fp])
+
+    def test_open_findings_do_not_push_out_a_fixed_one(self):
+        old_fp = self._fix_first()
+        findings_mod.apply_review(
+            self.store, "r2",
+            [_finding(title="Open ask %d" % line, line=line, name="F")
+             for line in range(64, 71)], ["F"], self.tmp)
+        near = _finding(title="New different ask", line=67, name="F")
+        findings_mod.attach_earlier(
+            self.store, [near], self.tmp, {"r1", "r2"})
+        self.assertEqual(near["earlier"][0]["fp"], old_fp)
+        self.assertEqual(
+            sorted(entry["line_start"] for entry in near["earlier"]),
+            [56, 65, 66, 67, 68, 69])
+
     def test_far_line_is_none(self):
         old_fp = self._fix_first()
         out = self._second(line=90, relation={old_fp: "reverses"})

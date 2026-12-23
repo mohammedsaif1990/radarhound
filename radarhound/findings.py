@@ -17,6 +17,7 @@ any stripped line of that file in the head snapshot -> ``fixed``.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -1892,9 +1893,10 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
 
 def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                    limit=EARLIER_LIMIT):
-    """Give each finding ``earlier``: up to ``limit`` nearby findings of
-    earlier reviews, for the verifier to judge (#43). Findings without
-    any get no key."""
+    """Give each finding ``earlier``: up to ``limit`` nearby fixed or
+    declined findings of earlier reviews and up to ``limit`` others, so
+    that neither push the other out, for the verifier to judge (#43).
+    Findings without any get no key."""
     try:
         store = load_store(store_path)
     except Exception:
@@ -1914,6 +1916,9 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                 file_path, finding.get("title", ""), anchor_text)
             near = nearby_earlier(store, file_path, line_start,
                                   earlier_reviews, exclude_fp=own_fp)
+            settled = [item for item in near
+                         if item[1].get("status") in ("fixed", "declined")]
+            others = [item for item in near if item not in settled]
         except Exception:
             continue
         if near:
@@ -1923,7 +1928,8 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                 "body": old.get("body"),
                 "status": old.get("status"),
                 "line_start": old.get("line_start"),
-            } for old_fp, old, _review in near[:limit]]
+            } for old_fp, old, _review
+                in settled[:limit] + others[:limit]]
 
 
 def _earlier_links(store, relation, file_path, line_start,
@@ -1971,6 +1977,9 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
     becomes ``your choice`` (#285).
     """
     store = load_store(store_path)
+    # The earlier findings as the verifier saw them: the loop below moves
+    # and reopens records.
+    before = copy.deepcopy(store)
     scope_set = {str(path) for path in scope_paths}
     shown = []
     suppressed = []
@@ -1999,7 +2008,7 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         # The verifier's word on each nearby earlier finding (#43); it
         # stays out of the report and the store.
         _reverses, _repeats, _undoes = _earlier_links(
-            store, finding.pop("earlier_relation", None), file_path,
+            before, finding.pop("earlier_relation", None), file_path,
             line_start, earlier_reviews, fp)
         finding.pop("earlier", None)
         if _undoes and finding.get("call") == "fix now":
@@ -2077,6 +2086,7 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         reported = dict(finding)
         reported["fp"] = fp
         reported["lessons"] = merged
+        record.pop("reverses", None)
         if _reverses:
             reported["reverses"] = _reverses
             record["reverses"] = [entry["fp"] for entry in _reverses]
