@@ -919,6 +919,23 @@ def save_store(path, store):
     fsutil.replace_retry(tmp, store_path)
 
 
+def settle_carried(store_path, review_id, gone):
+    """Mark the open findings fixed that the code no longer has (#268)."""
+    if not gone:
+        return
+    store = load_store(store_path)
+    for item in gone:
+        record = store.get(item["fp"])
+        if record is None or record.get("status") != "open":
+            continue
+        record["status"] = "fixed"
+        record["last_review"] = review_id
+        record.setdefault("history", []).append(
+            {"review": review_id, "event": "fixed",
+             "why": item.get("reason")})
+    save_store(store_path, store)
+
+
 def record_groups(store_path, findings, review_id):
     """Store each group's other members on its head.
 

@@ -166,13 +166,36 @@ def carried_note(finding):
         if finding.get("first_review") else "an earlier review")]
     if finding.get("origin") == "pre-existing":
         parts.append("pre-existing, outside this change")
-    if finding.get("touched"):
+    recheck = {
+        "there": "checked again: still there",
+        "unsettled": "checked again, but not settled",
+        "skipped": "its file changed in this range, but it was not "
+                   "checked again",
+    }.get(finding.get("recheck"))
+    if recheck:
+        why = _one_line(finding.get("recheck_why"))
+        parts.append(recheck + (" (%s)" % why if why else ""))
+    elif finding.get("touched"):
         parts.append("its file changed in this range and it was not "
                      "raised again, so it may be fixed; a full review "
                      "re-checks it")
     else:
         parts.append("not re-checked in this range")
     return "; ".join(parts)
+
+
+def recheck_line(payload):
+    """What became of the earlier findings whose file this range changed
+    (#268), or None when there are none."""
+    gone = len(payload.get("carried_gone") or [])
+    checked = [item.get("recheck") for item in payload.get("carried") or []
+               if item.get("recheck")]
+    if not gone and not checked:
+        return None
+    there = checked.count("there")
+    return ("Earlier findings in files this range changed: %d. No longer in "
+            "the code: %d, still there: %d, not settled: %d."
+            % (gone + len(checked), gone, there, len(checked) - there))
 
 
 def _cite_in_text(path, number, text):
@@ -650,7 +673,8 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   probe_failures=None, probe_skipped=None,
                   rules_errors=None, grouping=None,
                   scope_choice="auto", time_by_pass=None,
-                  scope_note=None, carried=None, tracked=None, pre_existing=None,
+                  scope_note=None, carried=None, carried_gone=None,
+                  tracked=None, pre_existing=None,
                   pre_existing_config=None, call_budget=None,
                   minute_budget=None, call_budget_base=None,
                   calls_per_file=None, max_calls_ceiling=None,
@@ -741,6 +765,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "scope_note": str(scope_note or ""),
         "time_by_pass": list(time_by_pass or []),
         "carried": list(carried or []),
+        "carried_gone": list(carried_gone or []),
         "tracked": list(tracked or []),
         "pre_existing": pre_existing,
         "pre_existing_config": pre_existing_config,
@@ -1897,7 +1922,11 @@ def render_markdown(payload, chunks, scope):
     lines.append("")
     _still = list(payload.get("still_open") or [])
     _carried = list(payload.get("carried") or [])
-    if _still or _carried:
+    _gone = list(payload.get("carried_gone") or [])
+    _recheck = recheck_line(payload)
+    if _recheck:
+        lines.extend([_recheck, ""])
+    if _still or _carried or _gone:
         for finding in _still:
             lines.append("- %s (%s)" % (
                 finding.get("title", ""),
@@ -1908,6 +1937,12 @@ def render_markdown(payload, chunks, scope):
                 finding.get("title", ""),
                 _where(finding),
                 carried_note(finding),
+            ))
+        for finding in _gone:
+            lines.append("- No longer in the code: %s (%s): %s" % (
+                finding.get("title", ""),
+                _where(finding),
+                _one_line(finding.get("reason")) or "no reason given",
             ))
     else:
         lines.append("(none)")

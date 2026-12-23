@@ -4483,6 +4483,18 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             carry_from=_carry_from,
             earlier_reviews=_branch_review_ids,
         )
+        # Findings of earlier reviews in files this range changed (#268).
+        # Their calls are no verify calls: an answer that does not come
+        # leaves them open and the review complete.
+        folded["carried"], folded["carried_gone"], _recheck_calls = (
+            verify_mod.recheck_carried(
+                folded["carried"], verify_engine, verify_name, cfg, snap,
+                budget, calls_file, review_id, context=review_context,
+                raw_dir=raw_dir, base_sha=scope.base_sha))
+        calls.extend(_recheck_calls)
+        findings_mod.settle_carried(
+            root / ".radarhound" / "findings.jsonl", review_id,
+            folded["carried_gone"])
         # Each suppressed finding shows why it was declined (#57).
         from . import feedback as feedback_mod
         feedback_mod.annotate_declined(
@@ -4624,6 +4636,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         scope_choice=_scope_choice_str, scope_note=_scope_note,
         time_by_pass=_time_rows,
         carried=folded.get("carried"),
+        carried_gone=folded.get("carried_gone"),
         tracked=folded.get("tracked"),
         pre_existing=("on" if _pre_existing_on else "off"),
         pre_existing_config=getattr(cfg, "pre_existing", "mr"),

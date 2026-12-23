@@ -75,6 +75,46 @@ class VerifyRunTest(unittest.TestCase):
         )
         return engine, kept, refuted, records
 
+    def _recheck(self, carried, budget):
+        engine = FakeEngine(responses=_refute_line(0))
+        still, gone, records = verify_mod.recheck_carried(
+            carried, engine, "fake", self.cfg, self.tmp, budget,
+            self.calls_file, "r1", raw_dir=str(self.tmp / "raw"))
+        return engine, still, gone, records
+
+    def test_only_carried_findings_in_changed_files_are_checked(self):
+        old = dict(_finding(title="Elsewhere"), fp="f1", touched=False)
+        new = dict(_finding(title="Changed"), fp="f2", touched=True)
+        engine, still, gone, records = self._recheck(
+            [old, new], budget_mod.Budget(40, 30))
+        self.assertEqual(still, [old])
+        self.assertNotIn("recheck", old)
+        self.assertEqual([item["reason"] for item in gone], ["not real"])
+        self.assertEqual(len(engine.calls), 1)
+        self.assertNotIn("Elsewhere", engine.calls[0]["task"])
+        self.assertEqual(len(records), 1)
+        # Its answer does not replace the one of the verify pass.
+        self.assertTrue(
+            (self.tmp / "raw" / "recheck" / "verify-1.txt").exists())
+        engine, still, gone, _records = self._recheck(
+            [old], budget_mod.Budget(40, 30))
+        self.assertEqual((engine.calls, still, gone), ([], [old], []))
+
+    def test_no_budget_left_is_said_at_the_carried_finding(self):
+        from radarhound import output as output_mod
+        item = dict(_finding(), fp="f1", touched=True)
+        budget = budget_mod.Budget(1, 30)
+        budget.note_call()
+        engine, still, gone, _records = self._recheck([item], budget)
+        self.assertEqual((engine.calls, gone), ([], []))
+        self.assertEqual(still[0]["recheck"], "skipped")
+        self.assertIsNone(budget.hit)
+        self.assertIn("its file changed in this range, but it was not "
+                      "checked again (%s)" % still[0]["recheck_why"],
+                      output_mod.carried_note(still[0]))
+        self.assertIn("not settled: 1.",
+                      output_mod.recheck_line({"carried": still}))
+
     def test_a_failing_engine_stops_the_batches_not_started(self):
         self.cfg.parallel = 1
         engine = FakeEngine(responses={"*": ""})

@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- `--scope latest` checks an earlier finding again when the new commits changed its file. "Still open" says how many are no longer in the code, still there or not settled, and why; the ones no longer in the code are marked fixed. Before, each was listed as "may be fixed" (#268).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
