@@ -70,6 +70,10 @@ change behaviour.
   (found, not proven either way, refuted, no defect, not answered). A
   finding a grouped probe gave without a claim number no longer shows as
   the result of the group's first question (#326).
+- The `Calls:` number in a report header counts the classifier's call on
+  changed docs too, so it matches the Tokens line and the "Time by pass"
+  table. A skipped review shows that call and its tokens, and the Tokens
+  line of a resumed review covers both runs (#375).
 - A line cite in words ("lines 574-576", "line 87 of lib.py") is checked
   against the length of the file like `path:line`. One that is a position
   in the diff is mapped back to the line of the file, and one past the

@@ -606,6 +606,27 @@ def _doc_record(doc_verdicts):
     return out
 
 
+def call_totals(count, seconds, time_by_pass):
+    """Return ``(count, seconds)`` of the engine calls of one run (#375).
+
+    ``count`` and ``seconds`` come from the run's own list, which leaves
+    the classifier's calls out; the ``time_by_pass`` rows come from
+    ``calls.jsonl``, which has every call. The rows win when they hold
+    more calls: a call that could not be logged is only in the list.
+    """
+    logged, logged_seconds = 0, 0.0
+    for row in time_by_pass or []:
+        try:
+            calls, secs = int(row["calls"]), float(row.get("seconds") or 0)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        logged += calls
+        logged_seconds += secs
+    if logged > count:
+        return logged, logged_seconds
+    return count, seconds
+
+
 def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   suppressed, still_open, calls, budget_hit, engines,
                   minutes, status="reviewed", branch="", context=None,
@@ -646,6 +667,9 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         }
         for item in scope.files
     ]
+    call_count, call_seconds = call_totals(
+        len(calls), sum(call.get("seconds", 0.0) for call in calls),
+        time_by_pass)
     payload = {
         "id": review_id,
         "status": status,
@@ -678,8 +702,8 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "suppressed": list(suppressed),
         "still_open": list(still_open),
         "calls": {
-            "count": len(calls),
-            "seconds": sum(call.get("seconds", 0.0) for call in calls),
+            "count": call_count,
+            "seconds": call_seconds,
         },
         "engines": dict(engines),
         # Which release wrote this review, so reports from many projects

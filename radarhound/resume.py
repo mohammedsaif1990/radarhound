@@ -482,6 +482,25 @@ def merge_time_by_pass(*row_lists):
     return rows
 
 
+def merge_tokens(source, resumed, calls):
+    """Sum the token totals of two runs; None when neither has any (#375).
+
+    ``calls`` is the merged call count: a run without token usage has no
+    totals, but its calls count too.
+    """
+    parts = [part for part in (source, resumed) if isinstance(part, dict)]
+    if not parts:
+        return None
+    merged = {key: sum(int(_num(part.get(key))) for part in parts)
+              for key in ("in", "out", "cache_read", "cache_write",
+                          "calls_with_usage")}
+    costs = [_num(part.get("cost_usd")) for part in parts
+             if part.get("cost_usd") is not None]
+    merged["cost_usd"] = sum(costs) if costs else None
+    merged["calls"] = calls
+    return merged
+
+
 def merge_grouping(*groupings):
     """Merge grouping dicts: findings/groups summed, ran ORed."""
     findings = sum(int(_num((group or {}).get("findings"))) or 0
@@ -547,14 +566,16 @@ def merge_payload(source, resumed, new_review_id, running_version,
     resumed = resumed if isinstance(resumed, dict) else {}
 
     def _calls(part):
-        calls = (part or {}).get("calls") or {}
-        return calls
+        calls = part.get("calls") or {}
+        return output_mod.call_totals(
+            int(_num(calls.get("count"))), float(_num(calls.get("seconds"))),
+            part.get("time_by_pass"))
 
+    source_count, source_seconds = _calls(source)
+    resumed_count, resumed_seconds = _calls(resumed)
     merged_calls = {
-        "count": (int(_num(_calls(source).get("count")))
-                  + int(_num(_calls(resumed).get("count")))),
-        "seconds": (float(_num(_calls(source).get("seconds")))
-                    + float(_num(_calls(resumed).get("seconds")))),
+        "count": source_count + resumed_count,
+        "seconds": source_seconds + resumed_seconds,
     }
     for key in ("minutes", "tokens", "deduped", "history_dropped",
                 "pre_existing_repeats", "slept_seconds"):
@@ -565,7 +586,7 @@ def merge_payload(source, resumed, new_review_id, running_version,
     # Counts the report reads elsewhere also live on the payload top
     # level on some runs; keep both merged the same way.
     for key in ("minutes", "deduped", "history_dropped",
-                "pre_existing_repeats", "slept_seconds", "tokens"):
+                "pre_existing_repeats", "slept_seconds"):
         try:
             sval, rval = source.get(key), resumed.get(key)
             if isinstance(sval, (dict, list)) or isinstance(
@@ -575,6 +596,8 @@ def merge_payload(source, resumed, new_review_id, running_version,
                 merged[key] = _num(sval) + _num(rval)
         except Exception:
             pass
+    merged["tokens"] = merge_tokens(
+        source.get("tokens"), resumed.get("tokens"), merged_calls["count"])
     merged["time_by_pass"] = merge_time_by_pass(
         source.get("time_by_pass"), resumed.get("time_by_pass"))
     merged["grouping"] = merge_grouping(
