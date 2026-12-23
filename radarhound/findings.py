@@ -2112,7 +2112,8 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
     if carry_from is not None:
         want = set(carry_from)
         for fp, record in store.items():
-            if fp in seen or record.get("status") != "open":
+            if fp in seen or record.get("status") not in (
+                    "open", "accepted"):
                 continue
             hist = record.get("history") or []
             for item in hist:

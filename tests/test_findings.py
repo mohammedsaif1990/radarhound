@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from radarhound import findings as findings_mod
+from radarhound import output as output_mod
 
 
 def _finding(title="Null value written to store", line=2):
@@ -122,6 +123,25 @@ class FindingsTest(unittest.TestCase):
                     self.store, "r2", [], ["a.py"], self.tmp)
                 self.assertEqual(
                     findings_mod.load_store(self.store)[fp]["status"], status)
+
+    def test_an_accepted_finding_is_carried_until_it_is_fixed(self):
+        first = findings_mod.apply_review(
+            self.store, "r1", [_finding(line=2)], ["a.py"], self.tmp)
+        fp = first["findings"][0]["fp"]
+        for status, count in (("open", 1), ("accepted", 1), ("fixed", 0),
+                              ("declined", 0)):
+            with self.subTest(status):
+                store = findings_mod.load_store(self.store)
+                store[fp]["status"] = status
+                findings_mod.save_store(self.store, store)
+                carried = findings_mod.apply_review(
+                    self.store, "r2", [], ["b.py"], self.tmp,
+                    carry_from={"r1"})["carried"]
+                self.assertEqual(len(carried), count)
+                self.assertEqual(
+                    ["accepted, not fixed yet" in output_mod.carried_note(
+                        item) for item in carried],
+                    [status == "accepted"] * count)
 
     def test_anchor_kept_stays_open(self):
         findings_mod.apply_review(

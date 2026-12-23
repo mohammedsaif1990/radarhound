@@ -169,8 +169,23 @@ class FailOnTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("the report could not be read", err)
 
-    def test_a_broken_store_or_earlier_report_hides_nothing(self):
-        self._save("r0", [dict(_finding("f0"), fp=["f0"])])
+    def test_a_broken_earlier_report_is_no_pass(self):
+        path = self._save("r2", incremental=True)
+        for text in ("{", "[]", json.dumps({"branch": "feat", "findings": [
+                dict(_finding("f0"), fp=["f0"])]})):
+            with self.subTest(text):
+                broken = self.reviews / "r0.json"
+                broken.write_text(text, encoding="utf-8")
+                code, err = self._run(path, "--fail-on", "major")
+                self.assertEqual(code, 1)
+                self.assertIn("the earlier report %s could not be read"
+                              % broken, err)
+        self._save("r1", [_finding("f1")])
+        self.assertEqual(self._run(path, "--fail-on", "major")[0], 6)
+        full = self._save("r2")
+        self.assertEqual(self._run(full, "--fail-on", "major"), (0, ""))
+
+    def test_a_broken_store_hides_nothing_and_is_named(self):
         self._save("r1", [_finding("f1")])
         (self.root / ".radarhound" / "findings.jsonl").write_text(
             json.dumps({"fp": ["f1"], "status": "declined"}) + "\n",
@@ -179,6 +194,8 @@ class FailOnTest(unittest.TestCase):
         code, err = self._run(path, "--fail-on", "major")
         self.assertEqual(code, 6)
         self.assertIn("2 findings block:", err)
+        self.assertIn("findings.jsonl could not be read, so declined and "
+                      "fixed findings count too", err)
 
     def test_a_dry_run_has_nothing_to_block(self):
         self.assertEqual(

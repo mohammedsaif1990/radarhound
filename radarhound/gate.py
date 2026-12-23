@@ -52,7 +52,8 @@ def _read(path):
 
 
 def blocking(json_path, level):
-    """``(finding, review id)`` for every finding at or above ``level``.
+    """``(finding, review id)`` for every finding at or above ``level``,
+    and the earlier reports that could not be read.
 
     A finding declined since the review does not count. A review of only
     the newest commits also counts what earlier reviews of the branch
@@ -64,6 +65,9 @@ def blocking(json_path, level):
         store = findings_mod.load_store(
             path.parent.parent / "findings.jsonl")
     except _BROKEN:
+        print("radarhound: --fail-on %s: findings.jsonl could not be read, "
+              "so declined and fixed findings count too" % level,
+              file=sys.stderr)
         store = {}
 
     def status(item):
@@ -71,6 +75,7 @@ def blocking(json_path, level):
 
     found = {key: (item, payload.get("id")) for key, item in _counted(
         payload, lambda item: status(item) != "declined").items()}
+    unread = []
     if payload.get("incremental"):
         for other in sorted(path.parent.glob("*.json"), reverse=True):
             if other.name == path.name:
@@ -82,6 +87,7 @@ def blocking(json_path, level):
                 left = _counted(earlier, lambda item: status(item) not in (
                     "declined", "fixed"))
             except _BROKEN:
+                unread.append(other)
                 continue
             for key, item in left.items():
                 found.setdefault(key, (item, earlier.get("id")))
@@ -90,21 +96,25 @@ def blocking(json_path, level):
     rows = [row for row in found.values()
             if output_mod._shown_severity(row[0]) in wanted]
     return sorted(rows, key=lambda row: order.index(
-        output_mod._shown_severity(row[0])))
+        output_mod._shown_severity(row[0]))), unread
 
 
 def exit_code(json_path, level):
     """``EXIT_BLOCKED`` when a finding blocks, else 0. Says which
-    findings block on stderr. A report that cannot be read is no pass:
-    it gives 1."""
+    findings block on stderr. A report that cannot be read is no pass,
+    an earlier one neither: it gives 1."""
     try:
-        rows = blocking(json_path, level)
+        rows, unread = blocking(json_path, level)
     except _BROKEN as exc:
         print("radarhound: --fail-on %s: the report could not be read (%s)"
               % (level, exc), file=sys.stderr)
         return 1
+    for other in unread:
+        print("radarhound: --fail-on %s: the earlier report %s could not be "
+              "read, so its findings are not known; repair or delete it"
+              % (level, other), file=sys.stderr)
     if not rows:
-        return 0
+        return 1 if unread else 0
     own = Path(json_path).stem
     print("radarhound: --fail-on %s: %d finding%s block%s:"
           % (level, len(rows), "" if len(rows) == 1 else "s",
