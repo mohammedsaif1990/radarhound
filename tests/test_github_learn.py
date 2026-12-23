@@ -158,6 +158,15 @@ class GitHubLearnTest(unittest.TestCase):
                  ("declined", "accepted")),
                 ("no answer", [posted, _comment(2, cache, "ann", "MEMBER")],
                  ("open", "open")),
+                ("not fixed", [posted, _comment(
+                    2, cache + "\nNot fixed yet.", "ann", "MEMBER")],
+                 ("open", "open")),
+                ("a quote in code", [posted, _comment(
+                    2, "```\n%s```\nBy design." % cache, "ann", "MEMBER")],
+                 ("open", "open")),
+                ("code in the answer", [posted, _comment(
+                    2, cache + "\n```\n> x\n```\nBy design.",
+                    "ann", "MEMBER")], ("open", "declined")),
                 ("no quote", [posted, _comment(
                     2, "By design.", "ann", "MEMBER")], ("open", "open")),
                 ("two findings", [posted, _comment(
@@ -217,7 +226,28 @@ class GitHubLearnTest(unittest.TestCase):
                                   ("revbot", "rev", False)):
             with self.subTest(login=login, user=user):
                 self.assertEqual(
-                    github_mod._bot_name(login, [user]), user if same else None)
+                    github_mod._bot_name(
+                        _comment(1, "", login, "MEMBER"), [user]),
+                    user if same else None)
+
+    def test_a_bot_without_the_suffix_must_belong_to_the_repository(self):
+        for who, same in (("NONE", False), ("CONTRIBUTOR", False),
+                          ("COLLABORATOR", True), ("MEMBER", True)):
+            with self.subTest(who):
+                threads, _left = github_mod._bot_threads(
+                    [_comment(1, "x", "rev", who)], ["rev"])
+                self.assertEqual(len(threads), int(same))
+
+    def test_which_replies_say_fixed(self):
+        for text, said in (("Fixed in 1a2b", True),
+                           ("This is fixed now.", True),
+                           ("I did not see that, fixed.", True),
+                           ("Not fixed yet, can you check?", False),
+                           ("It isn't really fixed", False),
+                           ("Is this fixed?", False),
+                           ("Still unfixed", False)):
+            with self.subTest(text):
+                self.assertEqual(gitlab_mod._says_fixed(text), said)
 
     def test_every_page_is_read(self):
         talk = [_comment(n, "hi", "ann") for n in range(100)]

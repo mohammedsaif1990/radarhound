@@ -505,13 +505,18 @@ def _login(comment):
     return str((comment.get("user") or {}).get("login") or "")
 
 
-def _bot_name(login, users):
-    """The entry of ``review_bot_users`` that ``login`` is, or None.
+def _bot_name(comment, users):
+    """The entry of ``review_bot_users`` that wrote ``comment``, or None.
 
     GitHub ends the login of an app in ``[bot]``; the setting may leave
-    that out."""
+    that out. Anybody can register a login without that ending, so such a
+    bot must belong to the repository."""
+    login = _login(comment).lower()
+    if not login.endswith("[bot]") and (
+            comment.get("author_association") not in _INSIDERS):
+        return None
     for user in users:
-        if login.lower() in (str(user).lower(), str(user).lower() + "[bot]"):
+        if login in (str(user).lower(), str(user).lower() + "[bot]"):
             return user
     return None
 
@@ -525,7 +530,7 @@ def _bot_threads(comments, users):
     threads = {}
     left_out = 0
     for item in comments:
-        bot = _bot_name(_login(item), users)
+        bot = _bot_name(item, users)
         start = item.get("in_reply_to_id")
         if start is None:
             if bot is None:
@@ -557,14 +562,17 @@ def _answers(body):
     """(quoted lines, the text below them) for every quote of a comment."""
     pairs = []
     quote, text = [], []
-    for line in body.splitlines() + [">"]:
-        if line.lstrip().startswith(">"):
+    code = False
+    for line in body.splitlines() + [None]:
+        if line is not None and line.lstrip().startswith("```"):
+            code = not code
+        if line is None or not code and line.lstrip().startswith(">"):
             answer = "\n".join(text).strip()
             if answer:
                 pairs.append((quote, answer))
                 quote = []
             text = []
-            quote.append(line)
+            quote.append(line or "")
         elif quote:
             text.append(line)
     return pairs

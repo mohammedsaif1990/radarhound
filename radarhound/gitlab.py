@@ -37,6 +37,11 @@ SEVERITY_RE = re.compile(r"Critical|Major|Minor|Trivial|Nitpick")
 TITLE_RE = re.compile(
     "^\\*\\*([^*\\n]{8,220})\\*\\*[ \\t]*$", re.MULTILINE)
 MARKER_RE = re.compile(r"<!--\s*radarhound\s+fp=([0-9a-f]{16})\s*-->")
+FIXED_RE = re.compile(r"\bfixed\b", re.IGNORECASE)
+#: "not fixed yet", "isn't fixed", "is this fixed?"
+NOT_FIXED_RE = re.compile(
+    r"(?:\b(?:not|never)\b|n['\u2019]t\b)[^.,;\n]*\bfixed\b"
+    r"|\bfixed\b[^.!\n]*\?", re.IGNORECASE)
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 LEARNED_FILE = "memory/learned_mrs.json"
@@ -697,6 +702,11 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
         "branch %r" % source_branch, mr_head_sha, memory_dir)
 
 
+def _says_fixed(text):
+    """True when a reply says that the finding is fixed."""
+    return bool(FIXED_RE.search(text)) and not NOT_FIXED_RE.search(text)
+
+
 def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                        head_sha="", memory_dir=None):
     """Learn from the review threads of one merge or pull request.
@@ -778,7 +788,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     if not (_applied or {}).get("already"):
                         summary["declined"] += 1
                     newly_seen.add(note_id)
-                elif "fixed" in note_body.lower() or (
+                elif _says_fixed(note_body) or (
                         note.get("system")
                         and _is_changed_line_note(note)):
                     try:
