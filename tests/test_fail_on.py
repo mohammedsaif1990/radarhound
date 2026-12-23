@@ -123,6 +123,16 @@ class FailOnTest(unittest.TestCase):
         path = self._save("r2", incremental=False)
         self.assertEqual(self._run(path, "--fail-on", "major")[0], 0)
 
+    def test_an_accepted_finding_blocks_until_it_is_fixed(self):
+        self._save("r1", [_finding("f1")])
+        path = self._save("r2", incremental=True)
+        for status, code in (("open", 6), ("accepted", 6), ("fixed", 0),
+                             ("declined", 0)):
+            with self.subTest(status):
+                self._store(f1=status)
+                self.assertEqual(
+                    self._run(path, "--fail-on", "major")[0], code)
+
     def test_a_blocking_finding_wins_over_exit_1(self):
         blocked = self._save("r1", [_finding("f1")])
         clean = self._save("r2")
@@ -144,6 +154,31 @@ class FailOnTest(unittest.TestCase):
         code, err = self._run(path, "--fail-on", "major")
         self.assertEqual(code, 1)
         self.assertIn("--fail-on major: the report could not be read", err)
+
+    def test_json_of_another_shape_is_no_pass(self):
+        for name, findings in (
+                ("no list", 5),
+                ("a list as fp", [dict(_finding("f1"), fp=["f1"])]),
+                ("a list as group", [
+                    _finding("f1", group=[1], group_head=True)])):
+            with self.subTest(name):
+                path = self._save()
+                path.write_text(json.dumps(
+                    {"id": "r2", "findings": findings}), encoding="utf-8")
+                code, err = self._run(path, "--fail-on", "major")
+                self.assertEqual(code, 1)
+                self.assertIn("the report could not be read", err)
+
+    def test_a_broken_store_or_earlier_report_hides_nothing(self):
+        self._save("r0", [dict(_finding("f0"), fp=["f0"])])
+        self._save("r1", [_finding("f1")])
+        (self.root / ".radarhound" / "findings.jsonl").write_text(
+            json.dumps({"fp": ["f1"], "status": "declined"}) + "\n",
+            encoding="utf-8")
+        path = self._save("r2", [_finding("f2")], incremental=True)
+        code, err = self._run(path, "--fail-on", "major")
+        self.assertEqual(code, 6)
+        self.assertIn("2 findings block:", err)
 
     def test_a_dry_run_has_nothing_to_block(self):
         self.assertEqual(

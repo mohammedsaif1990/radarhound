@@ -107,6 +107,22 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(record["status"], "fixed")
         self.assertEqual(record["history"][-1]["event"], "fixed")
 
+    def test_an_accepted_finding_is_marked_fixed_too(self):
+        first = findings_mod.apply_review(
+            self.store, "r1", [_finding(line=2)], ["a.py"], self.tmp)
+        fp = first["findings"][0]["fp"]
+        store = findings_mod.load_store(self.store)
+        store[fp]["status"] = "accepted"
+        findings_mod.save_store(self.store, store)
+        for text, status in (("one\nchanged\ntwo target\n", "accepted"),
+                             ("one\nthree\n", "fixed")):
+            with self.subTest(status):
+                (self.tmp / "a.py").write_text(text, encoding="utf-8")
+                findings_mod.apply_review(
+                    self.store, "r2", [], ["a.py"], self.tmp)
+                self.assertEqual(
+                    findings_mod.load_store(self.store)[fp]["status"], status)
+
     def test_anchor_kept_stays_open(self):
         findings_mod.apply_review(
             self.store, "r1", [_finding(line=2)], ["a.py"], self.tmp)

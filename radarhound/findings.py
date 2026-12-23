@@ -2092,10 +2092,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
             reported["regression"] = True
             shown.append(reported)
 
-    # Fixed detection: an open finding in a file changed by this review
-    # that did not recur and whose anchor is gone from that file.
+    # Fixed detection: an open or accepted finding in a file changed by
+    # this review that did not recur and whose anchor is gone from it.
     for fp, record in store.items():
-        if fp in seen or record.get("status") != "open":
+        if fp in seen or record.get("status") not in ("open", "accepted"):
             continue
         if str(record.get("file")) not in scope_set:
             continue

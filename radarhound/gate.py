@@ -13,6 +13,10 @@ EXIT_BLOCKED = 6
 
 LEVELS = tuple(name.lower() for name in output_mod.SEVERITY_ORDER)
 
+#: What a broken report or store raises: it cannot be read, it is no
+#: JSON, or it is JSON of another shape.
+_BROKEN = (OSError, ValueError, TypeError, AttributeError)
+
 #: Where a report keeps the findings that count.
 _LISTS = ("findings", "mode_hidden", "still_open")
 
@@ -52,14 +56,14 @@ def blocking(json_path, level):
 
     A finding declined since the review does not count. A review of only
     the newest commits also counts what earlier reviews of the branch
-    raised and is still open: the commit it looked at is the head, and a
-    docs-only push must not turn the check green."""
+    raised and is not fixed yet, accepted or not: the commit it looked at
+    is the head, and a docs-only push must not turn the check green."""
     path = Path(json_path)
     payload = _read(path)
     try:
         store = findings_mod.load_store(
             path.parent.parent / "findings.jsonl")
-    except (OSError, ValueError):
+    except _BROKEN:
         store = {}
 
     def status(item):
@@ -73,12 +77,13 @@ def blocking(json_path, level):
                 continue
             try:
                 earlier = _read(other)
-            except (OSError, ValueError):
+                if earlier.get("branch") != payload.get("branch"):
+                    continue
+                left = _counted(earlier, lambda item: status(item) not in (
+                    "declined", "fixed"))
+            except _BROKEN:
                 continue
-            if earlier.get("branch") != payload.get("branch"):
-                continue
-            for key, item in _counted(
-                    earlier, lambda item: status(item) == "open").items():
+            for key, item in left.items():
                 found.setdefault(key, (item, earlier.get("id")))
     order = output_mod.SEVERITY_ORDER
     wanted = order[:LEVELS.index(level) + 1]
@@ -94,7 +99,7 @@ def exit_code(json_path, level):
     it gives 1."""
     try:
         rows = blocking(json_path, level)
-    except (OSError, ValueError) as exc:
+    except _BROKEN as exc:
         print("radarhound: --fail-on %s: the report could not be read (%s)"
               % (level, exc), file=sys.stderr)
         return 1

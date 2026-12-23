@@ -207,9 +207,11 @@ finding of that severity or higher, and names each one, so a pull request
 check can block a merge. It counts every finding the report has, also the ones
 scout mode hides, but no pre-existing ones and none you declined. After a
 review of only the newest commits it also counts the findings that earlier
-reviews of the branch raised and that are still open. It works on a range that
-was already reviewed too, so after you decline a finding, run it again. 6 wins
-over 1; the other exit codes stay as they are, so a check passes only on 0.
+reviews of the branch raised and that are neither fixed nor declined, also the
+ones you accepted. A finding is fixed when its line is gone from the file, or
+when you say so with `rh feedback <fp> fixed`. It works on a range that was
+already reviewed too, so after a verdict, run it again. 6 wins over 1; the
+other exit codes stay as they are, so a check passes only on 0.
 
 ## Configuration
 
