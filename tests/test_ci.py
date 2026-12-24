@@ -177,8 +177,12 @@ class GitLabJobTest(unittest.TestCase):
                     "CI_MERGE_REQUEST_PROJECT_ID": "42",
                     "CI_MERGE_REQUEST_SOURCE_PROJECT_ID": "42",
                     "CI_PROJECT_PATH": "acme/tools/widget"}
-        api = mock.patch.object(gitlab_mod.GlabClient, "api",
-                                return_value={"username": "bot"})
+        self.token = {"scopes": ["api"], "granular": False}
+        api = mock.patch.object(
+            gitlab_mod.GlabClient, "api",
+            side_effect=lambda path: {
+                "user": {"username": "bot"},
+                "personal_access_tokens/self": self.token}[path])
         self.api = api.start()
         self.addCleanup(api.stop)
 
@@ -194,16 +198,22 @@ class GitLabJobTest(unittest.TestCase):
     def test_the_project_of_the_job_wins_over_the_config(self):
         config = self.repo / ".radarhound" / "config.toml"
         config.parent.mkdir()
-        for path, after in (("acme/tools/widget", "acme/tools/widget"),
-                            ("", "acme/old")):
+        for path, after, result in (
+                ("acme/tools/widget", "acme/tools/widget", 0),
+                ("", "acme/old", 2)):
             with self.subTest(path):
+                self.reviews.clear()
                 config.write_text('gitlab_project = "acme/old"\n'
                                   'max_minutes = 9\n', encoding="utf-8")
                 self.env["CI_PROJECT_PATH"] = path
-                self.ci()
+                code, _checked, out = self.ci()
                 cfg = config_mod.load(self.repo)
                 self.assertEqual((cfg.gitlab_project, cfg.max_minutes),
                                  (after, 9))
+                self.assertEqual((code, len(self.reviews)),
+                                 (result, 0 if result else 1))
+                self.assertEqual("CI_PROJECT_PATH is empty" in out,
+                                 bool(result))
 
     def test_a_token_that_cannot_sign_in_stops_before_any_model_call(self):
         self.api.side_effect = gitlab_mod.GlabError("401 Unauthorized")
@@ -215,6 +225,29 @@ class GitLabJobTest(unittest.TestCase):
         self.assertFalse((self.repo / ".radarhound").exists())
         code, checked, _out = self.ci("--dry-run")
         self.assertEqual((code, checked, len(self.reviews)), (0, [], 1))
+
+    def test_a_token_that_cannot_write_stops_before_any_model_call(self):
+        for scopes in (["read_api", "read_user"], []):
+            with self.subTest(scopes):
+                self.token = {"scopes": scopes, "granular": False}
+                code, checked, out = self.ci()
+                self.assertEqual((code, checked, self.reviews), (2, [], []))
+                self.assertIn("only the scopes: %s; this job needs" % (
+                    ", ".join(scopes) or "none"), out)
+
+    def test_a_token_that_does_not_say_its_rights_is_accepted(self):
+        def old_gitlab(path):
+            if path != "user":
+                raise gitlab_mod.GlabError("404 Not Found")
+
+        for answer in ({"scopes": ["granular"], "granular": True},
+                       {"scopes": None}, None, old_gitlab):
+            with self.subTest(answer):
+                self.reviews.clear()
+                self.token = answer
+                if answer is old_gitlab:
+                    self.api.side_effect = old_gitlab
+                self.assertEqual((self.ci()[0], len(self.reviews)), (0, 1))
 
     def test_a_merge_request_from_another_project_is_left_out(self):
         for name, value in (

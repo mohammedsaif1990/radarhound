@@ -70,6 +70,10 @@ def merge_request(env):
             "CI_MERGE_REQUEST_PROJECT_ID",
             "CI_MERGE_REQUEST_SOURCE_PROJECT_ID")):
         return None
+    if not env.get("CI_PROJECT_PATH"):
+        # The review would go to the project that the config names.
+        raise Refused("could not read the project of this job: "
+                      "CI_PROJECT_PATH is empty")
     return int(number)
 
 
@@ -78,14 +82,25 @@ def _check_gitlab_token():
     the job would pay for a review that it cannot post."""
     from . import gitlab as gitlab_mod
 
+    client = gitlab_mod.GlabClient()
+    needs = ("this job needs an access token with the scope api in the masked "
+             "variable GITLAB_TOKEN. The job token cannot write comments, and "
+             "a protected variable does not reach the merge request of an "
+             "unprotected branch")
     try:
-        gitlab_mod.GlabClient().api("user")
+        client.api("user")
     except gitlab_mod.GlabError as exc:
-        raise Refused(
-            "could not sign in to GitLab (%s); this job needs an access token "
-            "with the scope api in the masked variable GITLAB_TOKEN. The job "
-            "token cannot write comments, and a protected variable does not "
-            "reach the merge request of an unprotected branch" % exc)
+        raise Refused("could not sign in to GitLab (%s); %s" % (exc, needs))
+    try:
+        token = client.api("personal_access_tokens/self") or {}
+        scopes = token.get("scopes")
+    except gitlab_mod.GlabError:
+        return  # an older GitLab, or a token of another kind
+    # The scopes of a fine-grained token do not say what it may do.
+    if (isinstance(scopes, list) and "api" not in scopes
+            and not token.get("granular")):
+        raise Refused("the GitLab token has only the scopes: %s; %s"
+                      % (", ".join(scopes) or "none", needs))
 
 
 def _name_project(root, path):
@@ -93,7 +108,7 @@ def _name_project(root, path):
     says; ``rh init`` finds the project only on some hosts."""
     from . import config as config_mod
 
-    if path and config_mod.load(root).gitlab_project != path:
+    if config_mod.load(root).gitlab_project != path:
         config_mod.set_value(root, "gitlab_project", path)
 
 
