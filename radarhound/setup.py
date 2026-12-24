@@ -125,33 +125,31 @@ def default_branch(root):
 def exclude_paths(root, patterns):
     """Add ``patterns`` to ``.git/info/exclude`` unless they are in it already.
 
-    Returns the patterns added. The exclude file is local to this clone, so
-    nothing in the repository changes.
+    Returns the patterns added, or None when the file cannot be read or
+    written. It is local to this clone, so nothing in the repository changes.
     """
-    from . import gitutil
+    from . import project as project_mod
 
-    try:
-        git_dir = gitutil.run(["rev-parse", "--git-common-dir"], cwd=root).strip()
-    except Exception:
-        return []
-    exclude = Path(git_dir)
-    if not exclude.is_absolute():
-        exclude = Path(root) / exclude
-    exclude = exclude / "info" / "exclude"
+    exclude = project_mod.exclude_file(root)
+    if exclude is None:
+        return None
     try:
         current = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-    except OSError:
-        return []
+    except (OSError, UnicodeError):
+        return None
     lines = set(current.splitlines())
     added = [pattern for pattern in patterns if pattern not in lines]
     if not added:
         return []
-    exclude.parent.mkdir(parents=True, exist_ok=True)
     text = current
     if text and not text.endswith("\n"):
         text += "\n"
     text += "".join("%s\n" % pattern for pattern in added)
-    exclude.write_text(text, encoding="utf-8")
+    try:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text(text, encoding="utf-8")
+    except OSError:
+        return None
     return added
 
 
@@ -207,21 +205,23 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     label = dict((key, lab) for key, lab, _p, _d in AGENTS).get(agent, "None")
     out.heading("Setting up Radarhound for %s" % label)
 
-    # 1. Keep machine-local files out of git, in this clone only: init
-    # leaves the .gitignore of the project alone.
+    # 1. Keep machine-local files out of git, in this clone only. Init looks
+    # for that line and then leaves the .gitignore of the project alone.
     local = [".radarhound/"]
     if agent == "claude-code":
         local.append(".claude/commands/rh-*.md")
     added = exclude_paths(root, local)
-    if added:
+    if added is None:
+        out.skip("Cannot use .git/info/exclude; .gitignore keeps the reviews "
+                 "and the call log out of git instead")
+    elif added:
         out.ok("Kept out of git (in .git/info/exclude): %s" % ", ".join(added))
     else:
         out.ok("State folder already kept out of git")
 
     # 2. The state folder and config.
     with _captured() as log:
-        code = project_mod.init(cwd=str(root), no_engine=True,
-                                 gitignore_lines=False)
+        code = project_mod.init(cwd=str(root), no_engine=True)
     if code != 0:
         out.bad("Could not create .radarhound/:")
         out.line(log.getvalue().rstrip())
@@ -299,8 +299,7 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     if profile_ready:
         out.line("  ... writing the project profile (one model call)")
         with _captured() as log:
-            project_mod.init(cwd=str(root), refresh=True,
-                             gitignore_lines=False)
+            project_mod.init(cwd=str(root), refresh=True)
         status = [line for line in log.getvalue().splitlines() if "profile:" in line]
         detail = status[-1].split("profile:", 1)[1].strip() if status else "done"
         if detail.startswith("skipped") or "fail" in detail:

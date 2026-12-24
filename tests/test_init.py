@@ -83,15 +83,22 @@ class InitTest(unittest.TestCase):
         self.assertEqual(lines.count(".radarhound/reviews/"), 1)
         self.assertEqual(lines.count(".radarhound/calls.jsonl"), 1)
 
-    def test_init_adds_its_lines_when_only_this_clone_ignores_them(self):
-        # Teammates do not have the exclude file of this clone.
+    def test_only_the_exclude_line_of_setup_replaces_the_gitignore_lines(self):
+        # The ignore file of the user is no reason: teammates lack it.
+        own = self.repo / "own-ignore"
+        own.write_text(".radarhound/\n", encoding="utf-8")
+        subprocess.run(["git", "config", "core.excludesFile", str(own)],
+                       cwd=str(self.repo), check=True)
+        self.assertEqual(main(["init"]), 0)
+        gitignore = self.repo / ".gitignore"
+        self.assertEqual(gitignore.read_text(encoding="utf-8"),
+                         ".radarhound/reviews/\n.radarhound/calls.jsonl\n")
+        gitignore.unlink()
         exclude = self.repo / ".git" / "info" / "exclude"
         exclude.parent.mkdir(exist_ok=True)
         exclude.write_text(".radarhound/\n", encoding="utf-8")
-        self.assertEqual(main(["init"]), 0)
-        self.assertEqual(
-            (self.repo / ".gitignore").read_text(encoding="utf-8"),
-            ".radarhound/reviews/\n.radarhound/calls.jsonl\n")
+        self.assertEqual(main(["init", "--no-engine", "--refresh"]), 0)
+        self.assertFalse(gitignore.exists())
 
     def test_init_config_has_no_engine_overrides(self):
         from radarhound import config as config_mod

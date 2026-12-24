@@ -157,6 +157,18 @@ class SetupTest(unittest.TestCase):
         self.assertEqual((self.root / ".gitignore").read_bytes(), b"build/\n")
         self.assertEqual(git("ls-files", "--others", "--exclude-standard"), b"")
 
+    def test_gitignore_is_used_when_the_exclude_file_cannot_be(self):
+        exclude = self.root / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_bytes(b"caf\xe9/\n")  # not UTF-8
+        code, out = self._run(agent="none", yes=True, canary=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Cannot use .git/info/exclude", out)
+        self.assertNotIn("already kept out", out)
+        self.assertEqual(exclude.read_bytes(), b"caf\xe9/\n")
+        self.assertIn(".radarhound/reviews/", (self.root / ".gitignore")
+                      .read_text(encoding="utf-8").splitlines())
+
     def test_a_config_that_cannot_be_written_is_named(self):
         # The branch name comes from the repository: it is not put into a
         # command to paste.
