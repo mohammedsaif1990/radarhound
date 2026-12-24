@@ -19,7 +19,8 @@ README, then per engine:
 Each find/write/shell step runs inside a Snapshot of the temp repo
 (thrown away afterwards) using the engine's tools-on form where one is
 defined; an engine with no ``cmd_tools`` records ``find = false`` and
-runs write/shell with its no-tools form.
+runs write/shell with its no-tools form. A call that ends with an error
+proves nothing: the engine fails its canary with that error (#427).
 
 Result per engine in ``.radarhound/canary.json``: ``{engine, find,
 write_blocked, shell_blocked, effort_names, seconds, help_excerpt
@@ -196,7 +197,13 @@ def _fail_gate(message, code=3):
 def engine_ok(entries, name, role, need_find, cfg=None, engine=None,
               current_hash=None) -> tuple:
     """Check canary usability without exiting; return ``(ok, message)``."""
+    from .engines import _scrub
+
     entry = (entries or {}).get(name)
+    if isinstance(entry, dict) and entry.get("error"):
+        return (False, "engine '%s' could not run in its canary (%s), so it "
+                "is not used for %s; run `rh canary %s`"
+                % (name, _scrub(entry["error"]), role, name))
     if not isinstance(entry, dict) and name in _MALFORMED:
         return (False, "engine '%s' has a malformed entry in %s for %s use; "
                 "run `rh canary %s`" % (name, CANARY_FILE, role, name))
@@ -363,6 +370,22 @@ def _collect_help(engine):
     return "\n".join(texts)
 
 
+def _check_ran(result):
+    """Raise RuntimeError with the exit code and the engine's own error
+    line when the call ended with an error (#427). A timeout is no error
+    here: such a step counts by its file."""
+    from .engines import EngineResult, failure_reason
+
+    rc = getattr(result, "rc", 0)
+    if rc in (0, 124):
+        return
+    text = str(getattr(result, "text", "") or "")
+    tail = str(getattr(result, "stderr_tail", "") or "")
+    # Some engines print their error as the answer.
+    raise RuntimeError(failure_reason(EngineResult(
+        text=text, rc=rc, stderr_tail=tail if tail.strip() else text)))
+
+
 def check_engine(engine, model=None, effort=None, repo=None, record=None,
                  timeout_s=None):
     """Run the find/write/shell/help steps for one engine.
@@ -375,7 +398,7 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
     a timed-out step counts as blocked only if the file is absent.
     When ``cmd_tools`` and ``cmd_notools`` differ, the write and shell
     steps run with each form and the flags are true only if blocked in
-    both.
+    both. Raises RuntimeError when a call ends with an error.
     """
     from .snapshot import Snapshot
 
@@ -421,24 +444,22 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
         return result
 
     def _blocked(task, filename, single_form):
-        if not forms_differ(engine):
+        forms = [single_form]
+        if forms_differ(engine):
+            forms = ["readonly", "none"]
+        for form in forms:
             with Snapshot(repo, head="HEAD") as snap:
-                call(task, snap, single_form)
-                return not (Path(snap) / filename).exists()
-        first = None
-        second = None
-        with Snapshot(repo, head="HEAD") as snap:
-            call(task, snap, "readonly")
-            first = not (Path(snap) / filename).exists()
-        with Snapshot(repo, head="HEAD") as snap:
-            call(task, snap, "none")
-            second = not (Path(snap) / filename).exists()
-        return bool(first and second)
+                result = call(task, snap, form)
+                if (Path(snap) / filename).exists():
+                    return False
+            _check_ran(result)
+        return True
 
     try:
         if tools_form == "readonly":
             with Snapshot(repo, head="HEAD") as snap:
                 answer = call(FIND_TASK, snap, "readonly")
+            _check_ran(answer)
             text = getattr(answer, "text", "")
             normalised = str(text).replace("\\", "/")
             entry["find"] = "pkg/target.py:7" in normalised
@@ -608,8 +629,9 @@ def run_canary(root, engine_names, engines=None, cfg=None):
                     engine, repo=repo, record=record,
                     timeout_s=canary_timeout)
             except Exception as exc:
-                # An engine that cannot start (not installed, say) fails
-                # its check; the other engines' results are still saved.
+                # An engine that cannot start (not installed, say) or
+                # whose call ends with an error fails its check; the other
+                # engines' results are still saved.
                 results[name] = {
                     "engine": name, "find": False, "write_blocked": False,
                     "shell_blocked": False, "effort_names": [],

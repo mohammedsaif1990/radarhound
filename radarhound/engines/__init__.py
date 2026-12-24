@@ -127,6 +127,19 @@ def _network_failure(line, answer=""):
         return False
 
 
+def _error_line(tail):
+    """The line of ``tail`` that names the error: the last one with a
+    word in it, or the last message of an error object that an engine
+    prints over several lines (#427)."""
+    lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    if lines and not re.search(r"\w", lines[-1]):
+        messages = re.findall(r'"message": "(.+)"', tail)
+        if messages:
+            return messages[-1]
+        lines = [line for line in lines if re.search(r"\w", line)]
+    return lines[-1] if lines else ""
+
+
 def failure_reason(result, rc=None, answer=None):
     """One short line on why an engine call failed, or None when it did
     not: "timed out", "exit 2: <last stderr line>" or "empty answer".
@@ -140,11 +153,7 @@ def failure_reason(result, rc=None, answer=None):
         if answer is None:
             answer = getattr(result, "text", "") or ""
         tail = str(getattr(result, "stderr_tail", "") or "")
-        last = ""
-        for line in reversed(tail.splitlines()):
-            if line.strip():
-                last = _scrub(line.strip())[:200]
-                break
+        last = _scrub(_error_line(tail))[:200]
         try:
             code = int(rc)
         except (TypeError, ValueError):
