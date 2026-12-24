@@ -3572,8 +3572,10 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     merged["findings"] = list(shown_findings)
     if variants:
         merged["variants"] = variants
+    # The first run numbered its groups from 1, as this one does.
     merged["mode_hidden"] = list(resume_mod._union_by_fp(
-        source.get("mode_hidden"), hidden_findings))
+        resume_mod.strip_group_keys(source.get("mode_hidden")),
+        hidden_findings))
     try:
         merged["lesson_texts"] = output_mod.cited_lessons(
             merged, all_lessons)

@@ -920,6 +920,27 @@ def fact_dates(ids, lessons):
             and str(lesson.get("id")) in ids}
 
 
+def cited_ids_line(payload, finding):
+    """The lessons that ``finding`` cites, with the day of each fact, for a
+    reader who has no list of them. Their words stay with the reviewer:
+    a lesson may tell more than this change does."""
+    texts, facts = payload.get("lesson_texts"), payload.get("lesson_facts")
+    if not isinstance(texts, dict):
+        return ""
+    if not isinstance(facts, dict):
+        facts = {}
+    cited = lesson_ids_in("\n".join(
+        str(finding.get(key) or "")
+        for key in ("title", "body", "trigger", "unsure_why")))
+    named = [lesson_id + (" (a fact of %s)" % (
+                 facts[lesson_id] or "an unknown day")
+                 if lesson_id in facts else "")
+             for lesson_id in sorted(cited.intersection(texts),
+                                     key=_lesson_sort_key)]
+    return ("Cites lessons that the reviewer keeps for this project: %s."
+            % ", ".join(named)) if named else ""
+
+
 def _lesson_sort_key(lesson_id):
     try:
         return (0, int(lesson_id[1:]))

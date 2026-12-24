@@ -166,6 +166,8 @@ class AssertionDirectionTest(unittest.TestCase):
             'require(host.contains("%s")) { "why" }',
             'XCTAssertTrue(host.contains("%s"))',
             '#expect(host.contains("%s"))',
+            '#require(host.contains("%s"))',
+            'expectThat(host).not().not().contains("%s")',
             'assert!(host.contains("%s"));',
             'expectThat(host).contains("%s")',
             "fun `isn't (gone`() = assertThat(host).contains(\"%s\") // it's",
@@ -185,6 +187,8 @@ class AssertionDirectionTest(unittest.TestCase):
         says_neither = (
             'assertThat(host) // .contains("%s")',
             'assertThat(host) /* .contains("%s") */',
+            'assertThat(host // its text\n    .trim()).contains("%s")',
+            'assertTrue(host /* cut */ .trim().contains("%s"))',
             'if (host.contains("%s")) return',
             'val has = host.contains("%s")',
             'assertTrue(host.lines().none { it.contains("%s") })',

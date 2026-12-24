@@ -127,6 +127,13 @@ class JsPinTest(unittest.TestCase):
             near % "url": "new URL('../src/index.ts', import.meta.url)",
             near % "template": "`${__dirname}/../src/index.ts`",
             near % "run": "'main.ts'",
+            near % "folder": "join(process.cwd(), 'main.ts')",
+            near % "base": "new URL('./only.ts', base)",
+            near % "lines": "new URL(\n  '../src/index.ts',\n"
+                            "  import.meta.url,\n)",
+            near % "module": "require.resolve('../src/index.ts')",
+            near % "meta": "fileURLToPath(import.meta.resolve('../main.ts'))",
+            "tests/filled.test.ts": "`packages/${name}/lib/only.ts`",
             "tests/full.test.ts": "join(DIR, 'packages', 'a/src/index.ts')",
             "tests/run_root.test.ts": "'packages/a/src/index.ts'",
             "tests/one.test.ts": "join(DIR, 'packages', name, 'lib/only.ts')"}
@@ -134,6 +141,8 @@ class JsPinTest(unittest.TestCase):
             near % "above": "join(__dirname, '../../../src/index.ts')",
             near % "none": "join(__dirname, 'main.ts')",
             near % "variable": "join(DIR, 'src/index.ts')",
+            near % "beside": "require.resolve('./only.ts')",
+            near % "package": "require.resolve('a/lib/only.ts')",
             "packages/b/tests/b.test.ts": "join(__dirname, '../main.ts')",
             "packages/b/tests/run.test.ts": "'main.ts'",
             "tests/root.test.ts": "'src/index.ts'",
