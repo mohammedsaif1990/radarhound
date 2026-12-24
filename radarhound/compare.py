@@ -203,6 +203,7 @@ def run(root, cfg, names, review_id=None, engines=None):
     columns = []
     try:
         with snapshot_mod.Snapshot(root, head=head) as snap:
+            review_mod._strip_agent_files(snap, cfg)
             for name, engine in built:
                 print("radarhound: checking %d findings with %s"
                       % (len(findings), name), file=sys.stderr)

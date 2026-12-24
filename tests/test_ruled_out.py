@@ -97,7 +97,8 @@ class TaskTest(unittest.TestCase):
         finding = {"file": "f.py", "title": "New", "ruled_out": [{}]}
         for verdict in ("CONFIRMED", "REFUTED"):
             _kind, entry = verify_mod._split_verdict(
-                finding, {"verdict": verdict, "why": "w"})
+                finding, {"verdict": verdict, "why": "w",
+                          "evidence": ["f.py:1"]})
             self.assertNotIn("ruled_out", json.dumps(entry))
 
 
@@ -132,13 +133,14 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn(REASON, first)
         _commit(self.repo, "f.py", "rule = 2\n")
         second = self._verify_tasks("Only the draft is checked", base="main")
-        self.assertIn("A rule is hidden", second)
+        self.assertIn('"A rule is hidden", "why"', second)
         self.assertIn(REASON, second)
         _commit(self.repo, "f.py", "rule = 4\n")
         self._verify_tasks("A rule is hidden", "CONFIRMED", base="main")
         _commit(self.repo, "f.py", "rule = 5\n")
         fourth = self._verify_tasks("One more", base="main")
-        self.assertNotIn("A rule is hidden", fourth)
+        # As an earlier finding it is named; as a refuted claim it is not.
+        self.assertNotIn('"A rule is hidden", "why"', fourth)
         self.assertIn("Only the draft is checked", fourth)
         _git(self.repo, "checkout", "-q", "-b", "other")
         _commit(self.repo, "f.py", "rule = 3\n")

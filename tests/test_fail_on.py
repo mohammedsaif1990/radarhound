@@ -187,9 +187,8 @@ class FailOnTest(unittest.TestCase):
 
     def test_a_broken_store_hides_nothing_and_is_named(self):
         self._save("r1", [_finding("f1")])
-        (self.root / ".radarhound" / "findings.jsonl").write_text(
-            json.dumps({"fp": ["f1"], "status": "declined"}) + "\n",
-            encoding="utf-8")
+        # A damaged line is only skipped (#415); a folder cannot be read.
+        (self.root / ".radarhound" / "findings.jsonl").mkdir()
         path = self._save("r2", [_finding("f2")], incremental=True)
         code, err = self._run(path, "--fail-on", "major")
         self.assertEqual(code, 6)
