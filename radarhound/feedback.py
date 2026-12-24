@@ -291,8 +291,7 @@ def apply_verdict(root, fp, verb, reason="", source=None,
     }
     if covered:
         item["group_members"] = covered
-    # Lesson counts: take back every superseded item's, add the new one's,
-    # and save once.
+    # Lesson counts: take back every superseded item's, add the new one's.
     changes = {}
     for entry in earlier:
         field = "declined" if entry.get("kind") == "declined" else "accepted"
@@ -301,18 +300,7 @@ def apply_verdict(root, fp, verb, reason="", source=None,
     field = "declined" if kind == "declined" else "accepted"
     for lesson_id in lesson_ids:
         changes[(lesson_id, field)] = changes.get((lesson_id, field), 0) + 1
-    if any(changes.values()):
-        lessons = lessons_mod.load_lessons(root, memory_dir)
-        for (lesson_id, name), delta in changes.items():
-            lesson = lessons_mod.get_lesson(lessons, lesson_id)
-            if lesson is None or not delta:
-                continue
-            try:
-                lesson[name] = max(0, int(lesson.get(name, 0)) + delta)
-            except (TypeError, ValueError):
-                lesson[name] = max(0, delta)
-        lessons_mod.check_retirement(lessons)
-        lessons_mod.save_and_regenerate(root, lessons, memory_dir)
+    before = json.loads(json.dumps(items))
     if earlier:
         item["replaces"] = earlier[-1].get("kind")
         if any(entry.get("distilled") for entry in earlier):
@@ -325,6 +313,26 @@ def apply_verdict(root, fp, verb, reason="", source=None,
         save_feedback(root, items + [item], memory_dir)
     else:
         append_feedback(root, item, memory_dir)
+    # The counts are saved once, after the verdict they come from. When that
+    # fails the verdict is taken back, so the same command run again counts
+    # it, and counts it once.
+    if any(changes.values()):
+        try:
+            lessons = lessons_mod.load_lessons(root, memory_dir)
+            for (lesson_id, name), delta in changes.items():
+                lesson = lessons_mod.get_lesson(lessons, lesson_id)
+                if lesson is None or not delta:
+                    continue
+                try:
+                    lesson[name] = max(0, int(lesson.get(name, 0)) + delta)
+                except (TypeError, ValueError):
+                    lesson[name] = max(0, delta)
+            lessons_mod.check_retirement(lessons)
+            lessons_mod.save_lessons(root, lessons, memory_dir)
+        except Exception:
+            save_feedback(root, before, memory_dir)
+            raise
+        lessons_mod.regenerate_md(root, lessons, memory_dir)
     if covered:
         item = dict(item, group_members_where=covered_where)
     if released:

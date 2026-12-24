@@ -162,7 +162,7 @@ def _valid_indexes(items, count):
             return None
         try:
             number = int(entry)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if number < 0 or number >= count:
             return None

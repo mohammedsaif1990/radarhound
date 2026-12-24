@@ -941,6 +941,16 @@ def _context_record(context):
     return {"title": title, "description_chars": len(desc)}
 
 
+def _failure_kinds_text(kinds):
+    """``"3 x timed out, 1 x exit 2"`` from a payload's ``failure_kinds``,
+    the most frequent first, or ""."""
+    try:
+        ranked = sorted(kinds.items(), key=lambda row: (-row[1], row[0]))
+        return ", ".join("%d x %s" % (n, kind) for kind, n in ranked)
+    except (AttributeError, TypeError):
+        return ""
+
+
 def incomplete_summary(record):
     """Return ``(n, m, unit, reason, verify_failed)`` for an incomplete run.
 
@@ -949,8 +959,9 @@ def incomplete_summary(record):
     unanswered questions (ask failures plus failed/skipped probes)
     over kept questions; sweep mode counts failed/skipped hunt chunks
     over chunks. ``reason`` is ``budget_hit`` when set, else
-    ``"engine failures"``. ``cli.py`` reads the same summary so the
-    stderr warning agrees with the report line.
+    ``"engine failures"`` with the kinds of the failed calls behind it.
+    ``cli.py`` reads the same summary so the stderr warning agrees with
+    the report line.
     """
     try:
         status = (record or {}).get("status", "")
@@ -962,7 +973,9 @@ def incomplete_summary(record):
         budget_hit = (record or {}).get("budget_hit")
     except Exception:
         budget_hit = None
-    reason = budget_hit if budget_hit else "engine failures"
+    kinds = _failure_kinds_text((record or {}).get("failure_kinds"))
+    reason = budget_hit if budget_hit else (
+        "engine failures" + (": " + kinds if kinds else ""))
     try:
         verify_failed = len((record or {}).get("verify_failures") or [])
     except TypeError:
@@ -1062,8 +1075,8 @@ def incomplete_warning(record):
     elif slept:
         tail += (" The computer slept for %s during this review; run the "
                  "review again." % slept)
-    elif str(reason or "").startswith("engine failing"):
-        if "; last: " in str(reason):
+    elif str(reason or "").startswith(("engine failing", "engine failures:")):
+        if "; last: " in str(reason) or "failures:" in str(reason):
             tail += (" Each failed call is in .radarhound/calls.jsonl "
                      "(with the engine's last error line, when it printed "
                      "one); fix the cause, then run the review again.")

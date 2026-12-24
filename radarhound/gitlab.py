@@ -548,7 +548,7 @@ def parse_matches(text, bot_count, rh_count):
             continue
         try:
             cr = int(obj["cr"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if cr < 0 or cr >= bot_count or cr in mapping:
             continue
@@ -558,7 +558,7 @@ def parse_matches(text, bot_count, rh_count):
             continue
         try:
             rh_index = int(rh)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if 0 <= rh_index < rh_count:
             mapping[cr] = rh_index

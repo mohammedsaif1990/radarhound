@@ -3530,6 +3530,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "grouping": grouping,
         "call_budget": call_budget,
         "minute_budget": budget.max_minutes,
+        "failure_kinds": dict(budget.failure_kinds),
         "budget_hit": budget.hit or budget.check(),
         "budget_overrun_minutes": round(budget.overrun_minutes(), 1),
         "findings": list(new_shown),
@@ -4779,6 +4780,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     )
     if variants:
         payload["variants"] = variants
+    payload["failure_kinds"] = dict(budget.failure_kinds)
     payload["command"] = _finish_command(payload, rerun_flags)
     payload["decided"] = list(cfg.decided)
     if doc_missing_refs:
@@ -5456,6 +5458,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
     if _unread:
         _eval_notes.append(_unread)
     _add_classifier_note(_eval_notes)
+    payload["failure_kinds"] = dict(budget.failure_kinds)
     if _eval_notes:
         payload["engine_notes"] = list(_eval_notes)
     try:

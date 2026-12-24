@@ -627,6 +627,8 @@ def merge_payload(source, resumed, new_review_id, running_version,
     merged["budget_hit"] = (resumed.get("budget_hit")
                             if resumed.get("budget_hit") is not None
                             else source.get("budget_hit"))
+    merged["failure_kinds"] = (resumed.get("failure_kinds")
+                               or source.get("failure_kinds") or {})
     for key in ("findings", "refuted", "suppressed", "still_open",
                 "carried", "tracked", "mode_hidden", "hunt_failures",
                 "verify_failures", "rules_errors"):

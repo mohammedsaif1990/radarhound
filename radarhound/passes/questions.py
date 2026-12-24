@@ -338,7 +338,7 @@ def _candidate_to_question(obj, valid):
     else:
         try:
             line = int(raw_line)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
     if line is None or line < 1:
         return None

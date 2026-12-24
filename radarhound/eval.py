@@ -353,7 +353,7 @@ def parse_eval_matches(text, key_count, rh_count):
             continue
         try:
             key = int(obj.get("key"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if key < 0 or key >= key_count or key in mapping:
             continue
@@ -364,7 +364,7 @@ def parse_eval_matches(text, key_count, rh_count):
         else:
             try:
                 rh_index = int(rh)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 mapping[key] = (None, "miss")
                 continue
             if rh_index < 0 or rh_index >= rh_count:

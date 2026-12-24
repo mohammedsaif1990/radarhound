@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import feedback as feedback_mod
 from radarhound import findings as findings_mod
@@ -113,6 +114,35 @@ class FeedbackTest(unittest.TestCase):
         lesson = lessons_mod.get_lesson(
             lessons_mod.load_lessons(self.repo), "L1")
         self.assertEqual(lesson["declined"], 1)
+
+    def test_a_verdict_whose_save_failed_counts_once_when_repeated(self):
+        fp = "e" * 16
+        for first, broken in (
+                (None, (feedback_mod, "append_feedback")),
+                ("accept", (feedback_mod, "save_feedback")),
+                (None, (lessons_mod, "save_lessons")),
+                ("accept", (lessons_mod, "save_lessons"))):
+            with self.subTest(first=first, broken=broken[1]):
+                self._store(fp, ["L1"])
+                lessons = lessons_mod.load_lessons(self.repo)
+                lessons[0].update(accepted=5, declined=5)
+                lessons_mod.save_lessons(self.repo, lessons)
+                feedback_mod.save_feedback(self.repo, [])
+                if first:
+                    feedback_mod.apply_verdict(self.repo, fp, first)
+                before = feedback_mod.load_feedback(self.repo)
+                with mock.patch.object(*broken, side_effect=OSError("full")):
+                    with self.assertRaises(OSError):
+                        feedback_mod.apply_verdict(self.repo, fp, "decline")
+                self.assertEqual(feedback_mod.load_feedback(self.repo), before)
+                feedback_mod.apply_verdict(self.repo, fp, "decline")
+                lesson = lessons_mod.load_lessons(self.repo)[0]
+                self.assertEqual((lesson["accepted"], lesson["declined"]),
+                                 (5, 6))
+                self.assertEqual(
+                    [item["kind"] for item in
+                     feedback_mod.load_feedback(self.repo)
+                     if not item.get("superseded")], ["declined"])
 
     def test_unknown_fp_exits_2_naming_it(self):
         err = io.StringIO()

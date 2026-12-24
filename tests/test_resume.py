@@ -566,6 +566,15 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(merged["minutes"], 1.5)
         self.assertEqual(merged["deduped"], 1)
 
+    def test_the_failure_kinds_are_those_of_the_newer_run(self):
+        old, new = {"timed out": 2}, {"exit 1": 1}
+        for resumed, expected in ((new, new), ({}, old), (None, old)):
+            merged = resume_mod.merge_payload(
+                {"failure_kinds": old}, {"failure_kinds": resumed},
+                "20260103-000000-aaaaaaa", "9.9.9", [],
+                resumed_ran_probe=True)
+            self.assertEqual(merged["failure_kinds"], expected)
+
     def test_time_by_pass_and_grouping_merged(self):
         merged, _chunks, _scope = self._merged()
         by_pass = {row["pass"]: row

@@ -657,6 +657,34 @@ class ReviewInfoB15Test(unittest.TestCase):
         self.assertEqual(info["unit"], "hunt chunks")
         self.assertEqual(info["incomplete_reason"], "engine failures")
 
+    def test_the_report_names_the_kinds_of_the_failures(self):
+        from radarhound import engines as engines_mod
+        from radarhound.engines.fake import FakeEngine
+        from radarhound.output import incomplete_warning
+        from radarhound.review import run_review
+
+        self._incomplete_repo()
+        engines_mod.register("fake", FakeEngine(responses={"*": ""}))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            info = run_review()
+        self.assertRegex(info["incomplete_reason"],
+                         r"^engine failures: \d+ x empty answer$")
+        report = Path(info["md"]).read_text(encoding="utf-8")
+        self.assertIn("not answered (%s). This is not a clean result. Each "
+                      "failed call is in .radarhound/calls.jsonl"
+                      % info["incomplete_reason"], report)
+        payload = {"status": "incomplete", "hunt_failures": [1],
+                   "chunks": [1], "failure_kinds": {"exit 2": 1,
+                                                    "timed out": 3}}
+        self.assertIn("(engine failures: 3 x timed out, 1 x exit 2)",
+                      incomplete_warning(payload))
+        for kinds in (None, {}, ["x"], {"exit 2": "many"}):
+            self.assertIn("(engine failures). This is not a clean result.",
+                          incomplete_warning(dict(payload,
+                                                  failure_kinds=kinds)))
+        self.assertIn("(calls)", incomplete_warning(
+            dict(payload, budget_hit="calls")))
+
     def test_cli_warns_on_stderr_and_stays_exit_1(self):
         from radarhound.cli import main as cli_main
 
