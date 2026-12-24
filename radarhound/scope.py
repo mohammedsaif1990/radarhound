@@ -32,13 +32,28 @@ class Scope:
     # Files an incremental range left out because only a merge of the
     # base into the branch changed them since the last review (#187).
     base_only: list = field(default_factory=list)
-    # Why a stored baseline was not used (#66); "" when none was dropped.
+    # What to say about the start of the range: a stored baseline that was
+    # not used (#66), or what a merge of the base makes the review read
+    # (#201). "" when there is nothing to say.
     baseline_note: str = ""
+    # After a merge of the base: what the diff of a file starts from, so
+    # that it shows only the branch's own lines (#201).
+    starts: dict = field(default_factory=dict)
+
+    def start_of(self, path):
+        """The commit or tree that the diff of ``path`` starts from."""
+        return self.starts.get(path, self.range_from)
 
 
 STALE_BASELINE_NOTE = (
     "the last review's commit is already in the base (a reused branch "
     "name, or the base moved past it), so the whole range")
+
+
+MERGE_UNREAD_NOTE = (
+    "git could not tell what merging the base brought into the branch (git "
+    "before 2.38 cannot, and a shallow clone may lack a commit); the review "
+    "may also show changes of the base")
 
 
 def baseline_in_base(repo, candidate, merge_base, head_sha):
@@ -62,37 +77,81 @@ def baseline_in_base(repo, candidate, merge_base, head_sha):
         return False
 
 
+def _merged_tree(repo, last_sha, base_sha):
+    """``(tree, conflicts)``: ``last_sha`` with ``base_sha`` merged in, and
+    the paths where that merge conflicts. Git makes the tree without the
+    index and the checkout; one that cannot (before 2.38) gives ``""``."""
+    from . import gitutil
+
+    try:
+        out = gitutil.run(["merge-tree", "--write-tree", "--name-only",
+                           "--no-messages", "-z", last_sha, base_sha],
+                          cwd=str(repo))
+    except gitutil.GitError as exc:
+        if exc.returncode != 1:  # 1: conflicts
+            return "", []
+        out = exc.stdout
+    tree, *conflicts = out.split("\0")
+    return tree, [path for path in conflicts if path]
+
+
 def drop_base_only(repo, files, base_sha, last_sha, head_sha):
-    """``(kept, left_out)``: when the base was merged into the branch
-    after the review that ended at ``last_sha`` (the merge-base is not an
-    ancestor of it), the range ``last_sha..head`` takes in every file the
-    base changed. A file that the branch itself does not change against
-    the base (``base..head``) is left out (#187). On any git error the
-    files are kept."""
+    """``(kept, left_out, starts, note)``: when the base was merged into the
+    branch after the review that ended at ``last_sha`` (the merge-base is
+    not an ancestor of it), the range ``last_sha..head`` takes in all that
+    the base changed. The branch's own work is what differs between
+    ``last_sha`` with the base merged in and the head. A file without such
+    a difference is left out (#187), and ``starts`` names what the diffs
+    of the others start from (#201). In a file where that merge conflicts
+    this is the base: its diff shows all of the branch's lines, also those
+    from before ``last_sha``. A git that cannot merge like this leaves out
+    the files that are the same as in the base, and on any other git error
+    the files are kept. ``note`` names the files that start from the base,
+    or says that git could not tell the changes of the base apart."""
     from . import gitutil
 
     if not base_sha or base_sha == head_sha:
         # The head is on the base itself: nothing to tell apart.
-        return list(files), []
+        return list(files), [], {}, ""
     try:
         gitutil.run(["merge-base", "--is-ancestor", base_sha, last_sha],
                     cwd=str(repo))
-        return list(files), []
+        return list(files), [], {}, ""
     except gitutil.GitError:
         pass
+    tree, conflicts = _merged_tree(repo, last_sha, base_sha)
+    starts, note = {}, MERGE_UNREAD_NOTE
     try:
-        raw = gitutil.run(["diff", "-z", "--name-only", "-M",
-                           "%s..%s" % (base_sha, head_sha)], cwd=str(repo))
-    except gitutil.GitError:
-        return list(files), []
-    own = {name for name in raw.split("\0") if name}
-    kept, left_out = [], []
-    for item in files:
-        if item.path in own or (item.old_path and item.old_path in own):
-            kept.append(item)
+        own = changed_files(repo, base_sha, head_sha)
+        if tree:
+            kept = changed_files(repo, tree, head_sha)
+            # A file with a conflict may have a new name in the head.
+            clash = set(conflicts)
+            clash |= {item.path for item in kept if item.old_path in clash}
+            again = [item for item in own
+                       if item.path in clash or item.old_path in clash]
+            clash |= {item.path for item in again}
+            kept = [item for item in kept if item.path not in clash]
+            starts = {item.path: tree for item in kept}
+            starts.update((item.path, base_sha) for item in again)
+            kept = sorted(kept + again, key=lambda item: item.path)
+            note = ""
+            if again:
+                note = ("%d file%s read from the base on, because merging "
+                        "the base into the last reviewed commit conflicts "
+                        "there: %s" % (
+                            len(again), "" if len(again) == 1 else "s",
+                            ", ".join(item.path for item in again[:5])
+                            + (", ..." if len(again) > 5 else "")))
         else:
-            left_out.append(item.path)
-    return kept, left_out
+            names = {item.path for item in own}
+            kept = [item for item in files
+                    if item.path in names or item.old_path in names]
+    except gitutil.GitError:
+        return list(files), [], {}, MERGE_UNREAD_NOTE
+    paths = {item.path for item in kept}
+    return kept, [item.path for item in files
+                    if item.path not in paths], starts, note
 
 
 def state_key(repo, head, head_sha):
@@ -230,6 +289,43 @@ def _parse_name_status(raw):
     return result
 
 
+def changed_files(repo, start, head_sha):
+    """The :class:`ChangedFile` list of ``start..head_sha``, by path."""
+    from . import gitutil
+
+    diff_range = "%s..%s" % (start, head_sha)
+    numbers = _parse_numstat(gitutil.run(
+        ["diff", "-z", "--numstat", "-M", diff_range], cwd=str(repo)))
+    statuses = _parse_name_status(gitutil.run(
+        ["diff", "-z", "--name-status", "-M", diff_range], cwd=str(repo)))
+    files = []
+    for new_path, (added, deleted, old) in numbers.items():
+        status, old_from_status = statuses.get(new_path, ("M", None))
+        old_path = old if old is not None else old_from_status
+        files.append(
+            ChangedFile(
+                path=new_path,
+                added=added,
+                deleted=deleted,
+                status=status,
+                old_path=old_path,
+            )
+        )
+    for new_path, (status, old_path) in statuses.items():
+        if new_path not in numbers:
+            files.append(
+                ChangedFile(
+                    path=new_path,
+                    added=0,
+                    deleted=0,
+                    status=status,
+                    old_path=old_path,
+                )
+            )
+    files.sort(key=lambda item: item.path)
+    return files
+
+
 def resolve(repo, base=None, head=None, full=False, state=None, key=None):
     """Resolve the diff scope for ``head`` against ``base`` (or state).
 
@@ -288,42 +384,10 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
             incremental = False
             baseline_note = STALE_BASELINE_NOTE
 
-    diff_range = "%s..%s" % (range_from, head_sha)
-    numstat_raw = gitutil.run(["diff", "-z", "--numstat", "-M", diff_range], cwd=repo)
-    status_raw = gitutil.run(
-        ["diff", "-z", "--name-status", "-M", diff_range], cwd=repo
-    )
-    numbers = _parse_numstat(numstat_raw)
-    statuses = _parse_name_status(status_raw)
-
-    files = []
-    for new_path, (added, deleted, old) in numbers.items():
-        status, old_from_status = statuses.get(new_path, ("M", None))
-        old_path = old if old is not None else old_from_status
-        files.append(
-            ChangedFile(
-                path=new_path,
-                added=added,
-                deleted=deleted,
-                status=status,
-                old_path=old_path,
-            )
-        )
-    for new_path, (status, old_path) in statuses.items():
-        if new_path not in numbers:
-            files.append(
-                ChangedFile(
-                    path=new_path,
-                    added=0,
-                    deleted=0,
-                    status=status,
-                    old_path=old_path,
-                )
-            )
-    files.sort(key=lambda item: item.path)
-    base_only = []
+    files = changed_files(repo, range_from, head_sha)
+    base_only, starts = [], {}
     if incremental:
-        files, base_only = drop_base_only(
+        files, base_only, starts, baseline_note = drop_base_only(
             repo, files, merge_base, range_from, head_sha)
     return Scope(
         base_sha=merge_base,
@@ -333,4 +397,5 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
         incremental=incremental,
         base_only=base_only,
         baseline_note=baseline_note,
+        starts=starts,
     )

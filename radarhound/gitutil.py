@@ -11,11 +11,13 @@ import subprocess
 
 
 class GitError(Exception):
-    """A git subprocess failed. The raw stderr is kept on ``.stderr``."""
+    """A git subprocess failed. The raw stderr is kept on ``.stderr``, and
+    what it printed before on ``.stdout``."""
 
-    def __init__(self, message, stderr="", returncode=None):
+    def __init__(self, message, stderr="", returncode=None, stdout=""):
         super().__init__(message)
         self.stderr = stderr
+        self.stdout = stdout
         self.returncode = returncode
 
 
@@ -55,6 +57,7 @@ def run(args, cwd=None, env=None, timeout=None):
             % (" ".join(cmd[1:]), completed.returncode, err),
             stderr=completed.stderr or "",
             returncode=completed.returncode,
+            stdout=completed.stdout or "",
         )
     return completed.stdout
 
