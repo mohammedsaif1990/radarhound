@@ -71,6 +71,12 @@ class SameLineTest(unittest.TestCase):
         self._files({"a.js": block, "b.js": "\n" + block})
         self.assertEqual(self._places(_finding("a.js", 1, 3)), ["b.js:2"])
 
+    def test_no_place_is_cut_off(self):
+        lines = ["step%d(source, live, options);\n" % n for n in range(3)]
+        self._files({"a.js": "".join(lines)})
+        self._files({"b%d.js" % n: lines[n % 3] for n in range(12)})
+        self.assertEqual(len(self._places(_finding("a.js", 1, 3))), 12)
+
     def test_lines_that_say_nothing_are_not_looked_for(self):
         common = "logger.info('the job has started');"
         for line in ("// the live folder is copied here", "return null;",
@@ -90,7 +96,7 @@ class SameLineTest(unittest.TestCase):
             with self.subTest(file=finding["file"]):
                 self.assertIsNone(self._places(finding))
 
-    def _verify(self, verdict):
+    def _verify(self, verdict, tools="readonly"):
         answer = {"index": 0, "why": "yes", "evidence": [], "unread": []}
         answer.update(verdict)
         tasks = []
@@ -99,8 +105,10 @@ class SameLineTest(unittest.TestCase):
             tasks.append(task)
             return json.dumps(answer)
 
+        engine = FakeEngine(respond)
+        engine.spec = {"tools": tools}
         kept, refuted, _records = verify_mod.run_verify(
-            [_finding()], "light", FakeEngine(respond), "fake", self.cfg,
+            [_finding()], "light", engine, "fake", self.cfg,
             str(self.root), budget_mod.Budget(9, 30),
             self.root / "calls.jsonl", "r1")
         return kept, refuted, tasks[0]
@@ -125,6 +133,15 @@ class SameLineTest(unittest.TestCase):
             "verdict": "UNSURE", "same_at": ["tools/promos.js:1"]})
         self.assertNotIn("same_at", kept[0])
 
+    def test_an_engine_without_tools_is_not_asked(self):
+        self._files({"tools/deals.js": "// copy\n%s\n" % COPY,
+                    "tools/promos.js": "%s\n" % COPY})
+        kept, _refuted, task = self._verify(
+            {"verdict": "CONFIRMED", "same_at": ["tools/promos.js:1"]},
+            tools="none")
+        self.assertNotIn("same_line", task)
+        self.assertFalse(kept[0].get("same_at"))
+
     def test_a_failed_search_leaves_the_review_as_it_is(self):
         self._files({"tools/deals.js": "// copy\n%s\n" % COPY})
         with mock.patch.object(same_line_mod, "_search",
@@ -148,6 +165,7 @@ class SameLineTest(unittest.TestCase):
             call="fix now")]))
         self.assertIn(line, "\n".join(
             review_mod._pre_existing_entry_lines(finding)))
+        self.assertIn(line, review_mod._finding_md_block(finding))
         self.assertIn(line, github_mod.comment_body(
             {"id": "r1", "findings": [finding]}, "o/r", "a" * 40))
         for value in (None, [], "tools/c.js:9"):
@@ -157,8 +175,8 @@ class SameLineTest(unittest.TestCase):
         from radarhound.passes import group as group_mod
 
         found = [
-            _finding("a.js", 1, 1, same_at=["b.js:4", "c.js:9"]),
-            _finding("b.js", 4, 4, same_at=["a.js:1", "d.js:2"])]
+            _finding("a.js", 1, 1, same_at=["b.js:4", "b.js:6", "c.js:9"]),
+            _finding("b.js", 4, 6, same_at=["a.js:1", "d.js:2"])]
         engine = FakeEngine(lambda *_args: '{"groups": [[1, 2]]}')
         group_mod.group_findings(
             found, engine, "fake", self.cfg, str(self.root),

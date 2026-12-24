@@ -120,6 +120,18 @@ def with_same_lines(findings, snapshot, cfg):
                            for seen, near in places):
                     places.append((other, number))
         if places:
-            finding["same_line"] = [
-                "%s:%d" % place for place in sorted(places)[:MAX_PLACES]]
+            finding["same_line"] = ["%s:%d" % place
+                                    for place in sorted(places)]
     return findings
+
+
+def outside(places, findings):
+    """The ``path:line`` places that stand in none of the findings."""
+    spans = [span for span in map(_span, findings) if span]
+    kept = []
+    for place in places:
+        path, _colon, number = place.rpartition(":")
+        if not any(path == own and start <= int(number) <= end
+                   for own, start, end in spans):
+            kept.append(place)
+    return kept

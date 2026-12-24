@@ -810,12 +810,17 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     if workers < 1:
         workers = 1
     findings = list(findings)
-    try:
-        findings = same_line_mod.with_same_lines(findings, snapshot, cfg)
-    except Exception as exc:
-        print("verify: other places of the cited lines were not searched "
-              "(%s)" % (str(exc).splitlines() or ["error"])[0][:200],
-              file=sys.stderr)
+    # An engine without tools cannot open the places and would guess.
+    spec = getattr(engine, "spec", None)
+    if not isinstance(spec, dict) or spec.get("tools", "none") != "none":
+        try:
+            findings = same_line_mod.with_same_lines(
+                findings, snapshot, cfg)
+        except Exception as exc:
+            print("verify: other places of the cited lines were not "
+                  "searched (%s)"
+                  % (str(exc).splitlines() or ["error"])[0][:200],
+                  file=sys.stderr)
     batches = list(_batches(findings, depth))
     try:
         base_available = bool(_write_base_files(snapshot, base_sha, findings))

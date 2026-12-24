@@ -5046,6 +5046,10 @@ def _finding_md_block(finding):
     if unread:
         lines.append("")
         lines.append(unread)
+    same_at = output_mod.same_at_line(finding)
+    if same_at:
+        lines.append("")
+        lines.append(same_at)
     return "\n".join(lines)
 
 
