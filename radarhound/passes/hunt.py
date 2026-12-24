@@ -540,6 +540,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
     primary failures new chunks go to the first fallback.
     """
     from .. import calllog as calllog_mod
+    from .. import progress
     from .. import router as router_mod
 
     if rules is None:
@@ -835,6 +836,8 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
             return None
 
         while True:
+            progress.note(stage, len(tasks) - len(pending_new)
+                          - len(retry_queue) - len(in_flight), len(tasks))
             while len(in_flight) < parallel:
                 nxt = _take_next()
                 if nxt is None:
@@ -881,29 +884,11 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
             # when no slot can take more work.
             if (pending_new or retry_queue) and not in_flight:
                 break
-            # When budget blocks further submits, still drain in-flight.
-            # Check whether further submits are possible.
-            more_possible = bool(pending_new or retry_queue) and (
-                budget.check(reserve_pct) is None)
-            done_set = None
-            if more_possible and len(in_flight) >= parallel:
-                from concurrent.futures import wait as _wait
-
-                done_set, _ = _wait(
-                    list(in_flight), return_when=FIRST_COMPLETED)
-            elif in_flight and not more_possible:
-                # Drain everything that is running.
-                from concurrent.futures import wait as _wait2
-
-                done_set, _ = _wait2(list(in_flight))
-                # After draining, remaining pending are skipped.
-            elif in_flight:
-                from concurrent.futures import wait as _wait3
-
-                done_set, _ = _wait3(
-                    list(in_flight), return_when=FIRST_COMPLETED)
-            else:
-                break
+            # Take each result as it comes, also when nothing more can start:
+            # the progress line counts it, and a failed call is asked again
+            # while the others still run.
+            done_set, _ = wait(
+                list(in_flight), return_when=FIRST_COMPLETED)
             for future in list(done_set or []):
                 meta = in_flight.pop(future, None)
                 if meta is None:

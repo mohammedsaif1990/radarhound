@@ -50,6 +50,21 @@ class FlagTest(unittest.TestCase):
             findings_mod.flag_bad_citations([finding], self.tmp), 0)
         self.assertNotIn("bad_cites", finding)
 
+    def test_the_reason_of_a_closed_question_is_checked_too(self):
+        def question(why):
+            return {"file": "src/app.py", "no_defect_why": why}
+
+        questions = [question("the caller checks it (src/lib.py:314-316)"),
+                     question("see lines 2-40"),
+                     question("src/lib.py:2 returns first"),
+                     question(None), "no question"]
+        findings_mod.flag_question_citations(questions, self.tmp)
+        self.assertEqual(
+            [item.get("bad_cites") for item in questions[:4]],
+            [["src/lib.py:314 (the file has 3 lines)",
+              "src/lib.py:316 (the file has 3 lines)"],
+             ["src/app.py:40 (the file has 10 lines)"], None, None])
+
     def test_evidence_past_the_end_is_flagged(self):
         finding = _finding(evidence=["src/app.py:3", "src/lib.py:769"])
         self.assertEqual(

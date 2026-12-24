@@ -210,6 +210,36 @@ class ReportCommandTest(unittest.TestCase):
         self.assertEqual(info["status"], "reviewed")
         self.assertNotIn("Run it again with", text)
 
+    def test_a_wrong_line_in_the_reason_of_a_question_is_said(self):
+        repo = self._repo()
+        (repo / ".radarhound" / "config.toml").write_text(
+            'hunt_engines = ["fake"]\nverify_engine = "fake"\n'
+            'ask_engine = "fake"\nhunt_mode = "questions"\n'
+            'triage_engine = ""\n', encoding="utf-8")
+        checked = ('{"no_defect": true, "why": "guarded at code.py:99", '
+                   '"evidence": ["code.py:1"]}\n'
+                   '{"done": true, "files_read": 1}')
+        probe = [""]
+
+        def answer(task, *_):
+            if "lines plus the last one" in task:
+                return ('{"q": "it prints", "file": "code.py", "line": 1, '
+                        '"risk": 5, "lens": "state", "look_at": []}\n'
+                        '{"done": true}')
+            return probe[0]
+
+        for flags, status in (({}, "incomplete"),
+                              ({"resume": True}, "reviewed"),
+                              ({"full": True, "again": True}, "reviewed")):
+            with self.subTest(flags=flags):
+                info, text = self._review(repo, answer=answer, **flags)
+                self.assertEqual(info["status"], status)
+                self.assertEqual(
+                    "guarded at code.py:99 [Check the citation: "
+                    "`code.py:99` (the file has 1 lines) is past the end"
+                    in text, status == "reviewed")
+                probe[0] = checked
+
     def test_the_printed_resume_asks_only_the_open_question(self):
         question = json.dumps({"q": "it prints", "file": "code.py",
                                "line": 1, "risk": 5, "lens": "state",

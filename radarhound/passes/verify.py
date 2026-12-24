@@ -924,6 +924,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     ``note`` goes into the task, ``stage`` names the calls in the log.
     """
     from .. import calllog as calllog_mod
+    from .. import progress
     from . import same_line as same_line_mod
     from .hunt import engine_defaults as hunt_engine_defaults
 
@@ -1028,6 +1029,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
         no call runs any more: one that still runs may succeed."""
         running = {}
         while planned or running:
+            progress.note("verify", len(record_by_batch) - len(planned)
+                          - len(running), len(record_by_batch))
             while planned and len(running) < workers:
                 reason = budget.failing()
                 if reason is not None and running:
@@ -1046,6 +1049,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             done, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in sorted(done, key=lambda item: running[item][0]):
                 yield running.pop(future) + (future,)
+        progress.note("verify", len(record_by_batch), len(record_by_batch))
 
     def _queue_retry(number, indexes):
         """Ask once more for the findings of batch ``number`` that got no

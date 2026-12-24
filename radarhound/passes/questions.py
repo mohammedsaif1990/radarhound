@@ -1862,7 +1862,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     _parallel_n = 3
                 if _parallel_n < 1:
                     _parallel_n = 1
-                from concurrent.futures import ThreadPoolExecutor as _SibPool
+                from concurrent.futures import (
+                    ThreadPoolExecutor as _SibPool, as_completed)
+                from .. import progress
                 from threading import Lock as _SibLock
                 _sib_lock = _SibLock()
 
@@ -1909,7 +1911,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 try:
                     _futures = [_pool.submit(_run_one, _job)
                                 for _job in list(_sibling_jobs)]
-                    for _fut in _futures:
+                    progress.note("sibling", 0, len(_futures))
+                    for _done, _fut in enumerate(as_completed(_futures), 1):
+                        progress.note("sibling", _done, len(_futures))
                         try:
                             _gn_done, _res_done, _why_done = _fut.result()
                         except Exception:

@@ -297,6 +297,58 @@ class FallbackB5Test(unittest.TestCase):
         self.assertTrue(b_records)
         self.assertEqual(b_records[0]["model"], "mb")
 
+    def _hunt_at_once(self, files, engine, budget, fallback=None):
+        """Hunt with two calls at a time; the status of each chunk."""
+        chunks = [Chunk(files=[f], diff_lines=5) for f in files]
+        hunt_mod.run_hunt(
+            chunks, {f: "diff %s" % f for f in files}, _scope_for(files),
+            FakeEngine(engine), "a", _cfg(parallel=2, related_code=False),
+            self.tmp, budget, self.tmp / "calls.jsonl", "r1", root=None,
+            fallback_engines=[("b", FakeEngine(fallback))] if fallback
+            else None)
+        return [(chunk.hunt["status"], chunk.hunt.get("engine"))
+                for chunk in chunks]
+
+    def test_a_failed_call_is_asked_again_while_another_runs(self):
+        asked, in_time = threading.Event(), []
+
+        def engine(task, *_):
+            if "diff a1.py" in task:
+                return ""
+            in_time.append(asked.wait(20))
+            return _answer()
+
+        def fallback(*_):
+            asked.set()
+            return _answer()
+
+        self.assertEqual(
+            self._hunt_at_once(["a1.py", "a2.py"], engine,
+                               budget_mod.Budget(40, 30), fallback),
+            [("ok", "b"), ("ok", "a")])
+        self.assertEqual(in_time, [True])
+
+    def test_running_calls_count_when_the_budget_is_used_up(self):
+        budget = budget_mod.Budget(3, 30)
+        noted, in_time = threading.Event(), []
+        real = budget.note_outcome
+
+        def note(*args, **kwargs):
+            noted.set()
+            return real(*args, **kwargs)
+
+        def engine(task, *_):
+            if "diff a2.py" in task:
+                in_time.append(noted.wait(20))
+            return _answer()
+
+        budget.note_outcome = note
+        statuses = self._hunt_at_once(
+            ["a1.py", "a2.py", "a3.py"], engine, budget)
+        self.assertEqual([status for status, _name in statuses],
+                         ["ok", "ok", "skipped"])
+        self.assertEqual(in_time, [True])
+
     def test_two_failures_switch_new_chunks_to_fallback(self):
         files = ["f1.py", "f2.py", "f3.py"]
         scope = _scope_for(files)

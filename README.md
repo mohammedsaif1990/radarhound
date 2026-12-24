@@ -146,6 +146,10 @@ rh stats                       # reviews, findings, time and money
 
 `rh <command> --help` lists every flag.
 
+While a review runs, it prints a line on stderr every three minutes: how
+long it has been running, the step it is in, and how many engine calls of
+that step are done.
+
 A review reads a branch from the clone's remotes, so a branch that exists
 only on your machine is not seen by a review clone: push it to `origin`,
 then run `rh review --head my-branch`. When the clone has no local
