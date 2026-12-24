@@ -655,7 +655,9 @@ class ReviewInfoB15Test(unittest.TestCase):
         self.assertGreater(info["unanswered"], 0)
         self.assertEqual(info["asked"], len(info["chunks"]))
         self.assertEqual(info["unit"], "hunt chunks")
-        self.assertEqual(info["incomplete_reason"], "engine failures")
+        self.assertEqual(info["incomplete_reason"],
+                         "engine failures; unreadable answers: %d"
+                         % info["unanswered"])
 
     def test_the_report_names_the_kinds_of_the_failures(self):
         from radarhound import engines as engines_mod
@@ -687,6 +689,12 @@ class ReviewInfoB15Test(unittest.TestCase):
                                                   failure_kinds=kinds)))
         self.assertIn("(calls)", incomplete_warning(
             dict(payload, budget_hit="calls")))
+        # A call that was repeated is not the cause of an unreadable answer.
+        rows = [{"reason": "unparsed"}, {"reason": "rc"}, 1]
+        payload.update(hunt_failures=rows, probe_failures=rows,
+                       failure_kinds={"timed out": 1})
+        self.assertIn("(engine failures; unreadable answers: 2; failed "
+                      "calls: 1 x timed out)", incomplete_warning(payload))
 
     def test_cli_warns_on_stderr_and_stays_exit_1(self):
         from radarhound.cli import main as cli_main

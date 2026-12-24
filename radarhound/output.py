@@ -951,6 +951,17 @@ def _failure_kinds_text(kinds):
         return ""
 
 
+def _unreadable_answers(record):
+    """How many of the unanswered chunks and questions got an answer that
+    could not be read."""
+    rows = []
+    for key in ("hunt_failures", "probe_failures"):
+        part = (record or {}).get(key)
+        rows += part if isinstance(part, list) else []
+    return sum(isinstance(row, dict) and row.get("reason") == "unparsed"
+               for row in rows)
+
+
 def incomplete_summary(record):
     """Return ``(n, m, unit, reason, verify_failed)`` for an incomplete run.
 
@@ -959,7 +970,8 @@ def incomplete_summary(record):
     unanswered questions (ask failures plus failed/skipped probes)
     over kept questions; sweep mode counts failed/skipped hunt chunks
     over chunks. ``reason`` is ``budget_hit`` when set, else
-    ``"engine failures"`` with the kinds of the failed calls behind it.
+    ``"engine failures"`` with the number of unreadable answers and the
+    kinds of all failed calls behind it.
     ``cli.py`` reads the same summary so the stderr warning agrees with
     the report line.
     """
@@ -974,8 +986,11 @@ def incomplete_summary(record):
     except Exception:
         budget_hit = None
     kinds = _failure_kinds_text((record or {}).get("failure_kinds"))
+    unread = _unreadable_answers(record)
     reason = budget_hit if budget_hit else (
-        "engine failures" + ("; failed calls: " + kinds if kinds else ""))
+        "engine failures"
+        + ("; unreadable answers: %d" % unread if unread else "")
+        + ("; failed calls: " + kinds if kinds else ""))
     try:
         verify_failed = len((record or {}).get("verify_failures") or [])
     except TypeError:
