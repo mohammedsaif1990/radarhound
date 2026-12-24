@@ -3746,7 +3746,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                      no_fetch=False, branch=None, scope_choice=None,
                      pre_existing=None, report_mode=None, again=False,
                      pr=None, sleep_watch=None, force=False,
-                     resume=False, engine_choice=None, decided=None):
+                     resume=False, engine_choice=None, decided=None,
+                     fail_on=None):
     """Run the review flow. Returns an info dict.
 
     ``engines`` optionally injects ``{name: engine}`` instances (tests);
@@ -3760,6 +3761,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     ``context`` directly supplies ``{"title", "description"}``.
     ``engine_choice`` is ``{pass: engine}`` for this review (``--engine``).
     ``decided`` is the file of statements for the verify step (#25).
+    ``fail_on`` changes nothing here: only the command that an incomplete
+    review prints names it, and the command line acts on it.
     """
     from . import budget as budget_mod
     from . import canary as canary_mod
@@ -3784,7 +3787,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         scope=scope_choice if scope_choice != "auto" else None,
         hunt_mode=hunt_mode, mode=report_mode, pre_existing=pre_existing,
         title=title, description_file=description_file, decided=decided,
-        engine=engine_choice, post=post, no_fetch=no_fetch, force=force)
+        engine=engine_choice, post=post, no_fetch=no_fetch, force=force,
+        fail_on=fail_on)
     start = Path(repo) if repo is not None else Path.cwd()
     root = project_mod.find_root(start)
     cfg = config_mod.load(root)
@@ -4987,7 +4991,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                branch=None, scope_choice=None, pre_existing=None,
                report_mode=None, again=False, pr=None, force=False,
                resume=False, wait_lock=False, engine_choice=None,
-               decided=None):
+               decided=None, fail_on=None):
     """Run the review flow, one at a time per repo (B33).
 
     Takes ``.radarhound/review.lock`` unless ``dry_run`` is set;
@@ -5006,7 +5010,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
             again=again, pr=pr, force=force, resume=resume,
-            engine_choice=engine_choice, decided=decided)
+            engine_choice=engine_choice, decided=decided, fail_on=fail_on)
     _sweep_old_temp_folders()
     from . import config as config_mod
     from . import project as project_mod
@@ -5112,7 +5116,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                     pre_existing=pre_existing, report_mode=report_mode,
                     again=again, pr=pr, force=force, resume=resume,
                     wait_lock=True, engine_choice=engine_choice,
-                    decided=decided)
+                    decided=decided, fail_on=fail_on)
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
@@ -5148,7 +5152,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 pre_existing=pre_existing, report_mode=report_mode,
                 again=again, pr=pr, sleep_watch=_sleep_watch, force=force,
                 resume=resume, engine_choice=engine_choice,
-                decided=decided)
+                decided=decided, fail_on=fail_on)
     finally:
         running_mod.unregister(running_path)
         try:

@@ -571,6 +571,7 @@ def _main(argv):
                 resume=getattr(args, "resume", False),
                 wait_lock=getattr(args, "wait", False),
                 engine_choice=_engine_choice(args),
+                fail_on=args.fail_on,
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)

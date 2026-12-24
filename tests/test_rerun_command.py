@@ -200,7 +200,8 @@ class ReportCommandTest(unittest.TestCase):
                  "hunt_mode": "sweep", "report_mode": "scout",
                  "pre_existing": "off", "no_fetch": True, "force": True,
                  "title": "Fix it", "memory_dir": "notes dir",
-                 "engine_choice": {"hunt": "fake", "verify": "fake"}}
+                 "engine_choice": {"hunt": "fake", "verify": "fake"},
+                 "fail_on": "major"}
         repo = self._repo()
         info, text = self._review(repo, **flags)
         self.assertEqual(info["status"], "incomplete")
@@ -230,7 +231,10 @@ class ReportCommandTest(unittest.TestCase):
                                "look_at": []})
         checked = json.dumps({"no_defect": True, "why": "guarded",
                               "evidence": ["code.py:1"]})
-        for flags in ({}, {"full": True, "again": True}):
+        for flags, command in (
+                ({}, "rh review --resume"),
+                ({"full": True, "again": True, "fail_on": "minor"},
+                 "rh review --resume --fail-on minor")):
             with self.subTest(flags=flags):
                 repo = self._repo()
                 (repo / ".radarhound" / "config.toml").write_text(
@@ -247,9 +251,9 @@ class ReportCommandTest(unittest.TestCase):
 
                 info, text = self._review(repo, answer=answer, **flags)
                 self.assertEqual(info["status"], "incomplete")
-                self.assertEqual(info["command"], "rh review --resume")
+                self.assertEqual(info["command"], command)
                 self.assertIn(
-                    "\n> Run it again with: `rh review --resume`\n", text)
+                    "\n> Run it again with: `%s`\n" % command, text)
                 probe[0] = checked + '\n{"done": true, "files_read": 1}'
                 again, _ = _cli(shlex.split(info["command"])[1:],
                                 {"status": "reviewed"})

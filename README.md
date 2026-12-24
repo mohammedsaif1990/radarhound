@@ -163,8 +163,9 @@ whole cycle: review, present the findings, record your verdicts, fix, review
 again.
 
 For Claude Code it also installs slash commands into the project's
-`.claude/commands`. Each command file names one repository, so a shared folder
-such as `~/.claude/commands` can serve only one project.
+`.claude/commands`. Each of these files names this repository. To have the
+commands in every project, run `rh slash install --user` once: those run in the
+repository they are typed in.
 
 Codex and OpenCode get the same commands. In OpenCode type `/rh-review`
 (`.opencode/commands`). In Codex they are skills, so type `$rh-review`
