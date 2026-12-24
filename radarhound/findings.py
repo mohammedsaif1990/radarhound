@@ -2104,6 +2104,60 @@ def _earlier_links(store, relation, file_path, line_start,
     return reverses, repeats, undoes
 
 
+RULED_OUT_LIMIT = 3
+
+
+def _int_line(finding):
+    try:
+        return int(finding.get("line_start") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _claim_key(finding):
+    return (_norm_path(finding.get("file")),
+            normalize_title(finding.get("title")))
+
+
+def _stored_rows(stored, key):
+    """The list under ``key`` of a stored review, empty when it is none."""
+    rows = stored.get(key)
+    return rows if isinstance(rows, list) else []
+
+
+def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
+    """Give each finding ``ruled_out``: up to ``limit`` claims in its file
+    that earlier reviews of the branch refuted, nearest line first, each
+    with the reason, for the verifier to check against the code of today
+    (#355). ``reviews`` maps a review id to the stored review, oldest
+    first. The newest answer to a claim counts: of two reasons the later
+    one, and a claim that a later review confirmed is not ruled out.
+    Findings without any get no key."""
+    claims = {}
+    for stored in (reviews or {}).values():
+        for old in _stored_rows(stored, "findings"):
+            if isinstance(old, dict) and old.get("verdict") == "CONFIRMED":
+                claims.pop(_claim_key(old), None)
+        for entry in _stored_rows(stored, "refuted"):
+            old = entry.get("finding") if isinstance(entry, dict) else None
+            if not isinstance(old, dict) or not entry.get("reason"):
+                continue
+            claims[_claim_key(old)] = {
+                "file": _norm_path(old.get("file")),
+                "line_start": _int_line(old),
+                "title": old.get("title"),
+                "why": str(entry["reason"]),
+            }
+    for finding in findings or []:
+        line = _int_line(finding)
+        near = sorted(
+            (claim for claim in claims.values()
+             if claim["file"] == _norm_path(finding.get("file"))),
+            key=lambda claim: abs(claim["line_start"] - line))
+        if near:
+            finding["ruled_out"] = near[:limit]
+
+
 def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, carry_from=None, earlier_reviews=None):
     """Fold one review's findings into the store.
 

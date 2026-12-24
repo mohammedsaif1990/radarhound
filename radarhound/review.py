@@ -559,6 +559,29 @@ def append_pre_existing_md(root, review_id, range_str, findings, snapshot):
     return len(blocks)
 
 
+def _branch_reviews(reviews_dir, state_key):
+    """``{review id: the stored review}`` for every review of
+    ``state_key`` (the branch), oldest first; the ids alone name its
+    earlier reviews. An id starts with its second; after that comes a
+    commit, which says nothing about the order, so the file's time does."""
+    out = {}
+    try:
+        paths = sorted(
+            Path(reviews_dir).glob("*.json"),
+            key=lambda path: (path.name[:15], path.stat().st_mtime_ns))
+    except OSError:
+        return out
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (isinstance(data, dict) and data.get("branch") == state_key
+                and data.get("id")):
+            out[str(data["id"])] = data
+    return out
+
+
 def _find_latest_reviewed_ancestor(root, head_sha, base_sha=None, key=None):
     """Return ``(head_sha, id)`` of the newest earlier review payload.
 
@@ -3359,21 +3382,10 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 snapshot_dir=snap)
             kept_new, _dropped = resume_mod.filter_new_findings(
                 new_probe_findings, exclusion, snapshot_dir=snap)
+            _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+            _branch_review_ids = set(_earlier_reviews)
             try:
-                if reviews_dir.is_dir():
-                    for _rp in reviews_dir.glob("*.json"):
-                        try:
-                            _rd = json.loads(
-                                _rp.read_text(encoding="utf-8"))
-                        except (OSError, ValueError):
-                            continue
-                        if (isinstance(_rd, dict)
-                                and _rd.get("branch") == state_key
-                                and _rd.get("id")):
-                            _branch_review_ids.add(_rd.get("id"))
-            except OSError:
-                pass
-            try:
+                findings_mod.attach_ruled_out(kept_new, _earlier_reviews)
                 findings_mod.attach_earlier(
                     root / ".radarhound" / "findings.jsonl",
                     kept_new, snap, _branch_review_ids)
@@ -4491,23 +4503,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 "cited lines were not mapped from the diff to the file "
                 "(%s)" % type(exc).__name__)
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
+        _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+        _branch_review_ids = set(_earlier_reviews)
         try:
-            _reviews_scan = root / ".radarhound" / "reviews"
-            _branch_review_ids = set()
-            if _reviews_scan.is_dir():
-                for _rp in _reviews_scan.glob("*.json"):
-                    try:
-                        _rd = json.loads(
-                            _rp.read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        continue
-                    if (isinstance(_rd, dict)
-                            and _rd.get("branch") == state_key
-                            and _rd.get("id")):
-                        _branch_review_ids.add(_rd.get("id"))
-        except OSError:
-            _branch_review_ids = set()
-        try:
+            findings_mod.attach_ruled_out(deduped_findings, _earlier_reviews)
             findings_mod.attach_earlier(
                 root / ".radarhound" / "findings.jsonl",
                 deduped_findings, snap, _branch_review_ids)
