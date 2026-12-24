@@ -26,6 +26,14 @@ these files as text, and the report says how many were moved.
 If a file must never be sent to a model provider, do not commit it, or do not
 review that repository with a hosted engine.
 
+The config key `read_dirs` (empty by default) names folders outside the
+repository that the verify step may read as well. What it reads there goes to
+the same provider, and a finding may quote it in the report and in a posted
+comment. Do not name a folder that holds secrets, and think twice about private
+code when the reviews are posted in public. The key counts only in a config
+file that git does not have, so a repository cannot name folders of your
+computer.
+
 ## What is stored
 
 Everything Radarhound writes about a review stays in the `.radarhound/` folder

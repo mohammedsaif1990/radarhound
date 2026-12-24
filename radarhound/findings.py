@@ -1231,14 +1231,15 @@ def _tree_line_count(root, path):
         return None
 
 
-def opens_a_cite(evidence, snapshot_dir):
+def opens_a_cite(evidence, snapshot_dir, read_dirs=()):
     """Whether an entry of ``evidence`` names a line ("path:12") that a
     file of the reviewed tree has (#91). The pre-change files under
     ``.rh-base/`` count, so does an absolute path into the tree or one
     from its top ("/src/a.py"), and a bare file name is any file of that
-    name."""
+    name. A file in one of ``read_dirs`` counts by its full path (#204)."""
     try:
         root = os.path.realpath(str(snapshot_dir))
+        roots = [root] + [os.path.realpath(str(item)) for item in read_dirs]
     except (OSError, ValueError):
         return False
     reader = _CiteReader(root, None)
@@ -1250,19 +1251,21 @@ def opens_a_cite(evidence, snapshot_dir):
             # A name may hold brackets itself: "app/(group)/[id].tsx".
             for path in (head, word, word.lstrip("([<`'\""),
                          re.split(r"[(\[<`'\"]", word)[-1]):
-                tried = [path, _cite_path(path), path.lstrip("/")]
-                if os.path.isabs(path):
+                tried = [(root, name) for name in (
+                    path, _cite_path(path), path.lstrip("/"))]
+                for top in roots if os.path.isabs(path) else ():
                     try:
-                        tried.append(os.path.relpath(
-                            os.path.realpath(path), root).replace(
-                                os.sep, "/"))
+                        tried.append((top, os.path.relpath(
+                            os.path.realpath(path), top).replace(
+                                os.sep, "/")))
                     except (OSError, ValueError):
                         pass  # another drive
                 if "/" not in path:
-                    tried += reader.names().get(path) or []
+                    tried += [(root, name)
+                              for name in reader.names().get(path) or []]
                 if any(1 <= int(match.group(1))
-                       <= (_tree_line_count(root, name) or 0)
-                       for name in tried):
+                       <= (_tree_line_count(top, name) or 0)
+                       for top, name in tried):
                     return True
     return False
 

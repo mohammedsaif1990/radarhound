@@ -71,6 +71,7 @@ class Config:
     spec_globs: list = field(default_factory=list)
     project_profile: bool = True
     profile_max_chars: int = 6000
+    read_dirs: list = field(default_factory=list)
     classifier_effort: str = "low"
     classifier_timeout_s: int = 180
     classifier_breaker: bool = True
@@ -178,6 +179,7 @@ def default_config():
         spec_globs=[],
         project_profile=True,
         profile_max_chars=6000,
+        read_dirs=[],
         distill_every=5,
         distill_batch=40,
         gitlab_project="",
@@ -409,6 +411,7 @@ rules_files = ["CLAUDE.md"]  # extra guideline files (repo-relative globs)
 rules_max_chars = 40000       # max project-rules chars per chunk task
 project_profile = true        # include .radarhound/project.md in review tasks
 profile_max_chars = 6000      # max project-profile chars per chunk task
+read_dirs = []                # folders outside the repository that the verify step may read (a second repository, a dependency cache); none with secrets
 """
     shipped = default_config().engines
     parts = [head]
@@ -525,6 +528,7 @@ _KNOWN_TYPES = {
     "rules_max_chars": "int",
     "project_profile": "bool",
     "profile_max_chars": "int",
+    "read_dirs": "strlist",
 }
 
 #: Allowed values for the enum config keys (B30). ``load`` checks these
@@ -831,6 +835,75 @@ def _warn_missing_target_branch(root, branch):
     )
 
 
+def _in_git(root, pathspec):
+    """The files that git has at ``pathspec``, or None without an answer."""
+    try:
+        return gitutil.run(["ls-files", "-z", "--", pathspec],
+                           cwd=root).split("\0")[:-1]
+    except gitutil.GitError:
+        return None
+
+
+def _holds(folder, inner):
+    """Whether ``inner`` is ``folder`` or lies in it (both real paths)."""
+    try:
+        return os.path.commonpath([folder, inner]) == folder
+    except ValueError:
+        return False  # another drive
+
+
+def _usable_read_dirs(root, entries):
+    """The folders of ``read_dirs`` as full paths (#204, #384); a relative
+    one starts at ``root``. A config file that came with the repository
+    names none: whoever can change that file could name any folder of the
+    user's computer. A folder that cannot be used is named and left out: a
+    missing one, one that holds the home folder, the snapshots of other
+    reviews or this repository, and one with files of the repository (an
+    engine would see the working files, not the reviewed commit)."""
+    if not entries:
+        return []
+    came = _in_git(root, ":(icase).radarhound")
+    if came is None:
+        _warn_once("radarhound: warning: read_dirs is not used: git does not "
+                   "say whether it has the config file")
+        return []
+    if {name.lower() for name in came} & {
+            ".radarhound", ".radarhound/config.toml"}:
+        _warn_once("radarhound: warning: read_dirs is not used: it counts "
+                   "only in a config file that git does not have")
+        return []
+    top = os.path.realpath(str(root))
+    held = ((os.path.realpath(os.path.expanduser("~")),
+             "holds your home folder"),
+            (os.path.realpath(tempfile.gettempdir()),
+             "holds the snapshots of other reviews"),
+            (top, "holds this repository"))
+    folders = []
+    for entry in entries:
+        folder = os.path.realpath(
+            os.path.join(str(root), os.path.expanduser(entry)))
+        why = ""
+        if not entry.strip() or not os.path.isdir(folder):
+            why = "is not a folder"
+        for inner, words in held:
+            if _holds(folder, inner):
+                why = why or words
+        if not why and _holds(top, folder):
+            # A submodule is one entry with the name of the folder.
+            inside = os.path.relpath(folder, top).replace(os.sep, "/")
+            came = _in_git(root, ":(icase,literal)" + inside)
+            if came is None:
+                why = "could not be checked with git"
+            elif {name.lower() for name in came} - {inside.lower()}:
+                why = "holds files of this repository"
+        if why:
+            _warn_once("radarhound: warning: read_dirs: '%s' %s; left out"
+                       % (entry, why))
+        elif folder not in folders:
+            folders.append(folder)
+    return folders
+
+
 def load(root=None):
     """Load and merge config: defaults plus ``.radarhound/config.toml``."""
     root = Path(root) if root is not None else Path.cwd()
@@ -901,6 +974,9 @@ def load(root=None):
             "radarhound: warning: unknown hunt_mode %r, using 'sweep'"
             % (cfg.hunt_mode,))
         cfg.hunt_mode = "sweep"
+    # Also true when none of the folders can be used.
+    cfg.read_dirs_set = bool(cfg.read_dirs)
+    cfg.read_dirs = _usable_read_dirs(root, cfg.read_dirs)
     if cfg.pre_existing not in CHOICES["pre_existing"]:
         print(
             "radarhound: config key 'pre_existing' must be one of %s, "
