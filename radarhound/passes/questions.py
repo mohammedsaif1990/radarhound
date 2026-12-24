@@ -1928,6 +1928,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _pool.shutdown(wait=True)
                     except Exception:
                         pass
+                    progress.clear()
                 _sib_skipped = [_gn_n for _gn_n, _res_n in _sib_results.items()
                                 if _res_n is None]
                 if _sib_skipped:

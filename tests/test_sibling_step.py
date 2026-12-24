@@ -365,7 +365,9 @@ class SiblingRunB9b2Test(unittest.TestCase):
             budget = budget_mod.Budget(40, 30)
         err = io.StringIO()
         with contextlib.redirect_stderr(err), \
-                mock.patch("radarhound.progress.note") as note:
+                mock.patch("radarhound.progress.note") as note, \
+                mock.patch("radarhound.progress.clear",
+                           lambda: note("step ended")):
             findings, records, questions, probes = qmod.run_questions(
                 chunks, diffs, scope, probe_fake, "hunt", cfg,
                 str(self.repo), budget, self.tmp / "c.jsonl", "r1",
@@ -394,9 +396,10 @@ class SiblingRunB9b2Test(unittest.TestCase):
 
     def test_sibling_call_and_claim(self):
         out = self._run(self._ask_text(), self._sibling_text())
-        self.assertEqual([args for args in out["notes"]
-                          if args[0] == "sibling"],
-                         [("sibling", 0, 1), ("sibling", 1, 1)])
+        first = out["notes"].index(("sibling", 0, 1))
+        self.assertEqual(out["notes"][first:first + 3],
+                         [("sibling", 0, 1), ("sibling", 1, 1),
+                          ("step ended",)])
         sibling_calls = [c for c in out["ask"].calls
                          if c["task_name"] == "sibling-1.md"]
         self.assertEqual(len(sibling_calls), 1)

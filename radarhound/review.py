@@ -4564,6 +4564,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 root, getattr(scope, "base_sha", None)))
         try:
             findings_mod.flag_bad_citations(kept, snap, diff_text_by_file)
+        except Exception:
+            pass
+        try:
             findings_mod.flag_question_citations(questions_list, snap)
         except Exception:
             pass

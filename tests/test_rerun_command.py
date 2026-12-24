@@ -17,6 +17,7 @@ from unittest import mock
 
 from radarhound import canary as canary_mod
 from radarhound import cli
+from radarhound import findings as findings_mod
 from radarhound import output as output_mod
 from radarhound import review as review_mod
 from radarhound.engines.fake import FakeEngine
@@ -239,6 +240,17 @@ class ReportCommandTest(unittest.TestCase):
                     "`code.py:99` (the file has 1 lines) is past the end"
                     in text, status == "reviewed")
                 probe[0] = checked
+        real = findings_mod.flag_bad_citations
+
+        def broken(findings, snapshot, *diffs):
+            if diffs:
+                raise ValueError("a number of 5000 digits")
+            return real(findings, snapshot)
+
+        with mock.patch.object(findings_mod, "flag_bad_citations", broken):
+            _info, text = self._review(
+                repo, answer=answer, full=True, again=True)
+        self.assertIn("guarded at code.py:99 [Check the citation: ", text)
 
     def test_the_printed_resume_asks_only_the_open_question(self):
         question = json.dumps({"q": "it prints", "file": "code.py",

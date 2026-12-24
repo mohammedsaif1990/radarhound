@@ -23,6 +23,13 @@ def note(step, done, total):
         _ACTIVE.state = (step, done, total)
 
 
+def clear():
+    """The step has ended. The calls between two steps are not counted,
+    so the line then gives only the time."""
+    if _ACTIVE is not None:
+        _ACTIVE.state = None
+
+
 class Progress:
     """Context manager that prints the line until the review ends."""
 

@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from radarhound import budget as budget_mod
 from radarhound.engines.fake import FakeEngine
@@ -196,6 +197,17 @@ class VerifyRunTest(unittest.TestCase):
                       output_mod.carried_note(still[0]))
         self.assertIn("not settled: 1.",
                       output_mod.recheck_line({"carried": still}))
+
+    def test_the_progress_counts_only_the_calls_that_are_made(self):
+        self.cfg.parallel = 1
+        with mock.patch("radarhound.progress.note") as note:
+            verify_mod.run_verify(
+                [_finding("Major", "M%d" % index, 1) for index in range(4)],
+                "deep", FakeEngine(responses={"*": _confirm_line(0)}),
+                "fake", self.cfg, self.tmp, budget_mod.Budget(2, 30),
+                self.calls_file, "r1")
+        self.assertEqual([call.args for call in note.call_args_list],
+                         [("verify", 0, 2), ("verify", 1, 2)])
 
     def test_a_failing_engine_stops_the_batches_not_started(self):
         self.cfg.parallel = 1

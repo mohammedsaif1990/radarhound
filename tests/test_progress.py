@@ -108,18 +108,20 @@ class ProgressTest(unittest.TestCase):
             'triage_engine = ""\nparallel = 2\nprobe_group_max = 1\n'
             'code_lines_deep = 1\n', encoding="utf-8")
         ended = []
-        real = progress.Progress.__exit__
+        real = progress.clear
 
-        def leave(running, *args):
-            ended.append(running.state)
-            return real(running, *args)
+        def clear():
+            ended.append(progress._ACTIVE.state)
+            real()
+            ended.append(progress._ACTIVE.state)
 
-        with mock.patch.object(progress.Progress, "__exit__", leave):
+        with mock.patch.object(progress, "clear", clear):
             info, _text = case._review(repo, answer=answer)
         self.assertEqual(info["status"], "reviewed")
         self.assertEqual(seen, [("ask", 0, 1), ("probe", 1, 2),
                                 ("verify", 1, 2)])
-        self.assertEqual(ended, [("verify", 2, 2)])
+        self.assertEqual(ended, [("ask", 1, 1), None, ("probe", 2, 2), None,
+                                 ("verify", 1, 2), None])
         self.assertIsNone(progress._ACTIVE)
 
 

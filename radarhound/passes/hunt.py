@@ -1416,6 +1416,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 findings.append(finding)
     finally:
         pool.shutdown(wait=True)
+        progress.clear()
 
     if stage != "ask":
         findings.sort(key=lambda item: (item["chunk"], item["file"]))
