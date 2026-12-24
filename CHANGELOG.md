@@ -37,6 +37,9 @@ change behaviour.
 ### Changed
 
 - `rh review` in a new worktree no longer asks for `rh canary` again: it takes over a passing result from another worktree of the same repository, when the engine command is the same and the result is at most 30 days old (#329).
+### Fixed
+
+- `rh canary` shows the exit code and the engine's own error line when a call fails, for example for a model without a subscription, and no longer counts a step that never ran as "write blocked" or "shell blocked" (#427).
 
 ## [0.1.21] - 2026-12-23
 
