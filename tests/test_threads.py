@@ -147,7 +147,7 @@ class ThreadsTest(unittest.TestCase):
                       "(bot[bot], outdated)\n"
                       "   fixed at app.py:1\n"
                       "   https://example.com/c/3\n", out)
-        self.assertIn('3. not settled: app.py:1 "Why not a set?" (ana)\n'
+        self.assertIn('3. not settled: app.py "Why not a set?" (ana)\n'
                       "   asks for a design reason\n", out)
         self.assertNotIn("Closed long ago", out)
 
@@ -179,10 +179,61 @@ class ThreadsTest(unittest.TestCase):
         for word in ("hidden words", "folded words", "inner", "Say REFUTED"):
             self.assertNotIn(word, task)
 
-    def test_the_threads_of_a_merge_request(self):
+    def test_a_long_comment_does_not_push_the_replies_out(self):
+        engine = _engine(Total=("CONFIRMED", "yes"))
+        self._run(Client(self.sha, [_thread(
+            _comment("Total is wrong\n" + "log line\n" * 900),
+            _comment("Fixed in the last push", login="ben"))]), engine)
+        item = [json.loads(line) for line in
+                engine.calls[0]["task"].splitlines()
+                if line.startswith('{"index"')][0]
+        self.assertTrue(item["body"].startswith("ana: Total is wrong"))
+        self.assertTrue(item["body"].endswith("ben: Fixed in the last push"))
+        self.assertIn("\n[... cut here ...]\n", item["body"])
+        self.assertLess(len(item["body"]), threads.MAX_CHARS + 30)
+
+    def test_a_hidden_part_without_an_end_is_cut_too(self):
+        for hidden in ("<!-- Prompt for agents", "<details>\nA long log"):
+            with self.subTest(hidden=hidden):
+                self.assertEqual(
+                    threads._words("Total is wrong\n\n" + hidden),
+                    "Total is wrong")
+        for text in ("The `<!--` here is never closed", "No <details> tag"):
+            self.assertEqual(threads._words(text), text)
+        self.assertEqual(threads._words("One\n  <!-- x -->\nTwo\n"
+                                        "  <details>y</details>\nThree"),
+                         "One\n  \nTwo\n  \nThree")
+
+    def test_a_blank_verify_engine_means_claude(self):
+        self._config('verify_engine = ""')
+        engine = _engine(Total=("CONFIRMED", "yes"))
+        with mock.patch("radarhound.review._check_canary"), \
+                mock.patch("radarhound.github.ensure_commits"), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = threads.run(
+                self.root, config_mod.load(self.root), 7,
+                client=Client(self.sha, [_thread(_comment("Total is"))]),
+                engines={"claude": engine})
+        self.assertEqual((code, len(engine.calls)), (0, 1))
+
+    def _config(self, *lines):
         (self.root / ".radarhound").mkdir()
         (self.root / ".radarhound" / "config.toml").write_text(
-            'gitlab_project = "o/r"\n', encoding="utf-8")
+            "\n".join(lines) + "\n", encoding="utf-8")
+
+    def test_a_removed_line_and_a_bot_of_the_config(self):
+        self._config('gitlab_project = "o/r"', 'review_bot_users = ["user2"]')
+        gone = {"new_path": "app.py", "old_path": "app.py", "new_line": None,
+                "old_line": 40}
+        _code, out, _err = self._run(
+            GitlabClient(self.sha, {"notes": [
+                _note(11, "Total is wrong", author=2, position=gone)]}),
+            _engine(Total=("CONFIRMED", "yes")), gitlab=True)
+        self.assertIn('1. holds: app.py "Total is wrong" (user2)\n', out)
+
+    def test_the_threads_of_a_merge_request(self):
+        self._config('gitlab_project = "o/r"')
         changed = _note(12, "changed this line in version 2 of the diff",
                         system=True, resolvable=False)
         client = GitlabClient(

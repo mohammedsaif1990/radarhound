@@ -99,9 +99,11 @@ def github_threads(client, repo, number):
                   % (number, 100 * MAX_PAGES))
 
 
-def gitlab_threads(client, project, number, web_url, everyone=False):
+def gitlab_threads(client, project, number, web_url, everyone=False,
+                   bots=()):
     """The open threads of a merge request, as :func:`github_threads`. A
-    thread on no file has ``file`` None."""
+    thread on no file has ``file`` None. ``bots`` are the usernames that
+    count without being members."""
     from . import gitlab
 
     base = "projects/%s/" % gitlab.encode_project(project)
@@ -111,21 +113,27 @@ def gitlab_threads(client, project, number, web_url, everyone=False):
     members = set() if everyone else set(
         item.get("id") for item in gitlab._paged(
             client, base + "members/all"))
+
+    def known(author):
+        return author.get("id") in members or author.get("username") in bots
+
     found = []
     for talk in talks:
         notes = talk.get("notes") or []
         said = [item for item in notes if not item.get("system")]
-        if not said or not said[0].get("resolvable") or said[0].get("resolved"):
+        first = said[0] if said else {}
+        if not first.get("resolvable") or first.get("resolved"):
             continue
-        at = said[0].get("position") or {}
+        at = first.get("position") or {}
         found.append({
             "file": at.get("new_path"),
-            "line": at.get("new_line") or at.get("old_line"),
+            # A removed line has only its number in the old file.
+            "line": at.get("new_line"),
             "outdated": any(item.get("system")
                             and gitlab._is_changed_line_note(item)
                             for item in notes),
             "said": [{"by": (item.get("author") or {}).get("username"),
-                      "known": (item.get("author") or {}).get("id") in members,
+                      "known": known(item.get("author") or {}),
                       "url": "%s#note_%s" % (web_url, item.get("id")),
                       "body": item.get("body")} for item in said]})
     return found
@@ -133,15 +141,18 @@ def gitlab_threads(client, project, number, web_url, everyone=False):
 
 def _words(body):
     """The comment without its hidden and folded parts: review bots put
-    diffs, logs and prompts for other agents there."""
+    diffs, logs and prompts for other agents there. One that starts a line
+    and has no end hides the rest of the comment."""
     text = str(body or "").replace("\r\n", "\n")
     text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"^ {0,3}<!--.*", "", text, flags=re.DOTALL | re.MULTILINE)
     folded = re.compile(r"<details\b(?:(?!<details\b).)*?</details>",
                         re.DOTALL | re.IGNORECASE)
     count = 1
     while count:
         text, count = folded.subn("", text)
-    return text.strip()
+    return re.sub(r"^ {0,3}<details\b.*", "", text, flags=(
+        re.DOTALL | re.MULTILINE | re.IGNORECASE)).strip()
 
 
 def _title(text):
@@ -159,12 +170,16 @@ def _finding(thread, number, everyone):
     line = thread["line"] or 1
     said = ["%s: %s" % (item["by"], _words(item["body"]))
             for item in thread["said"] if everyone or item["known"]]
+    body = "\n\n".join(said)
+    if len(body) > MAX_CHARS:
+        # The claim is at the start, and what became of it at the end.
+        half = MAX_CHARS // 2
+        body = body[:half] + "\n[... cut here ...]\n" + body[-half:]
     return {"number": number, "chunk": 1, "severity": "Major",
             "category": "review thread", "file": thread["file"],
             "line_start": line, "line_end": line,
             "title": _title(_words(thread["said"][0]["body"])),
-            "body": "\n\n".join(said)[:MAX_CHARS], "trigger": "",
-            "evidence": []}
+            "body": body, "trigger": "", "evidence": []}
 
 
 def render(name, head, threads, findings, column):
@@ -184,9 +199,10 @@ def render(name, head, threads, findings, column):
         at = finding["number"]
         verdict, why = answers[at]
         first = thread["said"][0]
-        lines += ["%d. %s: %s:%s \"%s\" (%s%s)" % (
+        lines += ["%d. %s: %s%s \"%s\" (%s%s)" % (
                       at + 1, _WORDS[verdict], finding["file"],
-                      finding["line_start"], finding["title"], first["by"],
+                      ":%d" % thread["line"] if thread["line"] else "",
+                      finding["title"], first["by"],
                       ", outdated" if thread["outdated"] else ""),
                   "   %s" % (_one_line(why or calls.get(at))
                              or "no reason given"),
@@ -222,7 +238,8 @@ def _read_gitlab(root, cfg, number, client, everyone):
         review_mod._fetch_gitlab_mr(cfg, number, client))
     project = gitlab._project_or_exit(cfg)
     threads = gitlab_threads(client, project, number,
-                             data.get("web_url") or "", everyone)
+                             data.get("web_url") or "", everyone,
+                             cfg.review_bot_users)
     gitlab.ensure_mr_commits(root, project, number, base, head,
                              target_branch=data.get("target_branch") or "")
     return threads, base, head, data.get("title") or ""
@@ -244,7 +261,7 @@ def run(root, cfg, number, gitlab=False, everyone=False, client=None,
 
     name = "Merge request !%d" % number if gitlab else (
         "Pull request #%d" % number)
-    verifier = cfg.verify_engine
+    verifier = cfg.verify_engine or "claude"
     listed = None
     try:
         if gitlab:
