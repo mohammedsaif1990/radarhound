@@ -73,6 +73,7 @@ Which model runs which pass is config: `ask_engine`, `hunt_engines`,
 the config, run `rh review --engine verify=codex` (once per pass: `hunt`,
 `verify`, `ask`, `triage`, `classifier`); the report's header names it. The
 engine must have passed `rh canary` first, and the review stops if it has not.
+No other engine takes over when a call of the chosen one fails.
 
 ## 3. Read the report
 

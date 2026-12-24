@@ -44,14 +44,21 @@ def use(root, cfg, choice, hunt_mode, injected=None):
 
     A chosen engine that cannot run ends the review here, before its first
     engine call: the fallback a config engine has would answer another
-    question than the one asked. A chosen hunt engine is the only one.
+    question than the one asked. A chosen hunt engine is the only one, and
+    ``cfg.chosen_passes`` tells the ask and classifier passes the same.
     """
     from . import canary as canary_mod
     from . import engines as engines_mod
     from .review import _needs_canary
 
+    choice = choice or {}
+    # A resumed review reads its choice from a file.
+    if not isinstance(choice, dict) or not all(
+            step in KEYS and isinstance(name, str)
+            for step, name in choice.items()):
+        _fail("%r is no choice of engines" % (choice,))
     entries = canary_mod.read_canary(root) if choice else {}
-    for step, name in (choice or {}).items():
+    for step, name in choice.items():
         if step in ("ask", "triage") and hunt_mode != "questions":
             _fail("the pass %s runs only with --hunt-mode questions" % step)
         try:
@@ -66,6 +73,7 @@ def use(root, cfg, choice, hunt_mode, injected=None):
         if not ok:
             _fail(message, code=3)
         setattr(cfg, KEYS[step], [name] if step == "hunt" else name)
+    cfg.chosen_passes = frozenset(choice)
 
 
 def notes(choice):

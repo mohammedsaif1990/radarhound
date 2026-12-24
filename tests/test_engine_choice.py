@@ -151,6 +151,48 @@ class EngineChoiceTest(unittest.TestCase):
                           % step, err)
         self.assertEqual(self._calls(), {"one": 0, "two": 0})
 
+    def test_a_failed_call_of_the_chosen_ask_engine_is_not_swapped(self):
+        self.engines["two"].responses = lambda *args: ""
+        info, _err, _code = self._review({"ask": "two"},
+                                         hunt_mode="questions")
+        self.assertEqual(self._calls()["one"], 0)
+        self.assertGreater(self._calls()["two"], 0)
+        payload = json.loads(Path(info["json"]).read_text(encoding="utf-8"))
+        self.assertEqual(payload["status"], "incomplete")
+        # The ask engine of the config is replaced, as before.
+        config = self.base / "config.toml"
+        config.write_text(config.read_text(encoding="utf-8").replace(
+            'ask_engine = "one"', 'ask_engine = "two"'), encoding="utf-8")
+        self._review(None, hunt_mode="questions", again=True)
+        self.assertGreater(self._calls()["one"], 0)
+
+    def test_a_failed_call_of_the_chosen_classifier_is_not_swapped(self):
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "plan.md").write_text(
+            "# Plan: the sum must be right.", encoding="utf-8")
+        _git(self.repo, "add", "docs")
+        _git(self.repo, "commit", "-m", "plan")
+        down = mock.Mock(side_effect=RuntimeError("no quota"))
+        self.engines["two"].responses = down
+        info, _err, _code = self._review({"classifier": "two"})
+        down.assert_called_once()
+        text = Path(info["md"]).read_text(encoding="utf-8")
+        self.assertIn("Classifier: fake failed", text)
+        self.assertNotIn("classified on one instead", text)
+
+    def test_a_choice_read_from_a_file_is_checked(self):
+        cfg = config_mod.load(self.repo)
+        for choice in (["hunt=two"], "hunt=two", {"distill": "two"},
+                       {"hunt": ["two"]}, {"hunt": None}):
+            with self.subTest(choice=choice):
+                err = io.StringIO()
+                with redirect_stderr(err), \
+                        self.assertRaises(SystemExit) as raised:
+                    enginechoice.use(self.repo, cfg, choice, "questions",
+                                     self.engines)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("is no choice of engines", err.getvalue())
+
     def test_a_resumed_review_keeps_the_engines_of_its_first_part(self):
         head = _git(self.repo, "rev-parse", "HEAD")
         base = _git(self.repo, "rev-parse", "main")

@@ -1522,6 +1522,9 @@ def _classify_on_another_engine(root, pairs, cfg, engines, calls_file,
     status = doctype_mod.LAST_STATUS
     if not status or status[1] not in ("failed", "skipped"):
         return verdicts
+    if "classifier" in getattr(cfg, "chosen_passes", ()):
+        # #90: no engine takes over from one a person chose.
+        return verdicts
     failed_name, failed_note = status[0], doctype_mod.LAST_NOTE
     failed_why = getattr(doctype_mod, "LAST_WHY", None)
     try:
