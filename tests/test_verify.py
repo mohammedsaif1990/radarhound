@@ -57,6 +57,33 @@ class VerifyParseTest(unittest.TestCase):
         self.assertEqual(verdicts[0]["verdict"], "CONFIRMED")
 
 
+class VerifyEvidenceTest(unittest.TestCase):
+    def test_the_task_says_what_to_read_before_the_answer(self):
+        for base_available in (True, False):
+            task = verify_mod.build_task(
+                [_finding()], base_available=base_available)
+            rules = task.split("## Before you answer")[1].split(
+                "## Verdict")[0]
+            for issue, words in (
+                    ("#257", "What the repository can answer, look up"),
+                    ("#70", "read the pre-change code it is about first"),
+                    ("#339", "A warning is not a failure"),
+                    ("#365", "declares how the component handles it"),
+                    ("#362", "say in why_call that you did not see it"),
+                    ("#318", "What a default turns on is no special case"),
+                    ("#309", "comes from a search you ran"),
+                    ("#256", "how far Y reaches is a choice of the change"),
+                    ("#256", "is REFUTED; cite the line that adds Y"),
+                    ("#256", "stands and its origin is introduced"),
+                    ("#256", "A fix is no new behaviour"),
+                    ("#256", "leaves out of another output of the same data"),
+                    ("#46", "rests on a file you name in \"unread\" is UNSURE"),
+                    ("#46", "read the place that defines it"),
+                    ("#46", "merged, released or deployed is not in the"),
+                    ("#46", "a finding that needs it is UNSURE")):
+                self.assertIn(words, rules, issue)
+
+
 class VerifyRunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="rh-test-verify-")).resolve()
