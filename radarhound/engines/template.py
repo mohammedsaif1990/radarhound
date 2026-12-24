@@ -35,6 +35,7 @@ escapes stripped and surrounding whitespace trimmed.
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import os
 import re
@@ -48,7 +49,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import EngineResult
+from . import NO_MEMORY_RC, EngineResult
 
 
 class EngineError(Exception):
@@ -61,6 +62,17 @@ PROMPT_TEMPLATE = (
     "Read the file {task_rel} in this directory and follow it exactly. "
     "Answer only in the format it asks for."
 )
+
+#: The Windows errors for "not enough memory" (8, 14) and "the paging file
+#: is too small" (1455).
+_NO_MEMORY_WINERRORS = (8, 14, 1455)
+
+
+def _out_of_memory(exc):
+    """True when the system had no memory to start a process."""
+    return (exc.errno == errno.ENOMEM
+            or getattr(exc, "winerror", None) in _NO_MEMORY_WINERRORS)
+
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _RESOURCE_RE = re.compile(r"\{resource:([^}]+)\}")
@@ -703,25 +715,21 @@ class TemplateEngine:
                 _LAST_START[self.name] = time.monotonic()
 
         started = time.monotonic()
-        if os.name == "nt":
+        try:
             proc = subprocess.Popen(
                 argv,
                 cwd=str(workdir),
                 stdin=stdin_pipe,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                start_new_session=os.name != "nt",
                 env=env,
             )
-        else:
-            proc = subprocess.Popen(
-                argv,
-                cwd=str(workdir),
-                stdin=stdin_pipe,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-                env=env,
-            )
+        except OSError as exc:
+            if not _out_of_memory(exc):
+                raise
+            return EngineResult(text="", rc=NO_MEMORY_RC,
+                                stderr_tail=str(exc))
         try:
             try:
                 stdout, stderr = proc.communicate(

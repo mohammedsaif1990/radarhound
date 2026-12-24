@@ -40,6 +40,11 @@ change behaviour.
 ### Fixed
 
 - `rh canary` shows the exit code and the engine's own error line when a call fails, for example for a model without a subscription, and no longer counts a step that never ran as "write blocked" or "shell blocked" (#427).
+### Changed
+
+- A review stops at the first engine call whose process cannot start for
+  lack of memory, and says so: "engine cannot start: out of memory". Before,
+  it went on until `engine_fail_streak` calls in a row had failed (#21).
 
 ## [0.1.21] - 2026-12-23
 
