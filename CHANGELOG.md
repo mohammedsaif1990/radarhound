@@ -138,6 +138,7 @@ change behaviour.
 - `rh review --engine PASS=ENGINE` runs one pass (`hunt`, `verify`, `ask`, `triage` or `classifier`) on another engine for this review only, without a config edit; the report names the choice, and an engine that has not passed `rh canary` ends the review before the first engine call instead of being replaced by another one, and no other engine takes over its failed calls (#90).
 - `rh eval --engine PASS=ENGINE` scores another engine on the answer key for this run only. The findings are matched with the key by the verify engine of the config in every run, and `rh stats` leaves such a run out (#90).
 - `rh compare --verify claude,codex` checks the findings of a stored review again with each of these verify engines and prints their verdicts, time and cost side by side (#90).
+- A public evaluation set in `evals/`: 16 small invented changes, one for each defect shape that Radarhound is known to miss, and two correct ones. `python evals/build.py <folder>` turns it into a git repository and an answer key for `rh eval`, so anyone can measure a change to the prompts (#18).
 
 ## [0.1.21] - 2026-12-23
 
