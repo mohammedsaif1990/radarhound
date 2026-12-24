@@ -254,6 +254,11 @@ def build_parser():
     evaluation.add_argument("--hunt-mode", default=None, dest="hunt_mode",
                             choices=("sweep", "questions"),
                             help="hunt mode for this run (default: config)")
+    evaluation.add_argument("--engine", action="append", default=None,
+                            dest="engine_choice", metavar="PASS=ENGINE",
+                            help="run one pass on another engine, for this "
+                                 "run only, as in rh review; the matcher "
+                                 "keeps the verify engine of the config")
 
     stats = sub.add_parser("stats", help="report reviews/findings/time/money")
     stats.add_argument("--trend", action="store_true",
@@ -889,6 +894,7 @@ def _main_learn(args, memory_dir=None):
 
 def _main_eval(args, memory_dir=None):
     from . import config as config_mod
+    from . import enginechoice
     from . import eval as eval_mod
 
     root = _repo_root()
@@ -903,6 +909,8 @@ def _main_eval(args, memory_dir=None):
             context_file=getattr(args, "context", None),
             parallel_mrs=getattr(args, "parallel_mrs", 1),
             hunt_mode=getattr(args, "hunt_mode", None),
+            engine_choice=enginechoice.parse(
+                getattr(args, "engine_choice", None)),
         )
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 2
