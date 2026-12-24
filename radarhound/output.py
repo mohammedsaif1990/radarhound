@@ -975,7 +975,7 @@ def incomplete_summary(record):
         budget_hit = None
     kinds = _failure_kinds_text((record or {}).get("failure_kinds"))
     reason = budget_hit if budget_hit else (
-        "engine failures" + (": " + kinds if kinds else ""))
+        "engine failures" + ("; failed calls: " + kinds if kinds else ""))
     try:
         verify_failed = len((record or {}).get("verify_failures") or [])
     except TypeError:
@@ -1075,8 +1075,8 @@ def incomplete_warning(record):
     elif slept:
         tail += (" The computer slept for %s during this review; run the "
                  "review again." % slept)
-    elif str(reason or "").startswith(("engine failing", "engine failures:")):
-        if "; last: " in str(reason) or "failures:" in str(reason):
+    elif str(reason or "").startswith(("engine failing", "engine failures;")):
+        if "; last: " in str(reason) or "; failed calls: " in str(reason):
             tail += (" Each failed call is in .radarhound/calls.jsonl "
                      "(with the engine's last error line, when it printed "
                      "one); fix the cause, then run the review again.")

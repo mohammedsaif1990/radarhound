@@ -314,6 +314,9 @@ class ReportCommandTest(unittest.TestCase):
             json.dumps(source), encoding="utf-8")
         info, text = self._review(repo, resume=True)
         self.assertEqual(info["status"], "incomplete")
+        warning = output_mod.incomplete_warning(info)
+        self.assertIn("(engine failures; failed calls: ", warning)
+        self.assertEqual(text.splitlines()[0], warning)
         self.assertEqual(info["command"], "rh review --resume")
         self.assertIn("\n> Run it again with: `rh review --resume`\n", text)
 

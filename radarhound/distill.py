@@ -609,11 +609,14 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
             distilled += len(batch)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
-    feedback_mod.save_distilled(root, items, memory_dir)
     lessons_mod.merge_counters(
         lessons, start_counts, lessons_mod.load_lessons(root, memory_dir))
     lessons_mod.check_retirement(lessons)
-    lessons_mod.save_and_regenerate(root, lessons, memory_dir)
+    # An item counts as distilled only when its lessons are saved.
+    lessons_mod.save_with(
+        root, lessons,
+        lambda: feedback_mod.save_distilled(root, items, memory_dir),
+        memory_dir)
     if dropped_by_reason:
         reasons = ", ".join(
             "%s: %d" % (reason, dropped_by_reason[reason])

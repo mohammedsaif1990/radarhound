@@ -17,6 +17,7 @@ only by ``rh lessons retire`` or ``replace``, or by a distill ``retire`` op.
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -88,10 +89,15 @@ def load_lessons(root_or_path, memory_dir=None):
     """Load lessons from a repo root or an explicit jsonl path.
 
     Returns a list of lesson dicts (``[]`` when missing). Damaged lines
-    are skipped.
+    are skipped, and a count that is infinite starts again at 0.
     """
     path = _lessons_file(root_or_path, memory_dir)
-    return fsutil.load_json_lines(path, "id")
+    lessons = fsutil.load_json_lines(path, "id")
+    for lesson in lessons:
+        for name, value in lesson.items():
+            if isinstance(value, float) and math.isinf(value):
+                lesson[name] = 0
+    return lessons
 
 
 def save_lessons(root_or_path, lessons, memory_dir=None):
@@ -287,6 +293,36 @@ def save_and_regenerate(root, lessons, memory_dir=None):
     regenerate_md(root, lessons, memory_dir)
 
 
+def save_with(root, lessons, write, memory_dir=None):
+    """Save ``lessons`` and then call ``write()``, which saves what they
+    come from. When that fails, the lessons on disk are taken back, so the
+    same command run again counts everything once."""
+    before = load_lessons(root, memory_dir)
+    save_lessons(root, lessons, memory_dir)
+    try:
+        write()
+    except Exception:
+        save_lessons(root, before, memory_dir)
+        raise
+    regenerate_md(root, lessons, memory_dir)
+
+
+def count_with(root, changes, write, memory_dir=None):
+    """Add ``changes``, ``{(lesson id, counter): number}``, to the counts of
+    the lessons and save them with ``write()`` (:func:`save_with`)."""
+    if not any(changes.values()):
+        write()
+        return
+    lessons = load_lessons(root, memory_dir)
+    for (lesson_id, name), delta in changes.items():
+        lesson = get_lesson(lessons, lesson_id)
+        if lesson is None or not delta:
+            continue
+        lesson[name] = max(0, _count(lesson, name) + delta)
+    check_retirement(lessons)
+    save_with(root, lessons, write, memory_dir)
+
+
 def add_lesson(root, kind, scope, text, source="manual",
                memory_dir=None, replaces=None):
     """Append one lesson; returns the new record.
@@ -436,6 +472,7 @@ __all__ = [
     "LESSONS_PREAMBLE",
     "add_lesson",
     "check_retirement",
+    "count_with",
     "get_lesson",
     "is_active",
     "lesson_line",
@@ -447,6 +484,7 @@ __all__ = [
     "render_section",
     "save_and_regenerate",
     "save_lessons",
+    "save_with",
     "select_for_chunk",
     "sources_mrs",
     "usefulness",

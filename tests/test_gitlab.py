@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import feedback as feedback_mod
 from radarhound import findings as findings_mod
@@ -302,6 +303,36 @@ class GitLabLearnTest(unittest.TestCase):
             learned["%s!10" % PROJECT], [11, 12, 13, 21])
         self.assertTrue(
             any("page=2" in path for path in self.client.paths))
+
+    def test_an_agreement_whose_save_failed_counts_once(self):
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        store_path = self.repo / ".radarhound" / "findings.jsonl"
+        save = lessons_mod.save_lessons
+
+        def full(root, lessons, *rest):
+            if lessons_mod.get_lesson(lessons, "L2")["accepted"]:
+                raise OSError("full")
+            return save(root, lessons, *rest)
+
+        for module, name, broken in (
+                (lessons_mod, "save_lessons", full),
+                (feedback_mod, "mark_finding",
+                 mock.Mock(side_effect=OSError("full")))):
+            with self.subTest(broken=name):
+                with mock.patch.object(module, name, broken):
+                    with self.assertRaises(OSError):
+                        gitlab_mod.learn_from_gitlab(
+                            self.repo, 10, cfg, client=self.client)
+                store = findings_mod.load_store(store_path)
+                self.assertEqual(store[FP_PAIRED]["status"], "open")
+        gitlab_mod.learn_from_gitlab(self.repo, 10, cfg, client=self.client)
+        store = findings_mod.load_store(store_path)
+        self.assertEqual(store[FP_PAIRED]["status"], "accepted")
+        lesson = lessons_mod.get_lesson(
+            lessons_mod.load_lessons(self.repo), "L2")
+        self.assertEqual(lesson["accepted"], 1)
 
     def test_second_run_adds_nothing(self):
         from radarhound.config import load as load_config

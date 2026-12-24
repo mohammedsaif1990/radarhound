@@ -1,11 +1,15 @@
 """An infinite number in an engine's answer does not end the run."""
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from radarhound import distill as distill_mod
 from radarhound import eval as eval_mod
 from radarhound import gitlab as gitlab_mod
+from radarhound import lessons as lessons_mod
+from radarhound import review as review_mod
 from radarhound.passes import hunt as hunt_mod
 from radarhound.passes import questions as questions_mod
 from radarhound.passes import verify as verify_mod
@@ -60,6 +64,34 @@ class InfiniteNumberTest(unittest.TestCase):
     def test_a_distilled_index_is_refused(self):
         self._each("[9.5]", lambda text: distill_mod._valid_indexes(
             json.loads(text), 1), None)
+
+    def test_the_count_of_a_lesson_starts_again(self):
+        with tempfile.TemporaryDirectory(prefix="rh-test-infinite-") as folder:
+            path = lessons_mod.lessons_path(folder)
+            path.parent.mkdir(parents=True)
+            names = ("hits", "accepted", "declined", "miss_catches")
+            for number in ("1e999", "-1e999", "Infinity"):
+                with self.subTest(number=number):
+                    path.write_text(
+                        '{"id": "L1", "kind": "check", "text": "x", %s}' % (
+                            ", ".join('"%s": %s' % (name, number)
+                                      for name in names)), encoding="utf-8")
+                    lessons_mod.regenerate_md(folder)
+                    lessons_mod.count_with(
+                        folder, {("L1", "accepted"): 1,
+                                 ("L1", "declined"): -1}, list)
+                    [lesson] = lessons_mod.load_lessons(folder)
+                    self.assertEqual(
+                        [lesson[name] for name in names], [0, 1, 0, 0])
+
+    def test_a_token_count_or_a_cost_counts_as_zero(self):
+        with tempfile.TemporaryDirectory(prefix="rh-test-infinite-") as folder:
+            calls = Path(folder) / "calls.jsonl"
+            rows = ['{"review_id": "r", "in_tokens": %s, "cost_usd": %s}' % (
+                number, number) for number in ("1e999", "NaN", "7.0")]
+            calls.write_text("\n".join(rows), encoding="utf-8")
+            totals = review_mod._token_totals(calls, "r")
+        self.assertEqual((totals["in"], totals["cost_usd"]), (7, 7.0))
 
 
 if __name__ == "__main__":
