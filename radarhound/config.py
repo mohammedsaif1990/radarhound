@@ -417,6 +417,15 @@ read_dirs = []                # folders outside the repository that the verify s
     shipped = default_config().engines
     parts = [head]
     parts.append(
+        "# Engine profiles: engines for several passes under one name, "
+        "for one run with\n"
+        "# rh review --profile cross\n"
+        "#\n"
+        "# [engine_profiles.cross]\n"
+        '# hunt = "claude"\n'
+        '# verify = "codex"'
+    )
+    parts.append(
         "# Engine overrides: uncomment only to change a command; "
         "rh canary must pass again after any change"
     )

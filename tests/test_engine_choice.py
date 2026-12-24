@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -63,10 +64,12 @@ class ProfileTest(unittest.TestCase):
         self.root = Path(root).resolve()
         (self.root / ".radarhound").mkdir()
         (self.root / ".radarhound" / "config.toml").write_text(
+            '[engine_profiles]\nline = "codex"\n'
             '[engine_profiles.cross]\nverify = "codex"\nhunt = "claude"\n'
             '[engine_profiles.typo]\nverfy = "codex"\n'
             "[engine_profiles.number]\nverify = 3\n"
-            "[engine_profiles.empty]\n", encoding="utf-8")
+            "[engine_profiles.empty]\n"
+            '[engine_profiles.blank]\nverify = ""\n', encoding="utf-8")
         self.cfg = config_mod.load(self.root)
 
     def test_a_profile_names_several_passes_and_engine_wins(self):
@@ -87,11 +90,13 @@ class ProfileTest(unittest.TestCase):
                  "hunt, verify")
         for name, said in (
                 ("other", "no profile 'other' in the config, which has: "
-                          "cross, typo, number, empty"),
+                          "line, cross, typo, number, empty, blank"),
                 ("", "no profile '' in the config"),
                 ("typo", "[engine_profiles.typo] " + shape),
                 ("number", "[engine_profiles.number] " + shape),
-                ("empty", "[engine_profiles.empty] " + shape)):
+                ("empty", "[engine_profiles.empty] " + shape),
+                ("line", "[engine_profiles.line] " + shape),
+                ("blank", "[engine_profiles.blank] " + shape)):
             err = io.StringIO()
             with self.subTest(name=name), redirect_stderr(err), \
                     self.assertRaises(SystemExit) as end:
@@ -127,6 +132,29 @@ class ProfileTest(unittest.TestCase):
                     pass
                 self.assertEqual(seen["engine_choice"],
                                  {"verify": "codex", "hunt": "agy"})
+
+    def test_a_wrong_profile_ends_the_command_before_the_run(self):
+        for args, module, name in (
+                (["review"], review_mod, "run_review"),
+                (["eval", "key.json"], eval_mod, "run_eval")):
+            with self.subTest(command=args[0]), \
+                    mock.patch.object(module, name) as run, \
+                    mock.patch.object(cli, "_repo_root", lambda: self.root), \
+                    redirect_stderr(io.StringIO()):
+                try:
+                    code = cli.main(args + ["--profile", "typo"])
+                except SystemExit as exc:
+                    code = exc.code
+                self.assertEqual((code, run.called), (2, False))
+
+    def test_the_new_config_file_shows_a_profile(self):
+        text = config_mod.DEFAULT_TOML
+        shown = text[text.index("# [engine_profiles.cross]"):]
+        self.cfg.engine_profiles = tomllib.loads(
+            shown.split("\n\n")[0].replace("# ", ""))["engine_profiles"]
+        self.assertEqual(
+            enginechoice.with_profile(self.cfg, "cross", {}),
+            {"hunt": "claude", "verify": "codex"})
 
     def test_a_resumed_review_takes_no_profile(self):
         err = io.StringIO()
