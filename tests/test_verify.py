@@ -385,12 +385,13 @@ class VerifyRunTest(unittest.TestCase):
                 self.assertEqual(kept[0]["verdict"], "UNSURE")
 
     def test_a_path_on_another_drive_ends_no_search(self):
+        other = "%s:2" % (self.tmp.parent / "gone.py")
         with mock.patch("os.path.relpath",
                         side_effect=ValueError("another drive")) as relpath:
             # The first cite opens nothing, so the search must go on.
+            self.assertFalse(findings_mod.opens_a_cite([other], self.tmp))
             self.assertTrue(findings_mod.opens_a_cite(
-                ["%s:2" % (self.tmp.parent / "gone.py"), "/a.py:2"],
-                self.tmp))
+                [other, "/a.py:2"], self.tmp))
         self.assertTrue(relpath.called)
 
     def test_what_stands_around_a_text_does_not_count(self):

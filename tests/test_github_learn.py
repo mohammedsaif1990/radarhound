@@ -272,6 +272,14 @@ class GitHubLearnTest(unittest.TestCase):
                            ("Did you get it fixed, or not?", False),
                            ("Did you get it fixed, or is it open?", False),
                            ("Fixed, whether it is used or not.", True),
+                           ("Did that, fixed it, can you check?", True),
+                           ("I have it, fixed in 1a2b, can you look?", True),
+                           ("I did it and fixed it, can you look?", True),
+                           ("We have it fixed in 1a2b, can you look?", True),
+                           ("Have you got it fixed, or is it open?", False),
+                           ("Fixed in 1a2b; does it still fire or not?", True),
+                           ("Fixed, does it still fire or not?", True),
+                           ("Fixed in 1a2b, or not?", False),
                            ("Still unfixed", False)):
             with self.subTest(text):
                 self.assertEqual(gitlab_mod._says_fixed(text), said)
