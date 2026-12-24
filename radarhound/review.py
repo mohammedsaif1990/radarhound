@@ -3159,6 +3159,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         _fail("cannot resume %s: %s" % (source.get("id"), reason),
               code=2)
     cfg.decided = list(source.get("decided") or [])
+    # For the command that starts over: the file of the first part.
+    rerun_flags = dict(rerun_flags, decided=source.get("decided_file"))
     # Step 1: rederive range, base_sha and chunks from the source.
     from . import scope as scope_mod
     key = scope_mod.state_key(root, head_ref, scope.head_sha)
@@ -3849,7 +3851,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
              "scope": scope_choice if scope_choice != "auto" else None,
              "scope_choice": None, "hunt_mode": hunt_mode,
              "again": again, "pre_existing": None,
-             "engine_choice": engine_choice},
+             "engine_choice": engine_choice, "decided": decided},
         )
         if again:
             print("radarhound: --resume cannot be used with --again",
@@ -4770,6 +4772,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         payload["variants"] = variants
     payload["command"] = _finish_command(payload, rerun_flags)
     payload["decided"] = list(cfg.decided)
+    payload["decided_file"] = decided and str(decided)
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total
