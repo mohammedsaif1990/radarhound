@@ -67,6 +67,10 @@ def _shown_severity(finding):
         return None
 
 
+#: Why findings were not grouped, when that is nothing to tell the reader.
+QUIET_GROUPING = ("", "off", "fewer than 2")
+
+
 def _one_line(text):
     """``text`` on one line: the verdict block is pasted into a shell,
     so a newline in an engine-written title must not start a command."""
@@ -1674,6 +1678,9 @@ def render_markdown(payload, chunks, scope):
         except (TypeError, ValueError):
             _group_g = 0
         lines.append("Grouped: %d findings into %d" % (_group_n, _group_g))
+    _group_why = _one_line(_grouping.get("reason"))
+    if _group_why not in QUIET_GROUPING:
+        lines += ["Finding groups skipped: %s" % _group_why, ""]
     lines += variants_lines(payload.get("variants"))
     lines.append("## Walk-through")
     lines.append("")

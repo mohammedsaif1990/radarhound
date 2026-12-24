@@ -322,6 +322,7 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
         print("radarhound: finding groups skipped (%s)" % (why or "unparsed"),
               file=sys.stderr)
         record["failed"] = True
+        info["reason"] = why or "unparsed"
         return findings, info, [record]
 
     whole = [[i for i in grp if 1 <= i <= total] for grp in groups]

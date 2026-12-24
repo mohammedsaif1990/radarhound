@@ -217,6 +217,16 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("was skipped (no rounds)", errors)
         self.assertEqual(len(stored["findings"]), 1)
 
+    def test_an_answer_that_breaks_the_reader_is_a_failed_call(self):
+        for number in (0, 1):
+            self._review(number)
+        with mock.patch.object(variants_mod, "parse_variants",
+                               side_effect=RecursionError("too deep")):
+            _stored, _report, tasks, errors = self._review(2)
+        self.assertEqual(len(tasks), 1)
+        self.assertIn("was skipped (too deep)", errors)
+        self.assertIn(": 1 calls failed", errors)
+
     def test_a_commit_reviewed_again_is_no_new_round(self):
         self._review(0)
         for number in (1, 2):

@@ -345,6 +345,8 @@ class ReviewAgentFilesTest(_RepoTest):
         self.assertEqual(strip.call_count, 2)
         self.assertIn("radarhound: finding groups skipped (cannot remove x)",
                       err.getvalue())
+        self.assertIn("\nFinding groups skipped: cannot remove x\n",
+                      Path(info["md"]).read_text(encoding="utf-8"))
 
 
 class ProfileAgentFilesTest(_RepoTest):
