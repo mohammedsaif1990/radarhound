@@ -294,6 +294,20 @@ class GroupRenderTest(unittest.TestCase):
             grouping=grouping,
         ), output_mod, chunks, scope
 
+    def test_the_report_says_what_was_not_grouped(self):
+        for ran, reason, said in (
+                (False, "budget", "\nFinding groups skipped: budget\n"),
+                (True, "budget", "\nGrouped: 4 findings into 3\nFinding groups "
+                                 "skipped for a part of the review: budget\n"),
+                (False, "off", ""), (False, "fewer than 2", "")):
+            payload, output_mod, chunks, scope = self._payload(
+                _four_findings(), {"ran": ran, "findings": 4, "groups": 3,
+                                   "reason": reason})
+            with self.subTest(ran=ran, reason=reason):
+                text = output_mod.render_markdown(payload, chunks, scope)
+                self.assertIn(said, text)
+                self.assertEqual("groups skipped" in text, bool(said))
+
     def test_grouped_sections(self):
         from radarhound import output as output_mod
 

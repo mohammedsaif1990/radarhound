@@ -1680,7 +1680,10 @@ def render_markdown(payload, chunks, scope):
         lines.append("Grouped: %d findings into %d" % (_group_n, _group_g))
     _group_why = _one_line(_grouping.get("reason"))
     if _group_why not in QUIET_GROUPING:
-        lines += ["Finding groups skipped: %s" % _group_why, ""]
+        # Both is said of a resumed review: one part grouped, one did not.
+        lines += ["Finding groups skipped%s: %s" % (
+            " for a part of the review" if _grouping.get("ran") else "",
+            _group_why), ""]
     lines += variants_lines(payload.get("variants"))
     lines.append("## Walk-through")
     lines.append("")
