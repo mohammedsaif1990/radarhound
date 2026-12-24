@@ -453,7 +453,7 @@ def _norm_places(value):
 def _norm_decided(value):
     """The number of the statement that a verdict rests on, or None."""
     text = str(value).strip()
-    return int(text) if text.isdecimal() else None
+    return int(text) if text.isdecimal() and len(text) < 5 else None
 
 
 def _norm_unread(value):

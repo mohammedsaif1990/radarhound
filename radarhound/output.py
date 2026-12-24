@@ -1186,8 +1186,12 @@ def _question_outcome(question, rank, payload):
         for finding in mine(key):
             parts.append("%s, %s: %s" % (
                 word(finding), where, finding.get("title", "")))
+    stated = [entry.get("finding") for entry in payload.get("refuted") or []
+              if isinstance(entry, dict) and entry.get("decided")]
     for finding in mine("refuted"):
-        parts.append("refuted: %s" % finding.get("title", ""))
+        parts.append("%s: %s" % (
+            "settled by a statement you gave" if finding in stated
+            else "refuted", finding.get("title", "")))
     if parts:
         return "; ".join(parts)
     why = question.get("no_defect_why")

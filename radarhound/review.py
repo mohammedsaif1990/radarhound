@@ -165,7 +165,8 @@ def _finish_command(payload, flags):
             and resume_mod.unanswered_ranks(payload.get("questions"))):
         # The other flags --resume refuses, or takes from this review.
         return _rerun_command(**dict(
-            flags, resume=True, full=None, again=None, pre_existing=None))
+            flags, resume=True, full=None, again=None, pre_existing=None,
+            decided=None))
     if flags.get("resume"):
         # It cannot be resumed again: review the same range anew.
         flags = dict(flags, resume=None,
@@ -3157,6 +3158,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     if reason is not None:
         _fail("cannot resume %s: %s" % (source.get("id"), reason),
               code=2)
+    cfg.decided = list(source.get("decided") or [])
     # Step 1: rederive range, base_sha and chunks from the source.
     from . import scope as scope_mod
     key = scope_mod.state_key(root, head_ref, scope.head_sha)
@@ -3593,8 +3595,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     if _engine_notes:
         merged["engine_notes"] = list(_engine_notes)
     merged["command"] = _finish_command(merged, rerun_flags)
-    merged["decided"] = list(dict.fromkeys(
-        list(source.get("decided") or []) + cfg.decided))
+    merged["decided"] = list(cfg.decided)
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, merged, chunks, scope)
     if resume_mod.should_advance_state(merged):
@@ -4368,6 +4369,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             mode_hidden=[],
             **_budget_payload_kwargs(cfg),
         )
+        payload["decided"] = list(cfg.decided)
         if doc_missing_refs:
             payload["doc_missing_refs"] = list(doc_missing_refs)
             payload["doc_missing_refs_total"] = doc_missing_total

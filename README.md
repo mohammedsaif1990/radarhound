@@ -242,7 +242,8 @@ them settles is listed under "Settled by a statement you gave", with the
 statement, in the report and in a posted comment, so a wrong statement cannot
 hide a defect unseen. The file must not be in git, or a change could excuse
 itself. A finding that an earlier review raised stays open until you decline it
-with `rh feedback`.
+with `rh feedback`. `rh review --resume` keeps the facts of the review that it
+finishes.
 
 ## Configuration
 

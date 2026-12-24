@@ -17,6 +17,7 @@ from radarhound.engines.fake import FakeEngine
 from radarhound.passes import verify as verify_mod
 from tests.test_fetch_scope_timing import (
     _chdir_init, _commit, _git, _make_repo, _write_config_canary)
+from tests.test_resume import _payload, _question
 
 FACT = 'The nightly job that ran "clean.sh" is gone from the server.'
 OTHER = "The old export screen is out of scope."
@@ -101,7 +102,7 @@ class VerdictTest(unittest.TestCase):
             self.assertEqual((kind, entry.get("decided")), ("refuted", FACT))
 
     def test_a_number_without_a_statement_settles_nothing(self):
-        for number in (0, 3, -1, True, None, "the job", [2]):
+        for number in (0, 3, -1, True, None, "the job", [2], "9" * 5000):
             kind, entry = self._split(_verdict(decided=number))
             self.assertEqual((kind, entry["verdict"]), ("kept", "UNSURE"))
         kind, entry = self._split(_verdict(decided=2, verdict="CONFIRMED"))
@@ -165,6 +166,65 @@ class ReviewTest(RepoTest):
                 cli.main(["review", "--decided", "facts.txt"])
         self.assertEqual(run.call_args.kwargs["decided"], "facts.txt")
         self.assertIn(" --decided ", self._review(_verdict())[0]["command"])
+
+    def test_a_skipped_review_names_the_statements(self):
+        _git(self.repo, "checkout", "-q", "-b", "docs")
+        _commit(self.repo, "notes.md", "Some words.\n")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            info = review_mod.run_review(
+                repo=self.repo, base="main", decided=str(self.facts),
+                engines={"fake": FakeEngine({"*": ""})})
+        report = Path(info["md"]).read_text(encoding="utf-8")
+        self.assertIn("skipped", report)
+        self.assertIn("Statements: 2 given with --decided; findings they "
+                      "settled: 0\n", report)
+
+    def test_a_resumed_review_keeps_the_statements(self):
+        base = _git(self.repo, "rev-parse", "HEAD").strip()
+        _commit(self.repo, "f.py", "rule = 1\n")
+        head = _git(self.repo, "rev-parse", "HEAD").strip()
+        source = _payload(
+            "20260102-000000-%s" % head[:7], head=head, range_from=base,
+            base_sha=base, incremental=False, files=[],
+            decision={"depth": "deep", "reason": "test"}, calls={"count": 0},
+            chunks=[{"files": ["f.py"], "diff_lines": 1}],
+            questions=[_question(1, "ok"), _question(2, "failed")],
+            findings=[], decided=[FACT])
+        reviews = self.repo / ".radarhound" / "reviews"
+        reviews.mkdir(parents=True, exist_ok=True)
+        (reviews / (source["id"] + ".json")).write_text(
+            json.dumps(source), encoding="utf-8")
+        tasks = []
+
+        def respond(task, workdir, tools, model, effort):
+            tasks.append(task)
+            if "## Findings under review" in task:
+                return _verdict(decided=1)
+            return (json.dumps(_finding())
+                    + '\n{"done": true, "files_read": 1}\n')
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            info = review_mod.run_review(
+                repo=self.repo, resume=True, hunt_mode="questions",
+                engines={"fake": FakeEngine(responses=respond)})
+        self.assertTrue(any("\n1. %s\n" % json.dumps(FACT) in task
+                            for task in tasks))
+        report = Path(info["md"]).read_text(encoding="utf-8")
+        self.assertIn("Statements: 1 given with --decided; findings they "
+                      "settled: 1\n", report)
+        self.assertIn("settled by a statement you gave: " + TITLE, report)
+
+    def test_a_resumed_review_takes_no_other_statements(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            cli.main(["review", "--resume", "--decided", str(self.facts)])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--resume cannot be used with --decided", err.getvalue())
+        payload = _payload("r1", questions=[_question(1, "failed")])
+        with mock.patch("radarhound.resume.refusal_reason", return_value=None):
+            command = review_mod._finish_command(
+                payload, {"decided": "facts.txt", "resume": False})
+        self.assertEqual(command, "rh review --resume")
 
 
 class ReaderTest(RepoTest):
