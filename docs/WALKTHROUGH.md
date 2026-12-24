@@ -147,6 +147,13 @@ day the fact was recorded; when it no longer holds, replace it:
 ## 7. Keep an eye on it
 
 - `rh stats` prints reviews, findings, time and money.
+- `rh compare --verify claude,codex` runs only the verify step again, on the
+  findings of the newest review that has some (or of the review id you name),
+  once with each engine. It prints how many findings each one confirmed,
+  refuted or left unsure, how often they agree, the time and the cost, and the
+  findings where they differ. The stored review stays as it is. The engines
+  get the title of the merge request but not its description, because the
+  review does not store that.
 - `rh page` writes an HTML page of every option and the recent runs.
 
 ## The same cycle from Claude Code
