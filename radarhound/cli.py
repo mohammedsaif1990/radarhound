@@ -115,6 +115,11 @@ def build_parser():
     review.add_argument("--mode", default=None, dest="report_mode",
                         choices=("hound", "scout"),
                         help="report mode for this run (default: config)")
+    review.add_argument("--engine", action="append", default=None,
+                        dest="engine_choice", metavar="PASS=ENGINE",
+                        help="run one pass (hunt, verify, ask, triage or "
+                             "classifier) on another engine, for this review "
+                             "only; may be given once per pass")
     review.add_argument("--again", action="store_true",
                         help="review the range even if it was already reviewed")
     review.add_argument("--resume", action="store_true",
@@ -492,7 +497,7 @@ def _main(argv):
             refresh=getattr(args, "refresh", False),
         )
     if args.cmd == "review":
-        from . import gitutil
+        from . import enginechoice, gitutil
         from .review import run_review
 
         try:
@@ -525,6 +530,8 @@ def _main(argv):
                 force=getattr(args, "force", False),
                 resume=getattr(args, "resume", False),
                 wait_lock=getattr(args, "wait", False),
+                engine_choice=enginechoice.parse(
+                    getattr(args, "engine_choice", None)),
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)

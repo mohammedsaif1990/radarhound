@@ -199,6 +199,9 @@ def validate_resume_args(args, source_pre_existing=None):
         _fail("--resume cannot be used with --hunt-mode sweep")
     if _get("again"):
         _fail("--resume cannot be used with --again")
+    if _get("engine_choice"):
+        _fail("--resume cannot be used with --engine: a resumed review keeps "
+              "the engines of its first part")
     pre = _get("pre_existing")
     if (pre is not None and source_pre_existing is not None
             and str(pre) != str(source_pre_existing)):

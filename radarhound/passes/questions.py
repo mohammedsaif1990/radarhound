@@ -1497,7 +1497,10 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
             ask_use_name, ask_use_engine = engine_name, engine
     else:
         ask_use_name, ask_use_engine = engine_name, engine
-    if ask_pair is not None and ask_use_name != engine_name:
+    if "ask" in getattr(cfg, "chosen_passes", ()):
+        # #90: no engine takes over from one a person chose.
+        ask_fallbacks = []
+    elif ask_pair is not None and ask_use_name != engine_name:
         ask_fallbacks = [(engine_name, engine)] + list(fallback_engines or [])
     else:
         ask_fallbacks = fallback_engines

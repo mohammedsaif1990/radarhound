@@ -135,6 +135,7 @@ change behaviour.
 
 - A damaged line in `.radarhound/findings.jsonl`, such as a merge marker or a line that was cut short, no longer ends `rh review` with a traceback after every engine call, nor `rh feedback` and `rh stats`. The line is skipped and named on stderr, and a later save keeps it, in `lessons.jsonl` and `feedback.jsonl` too. When a merge left two lines of one finding, an open one no longer replaces one with a verdict (#415).
 - `rh lessons replace <id> --text "..."` retires a lesson and adds its new text with the same kind and scope. A finding that cites a project fact shows the fact with the day it was recorded, so a fact older than the change is easy to see (#363).
+- `rh review --engine PASS=ENGINE` runs one pass (`hunt`, `verify`, `ask`, `triage` or `classifier`) on another engine for this review only, without a config edit; the report names the choice, and an engine that has not passed `rh canary` ends the review before the first engine call instead of being replaced by another one, and no other engine takes over its failed calls (#90).
 
 ## [0.1.21] - 2026-12-23
 
