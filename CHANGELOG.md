@@ -34,6 +34,9 @@ change behaviour.
 
 - `rh slash install` refuses a `--prefix` that is no plain name, such as `../x`, and it and `rh setup` leave a command or skill file alone that is not UTF-8 instead of ending with an error (#13).
 - `rh setup` lets you choose the coding agent with the arrow keys and Enter; where the terminal cannot do that, it asks for a number as before (#15).
+### Changed
+
+- `rh review` in a new worktree no longer asks for `rh canary` again: it takes over a passing result from another worktree of the same repository, when the engine command is the same and the result is at most 30 days old (#329).
 
 ## [0.1.21] - 2026-12-23
 

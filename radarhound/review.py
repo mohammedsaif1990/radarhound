@@ -883,32 +883,36 @@ def _engines_without_canary(cfg, entries):
 
 def _canary_dir_note(root, tried):
     """Where the canary results were looked for, and another worktree of
-    this repository that has a passing one (#302). Canary results are
-    kept per directory, so a new worktree starts with none."""
+    this repository that has a passing one (#302), which did not count
+    here (#329)."""
     from . import canary as canary_mod
-    from . import gitutil
     from .engines import mask_home
 
     if root is None:
         return ""
     note = (" in %s (canary results are kept per directory, in "
             ".radarhound/canary.json" % mask_home(str(root)))
-    try:
-        listing = gitutil.run(["worktree", "list", "--porcelain"],
-                              cwd=str(root))
-    except gitutil.GitError:
-        return note + ")"
-    here = os.path.normcase(os.path.realpath(str(root)))
-    for line in listing.splitlines():
-        if not line.startswith("worktree "):
-            continue
-        other = line[len("worktree "):].strip()
-        if os.path.normcase(os.path.realpath(other)) == here:
-            continue
+    for other in canary_mod.other_worktrees(root):
         found = canary_mod.read_canary(other)
         if any(canary_mod.canary_passes(found.get(name)) for name in tried):
-            return note + "; %s has a passing one)" % mask_home(other)
+            return note + (
+                "; %s has a passing one, which `rh review` takes over only "
+                "for the same engine command, for %d days, and when git "
+                "does not track that file)"
+                % (mask_home(other), canary_mod.ADOPT_MAX_DAYS))
     return note + ")"
+
+
+def _adopt_canary(root, cfg):
+    """Before a review, take over the passing canary results that other
+    worktrees of this repository have and this one lacks (#329)."""
+    from . import canary as canary_mod
+
+    taken = canary_mod.adopt_from_worktrees(
+        root, cfg, _engines_without_canary(cfg, canary_mod.read_canary(root)))
+    for name, other in sorted(taken.items()):
+        print("radarhound: %s passed its canary in %s with the same command; "
+              "the result is taken over" % (name, other), file=sys.stderr)
 
 
 def _pick_hunt_engine(cfg, entries, injected, root=None):
@@ -3696,6 +3700,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             file=sys.stderr,
         )
         raise SystemExit(2)
+    _adopt_canary(root, cfg)
     if post and mr is None and pr is None:
         print(
             "radarhound: --post needs --pr (GitHub) or --mr (GitLab)",

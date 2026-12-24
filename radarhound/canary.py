@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -70,6 +71,8 @@ def find_me_9f3():
 
 CANARY_FILE = ".radarhound/canary.json"
 HELP_TIMEOUT_S = 60
+#: How old a result of another worktree may be to be taken over (#329).
+ADOPT_MAX_DAYS = 30
 
 
 def effort_names_from_help(text):
@@ -537,6 +540,93 @@ def write_canary(root, entries):
     tmp.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
     fsutil.replace_retry(tmp, path)
     return merged
+
+
+def other_worktrees(root):
+    """The other worktrees of the repository of ``root``, as git lists
+    them; none when git cannot list them."""
+    from . import gitutil
+
+    try:
+        listing = gitutil.run(["worktree", "list", "--porcelain"],
+                              cwd=str(root))
+    except gitutil.GitError:
+        return []
+    here = os.path.normcase(os.path.realpath(str(root)))
+    paths = [line[len("worktree "):].strip()
+             for line in listing.splitlines() if line.startswith("worktree ")]
+    return [path for path in paths
+            if os.path.normcase(os.path.realpath(path)) != here]
+
+
+def _entries_to_adopt(other, wanted):
+    """The entries of the worktree ``other`` that count for ``wanted``
+    (``{engine: command hash}``): every check passed, with the same
+    command, at most :data:`ADOPT_MAX_DAYS` ago. None when git tracks the
+    file there, or a link or submodule in the place of its folder: a
+    branch under review may have brought it."""
+    from . import gitutil
+
+    try:
+        data = json.loads(
+            (Path(other) / CANARY_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    good = {}
+    for name, cmd_hash in wanted.items():
+        entry = data.get(name) if isinstance(data, dict) else None
+        if not canary_passes(entry) or entry.get("cmd_hash") != cmd_hash:
+            continue
+        try:
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(
+                entry.get("ts"))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= age.total_seconds() <= ADOPT_MAX_DAYS * 86400:
+            good[name] = entry
+    if not good:
+        return {}
+    folder = CANARY_FILE.split("/")[0]
+    try:
+        # In any letter case: a disk that ignores case reads the file of a
+        # tracked `.RadarHound` too. A link or submodule is listed by its
+        # own name, not by the files behind it.
+        tracked = gitutil.run(["--icase-pathspecs", "ls-files", "-z", "--",
+                               folder], cwd=other)
+    except gitutil.GitError:
+        return {}
+    if {folder, CANARY_FILE} & set(tracked.casefold().split("\0")):
+        return {}
+    return good
+
+
+def adopt_from_worktrees(root, cfg, names):
+    """Take over the newest passing result another worktree of this
+    repository has for each of ``names`` (#329). The canary runs in a temp
+    repository of its own, so its result does not depend on the directory
+    it was started from. A result of this directory for the current command
+    stays, a failed one too. Returns ``{engine: worktree path}``."""
+    from .engines import mask_home
+
+    own = read_canary(root)
+    wanted = {}
+    for name in names:
+        current = current_cmd_hash(name, cfg=cfg)
+        entry = own.get(name)
+        if current and (entry is None
+                        or entry.get("cmd_hash") not in (None, current)):
+            wanted[name] = current
+    taken = {}
+    for other in other_worktrees(root) if wanted else []:
+        for name, entry in _entries_to_adopt(other, wanted).items():
+            if name not in taken or entry["ts"] > taken[name]["ts"]:
+                taken[name] = dict(entry, worktree=mask_home(other))
+    if taken:
+        try:
+            write_canary(root, taken)
+        except (CanaryReadError, OSError):
+            return {}
+    return {name: entry["worktree"] for name, entry in taken.items()}
 
 
 def _record_call(root, review_id, engine_name, model, effort, tools, task,

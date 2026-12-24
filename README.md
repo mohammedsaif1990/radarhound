@@ -261,7 +261,9 @@ totals these on a `Tokens:` line.
 - Engines run in a detached git worktree of the head commit, removed after the
   review. They never run in your working tree.
 - The canary checks that an engine cannot write files or run shell commands
-  before `rh` will use it.
+  before `rh` will use it. A review in a new worktree takes over a passing
+  result from another worktree of the same repository, for the same engine
+  command and for 30 days, unless git tracks the result file there.
 - `--post` prints the API calls it would make and posts nothing.
 
 ## Tests
