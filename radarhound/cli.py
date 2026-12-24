@@ -146,7 +146,8 @@ def build_parser():
     follow.add_argument("--interval", default=120, type=float,
                         help="seconds between fetches (default 120)")
     follow.add_argument("--hours", default=8.0, type=float,
-                        help="how long to follow, in hours (default 8.0)")
+                        help="how long to follow, in hours, checked "
+                        "between reviews (default 8.0)")
     follow.add_argument("--once", action="store_true",
                         help="fetch and review once, then stop")
     follow.add_argument("--mode", default=None, dest="report_mode",
@@ -418,7 +419,8 @@ def main(argv=None):
                   file=sys.stderr)
         else:
             print("radarhound: permission denied for %s; check that you "
-                  "may read, write or run it" % (shown,), file=sys.stderr)
+                  "may read, write or run it%s"
+                  % (shown, fsutil.held_hint()), file=sys.stderr)
         return 1
     except (ImportError, FileNotFoundError) as exc:
         package = str(_Path(__file__).resolve().parent)

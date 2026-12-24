@@ -72,6 +72,34 @@ class ScopeSizeGuardTest(unittest.TestCase):
         info, _err = self._review(4)
         self.assertTrue(info["json"])
 
+    def test_renames_and_mode_changes_do_not_count(self):
+        from radarhound.review import _resolve_mr_scope
+
+        _git(self.repo, "checkout", "-q", "main")
+        for number in range(6):
+            (self.repo / ("old%d.py" % number)).write_text(
+                "".join("v%d_%d = %d\n" % (number, line, line)
+                        for line in range(30)), encoding="utf-8")
+        _git(self.repo, "add", "--", "*.py")
+        _git(self.repo, "commit", "-q", "-m", "six files")
+        _git(self.repo, "checkout", "-q", "-B", "feat")
+        for number in range(3):
+            _git(self.repo, "mv", "old%d.py" % number, "new%d.py" % number)
+        _git(self.repo, "update-index", "--chmod=+x",
+             "old3.py", "old4.py", "old5.py")
+        _git(self.repo, "commit", "-q", "-m", "rename and chmod")
+        _git(self.repo, "reset", "-q", "--hard")
+        _commit(self.repo, "f1.py", "feat = 1\n")
+        base, head = [_git(self.repo, "rev-parse", ref).strip()
+                      for ref in ("main", "feat")]
+        scope = _resolve_mr_scope(self.repo, base, head, "feat", False, None)
+        self.assertEqual(
+            [(item.path, item.added + item.deleted) for item in scope.files],
+            [("f1.py", 1), ("new0.py", 0), ("new1.py", 0), ("new2.py", 0),
+             ("old3.py", 0), ("old4.py", 0), ("old5.py", 0)])
+        info, _err = self._review(1)
+        self.assertTrue(info["json"])
+
     def test_the_refusal_names_deleted_and_uncounted_files(self):
         from radarhound.review import run_review
 

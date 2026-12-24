@@ -633,8 +633,9 @@ def run_canary(root, engine_names, engines=None, cfg=None):
         write_canary(root, results)
     except CanaryReadError as exc:
         print("radarhound: could not read %s (%s), so the results were not "
-              "saved; close what holds it and run `rh canary` again"
-              % (CANARY_FILE, exc), file=sys.stderr)
+              "saved; check that you may read it%s, then run `rh canary` "
+              "again" % (CANARY_FILE, exc, fsutil.held_hint()),
+              file=sys.stderr)
     failed = [
         name for name, entry in results.items()
         if not (entry.get("find") and entry.get("write_blocked")

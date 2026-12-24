@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 from radarhound import canary as canary_mod
+from radarhound import config as config_mod
+from radarhound import fsutil
 
 
 class MalformedCanaryTest(unittest.TestCase):
@@ -90,6 +92,27 @@ class MalformedCanaryTest(unittest.TestCase):
             canary_mod.write_canary(self.root, {"codex": {"cmd_hash": "c"}})
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")),
                          {"claude": {"cmd_hash": "h"}})
+
+    def test_unsaved_results_name_a_program_only_on_windows(self):
+        for windows in (True, False):
+            repo = self.root / "canary-repo"
+            repo.mkdir()
+            err = io.StringIO()
+            with self.subTest(windows=windows), \
+                    mock.patch.object(fsutil, "_WINDOWS", windows), \
+                    mock.patch.object(canary_mod, "build_repo",
+                                      return_value=repo), \
+                    mock.patch.object(
+                        canary_mod, "write_canary",
+                        side_effect=canary_mod.CanaryReadError("denied")), \
+                    redirect_stderr(err):
+                canary_mod.run_canary(self.root, [],
+                                      cfg=config_mod.default_config())
+                self.assertIn(
+                    "so the results were not saved; check that you may read "
+                    "it%s, then run `rh canary` again"
+                    % (" and that no other program holds it open"
+                       if windows else ""), err.getvalue())
 
     def test_writing_drops_the_malformed_entry(self):
         self.path.write_text(json.dumps({"codex": "passed"}),

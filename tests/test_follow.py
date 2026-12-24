@@ -457,6 +457,8 @@ class FollowCliTest(unittest.TestCase):
         self.assertIn("--source", text)
         self.assertIn("--branch", text)
         self.assertIn("--once", text)
+        self.assertIn("in hours, checked between reviews",
+                      " ".join(text.split()))
 
 
 if __name__ == "__main__":
