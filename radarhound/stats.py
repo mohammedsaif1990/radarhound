@@ -25,21 +25,12 @@ def _parse_since(value):
 
 
 def _load_json_lines(path):
-    items = []
+    from . import fsutil
+
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        return fsutil.read_json_lines(path)[0]
     except OSError:
-        return items
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(obj, dict):
-            items.append(obj)
-    return items
+        return []
 
 
 def _review_date(review_id, since):

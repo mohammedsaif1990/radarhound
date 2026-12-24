@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import os
 import re
 from pathlib import Path
@@ -901,30 +900,23 @@ def fingerprint(file_path, title, anchor_text):
 
 
 def load_store(path):
-    """Load the findings store ({} when missing). Blank lines skipped."""
-    store_path = Path(path)
-    if not store_path.exists():
-        return {}
+    """Load the findings store ({} when missing). Damaged lines skipped.
+
+    A merge can leave two lines of one finding. The later one counts, but
+    an open one never over one that was settled: a verdict stays (#415)."""
     store = {}
-    for line in store_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        record = json.loads(line)
-        if isinstance(record, dict) and record.get("fp"):
+    for record in fsutil.load_json_lines(path, "fp"):
+        known = store.get(record["fp"], record)
+        if (known.get("status", "open") == "open"
+                or record.get("status", "open") != "open"):
             store[record["fp"]] = record
     return store
 
 
 def save_store(path, store):
     """Rewrite the store atomically (one JSON record per line)."""
-    store_path = Path(path)
-    if store_path.parent and str(store_path.parent) not in ("", "."):
-        store_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = store_path.with_name(store_path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for fp in sorted(store):
-            handle.write(json.dumps(store[fp]) + "\n")
-    fsutil.replace_retry(tmp, store_path)
+    fsutil.write_json_lines(
+        path, [store[fp] for fp in sorted(store)], "fp")
 
 
 def settle_carried(store_path, review_id, gone):

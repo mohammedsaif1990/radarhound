@@ -17,7 +17,6 @@ only by ``rh lessons retire`` or by a distill ``retire`` op.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -88,35 +87,18 @@ def _lessons_file(root_or_path, memory_dir=None):
 def load_lessons(root_or_path, memory_dir=None):
     """Load lessons from a repo root or an explicit jsonl path.
 
-    Returns a list of lesson dicts (``[]`` when missing). Blank lines are
-    skipped.
+    Returns a list of lesson dicts (``[]`` when missing). Damaged lines
+    are skipped.
     """
     path = _lessons_file(root_or_path, memory_dir)
-    if not path.exists():
-        return []
-    lessons = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get("id"):
-            lessons.append(record)
-    return lessons
+    return fsutil.load_json_lines(path, "id")
 
 
 def save_lessons(root_or_path, lessons, memory_dir=None):
     """Rewrite the lessons store atomically (one JSON record per line)."""
     path = _lessons_file(root_or_path, memory_dir)
-    if path.parent and str(path.parent) not in ("", "."):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for lesson in sorted(lessons, key=lambda item: item.get("id", "")):
-            handle.write(json.dumps(lesson) + "\n")
-    fsutil.replace_retry(tmp, path)
+    fsutil.write_json_lines(
+        path, sorted(lessons, key=lambda item: item.get("id", "")), "id")
     return path
 
 
