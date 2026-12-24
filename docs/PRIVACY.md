@@ -15,6 +15,13 @@ An engine runs in a throw-away snapshot of the commit under review, with read,
 grep and glob tools only. It can read any file in that commit. It cannot write
 files or run shell commands; `rh canary` checks this before an engine is used.
 
+The agent config in that commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
+`.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and
+the like) is moved to `.rh-agent-files/<path>.txt` in the snapshot first, so a
+change cannot configure the engine that reviews it. The engine can still read
+these files as text, and the report says how many were moved.
+`keep_agent_files = true` leaves them in place, for code you trust.
+
 If a file must never be sent to a model provider, do not commit it, or do not
 review that repository with a hosted engine.
 

@@ -41,6 +41,11 @@ class SweepStaleTest(unittest.TestCase):
         self.assertFalse(os.path.exists(old))
         self.assertFalse(os.path.exists(snap))
 
+    def test_the_folder_of_the_router_call_is_swept_too(self):
+        path = self._make("rh-router-ccc", 3)
+        self.assertEqual(tempsweep.sweep_stale(self.base), 1)
+        self.assertFalse(os.path.exists(path))
+
     def test_a_new_folder_and_a_foreign_folder_stay(self):
         new = self._make("rh-env-new", 0)
         other = self._make("other-old", 5)

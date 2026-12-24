@@ -976,6 +976,7 @@ def find_sibling_sites(snapshot, guard, cfg, changed_paths, max_sites,
     from pathlib import Path as _Path
 
     from .. import related as related_mod
+    from ..snapshot import read_path
 
     try:
         guard_file = str(guard.get("file", ""))
@@ -1016,7 +1017,7 @@ def find_sibling_sites(snapshot, guard, cfg, changed_paths, max_sites,
         _guard_inside = False
     if snap is not None and _guard_inside:
         try:
-            g_lines = (snap / guard_file).read_text(
+            g_lines = read_path(snap, guard_file).read_text(
                 encoding="utf-8", errors="replace").splitlines()
         except Exception:
             g_lines = None

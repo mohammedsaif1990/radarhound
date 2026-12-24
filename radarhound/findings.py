@@ -23,6 +23,8 @@ import os
 import re
 from pathlib import Path
 
+from .snapshot import read_path
+
 from . import fsutil
 
 STORE_FILE = ".radarhound/findings.jsonl"
@@ -874,7 +876,7 @@ def anchor_for(snapshot_dir, file_path, line_start):
     text = ""
     if number >= 1:
         try:
-            lines = (Path(snapshot_dir) / str(file_path)).read_text(
+            lines = read_path(snapshot_dir, file_path).read_text(
                 encoding="utf-8", errors="replace").splitlines()
         except OSError:
             lines = []
@@ -1218,10 +1220,11 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
         if path not in counts:
             try:
                 parts = path.split("/")
-                target = os.path.realpath(os.path.join(root, *parts))
+                own = str(read_path(root, path))
+                target = os.path.realpath(own)
                 if (".." in parts or os.path.isabs(path)
                         or os.path.commonpath([root, target]) != root
-                        or os.path.islink(os.path.join(root, *parts))
+                        or os.path.islink(own)
                         or not os.path.isfile(target)):
                     counts[path] = None
                 else:
@@ -1367,7 +1370,7 @@ def _anchor_at_cause(finding, file_path, line_count, added=None):
 def snapshot_lines(snapshot_dir, file_path):
     """Stripped lines of a snapshot file ([] when unreadable)."""
     try:
-        text = (Path(snapshot_dir) / str(file_path)).read_text(
+        text = read_path(snapshot_dir, file_path).read_text(
             encoding="utf-8", errors="replace")
     except OSError:
         return []

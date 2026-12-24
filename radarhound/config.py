@@ -37,6 +37,7 @@ class Config:
     structure_pins: bool = True
     structure_pins_max_files: int = 300
     review_agent_docs: bool = False
+    keep_agent_files: bool = False
     review_test_only: bool = True
     chunk_diff_lines: int = 1200
     parallel: int = 3
@@ -151,6 +152,7 @@ def default_config():
         structure_pins=True,
         structure_pins_max_files=300,
         review_agent_docs=False,
+        keep_agent_files=False,
         review_test_only=True,
         chunk_diff_lines=1200,
         parallel=3,
@@ -326,6 +328,7 @@ backlog_match_min = 2  # shared identifiers needed to call a finding tracked
 structure_pins = true       # predict source-text tests a change will break (no model call)
 structure_pins_max_files = 300  # max candidate test files examined for stale text pins
 review_agent_docs = false       # AGENTS.md, CLAUDE.md, .claude/** reviewed as code when true
+keep_agent_files = false        # true: engines load the agent config of the reviewed commit (CLAUDE.md, .claude/, opencode.json, ...); only for code you trust
 review_test_only = true         # review a range that changes only test files (light, unless high-risk)
 chunk_diff_lines = 1200         # max diff lines per chunk
 parallel = 3                    # parallel engine calls per review
@@ -441,6 +444,7 @@ _KNOWN_TYPES = {
     "structure_pins": "bool",
     "structure_pins_max_files": "int",
     "review_agent_docs": "bool",
+    "keep_agent_files": "bool",
     "review_test_only": "bool",
     "chunk_diff_lines": "int",
     "parallel": "int",

@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1441,7 +1442,13 @@ def _run_router_b_classifier(root, scope, cfg, engines,
     task = router_mod.build_classifier_task(summary, domains=domains)
     calls_file = Path(root) / ".radarhound" / "calls.jsonl"
     try:
-        result = engine.run(task, str(root), "none", None, effort)
+        # Not in the checkout: an engine loads the agent config of the
+        # folder it runs in, also of the change under review (#92).
+        workdir = tempfile.mkdtemp(prefix="rh-router-")
+        try:
+            result = engine.run(task, workdir, "none", None, effort)
+        finally:
+            fsutil.remove_tree(workdir)
     except Exception as exc:
         from .engines import _scrub
         _raised = _scrub(str(exc).strip().splitlines()[0] if str(exc).strip()
@@ -3341,6 +3348,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                         profile=rules_mod.load_profile(root, cfg))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
+            _strip_agent_files(snap, cfg)
             new_probe_findings, probe_records, probe_chunks = \
                 resume_mod.run_probe_stage(
                     ordered, probe_chunks_in, diff_text_by_file, scope,
@@ -3442,12 +3450,15 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     from .passes import group as group_mod
     try:
         with snapshot_mod.Snapshot(root, head=scope.head_sha) as _snap2:
+            snapshot_mod.strip_agent_files(_snap2, cfg)
             _grouped, grouping, group_calls = \
                 group_mod.group_findings(
                     new_shown, verify_engine, verify_name, cfg,
                     _snap2, budget, calls_file, review_id,
                     raw_dir=raw_dir)
-    except Exception:
+    except Exception as exc:
+        print("radarhound: finding groups skipped (%s)" % exc,
+              file=sys.stderr)
         _grouped, grouping, group_calls = list(new_shown), {
             "ran": False, "findings": 0, "groups": 0}, []
     calls.extend(group_calls or [])
@@ -3694,6 +3705,21 @@ def _remember_head(state, state_file, state_key, scope):
         return
     state[state_key] = scope.head_sha
     _write_state(state_file, state)
+
+
+def _strip_agent_files(snap, cfg):
+    """Keep the engines from loading the agent config of the reviewed
+    commit (#92). Returns ``{name: files moved}``; ends the review with
+    exit 2, before any engine runs in the snapshot, when that fails."""
+    from . import snapshot as snapshot_mod
+
+    try:
+        return snapshot_mod.strip_agent_files(snap, cfg)
+    except (OSError, ValueError) as exc:
+        print("radarhound: the agent config files of the reviewed commit "
+              "could not be moved out of the engines' way (%s); no engine "
+              "was started on it" % exc, file=sys.stderr)
+        raise SystemExit(2)
 
 
 def _run_review_impl(repo=None, base=None, head=None, full=False,
@@ -4444,6 +4470,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             rules_errors = list(getattr(rules_obj, "errors", []) or [])
         except Exception:
             rules_errors = []
+        agent_files = _strip_agent_files(snap, cfg)
         if _effective_hunt_mode == "questions":
             from .passes import questions as questions_mod
 
@@ -4715,6 +4742,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total
+    if agent_files:
+        payload["agent_files"] = agent_files
     # What a bare "L29" in a verdict or finding is (#226).
     _lesson_texts = output_mod.cited_lessons(payload, all_lessons)
     if _lesson_texts:
@@ -5360,6 +5389,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             rules_errors = list(getattr(rules_obj, "errors", []) or [])
         except Exception:
             rules_errors = []
+        _strip_agent_files(snap, cfg)
         if _effective_hunt_mode == "questions":
             from .passes import questions as questions_mod
 
