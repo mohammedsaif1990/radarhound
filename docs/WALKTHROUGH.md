@@ -164,8 +164,9 @@ day the fact was recorded; when it no longer holds, replace it:
 - `rh threads --pr N --answer` also replies, as you, in each thread that does
   not hold, with the reason and the commit it was checked against. A thread
   that a bot began is then resolved; a thread of a person stays open for them.
-  Fix what holds, push, and run it again: a thread that your fix settled gets
-  its answer then.
+  A thread in which somebody wrote during the check gets no answer. Fix what
+  holds, push, and run it again: a thread that your fix settled gets its answer
+  then.
 - `rh page` writes an HTML page of every option and the recent runs.
 
 ## The same cycle from Claude Code

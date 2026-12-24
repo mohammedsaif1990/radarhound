@@ -7,8 +7,8 @@ network connection of its own. It runs three kinds of program on your machine:
 |---|---|---|
 | `git` | To read your commits and build the snapshot | Nothing. It fetches the base branch from your own remote before a review (`--no-fetch` turns that off), and the followed branch in `rh follow` |
 | The engine CLI you configured (Claude Code by default) | To review the code | The prompt and the files the engine reads, to that CLI's provider, under your own account and that provider's terms |
-| `gh` (optional) | For `--pr`, `rh threads` and `rh learn --from-github` | Read requests to GitHub, with your own login; with `--post`, the review as a comment |
-| `glab` (optional) | For `--mr` and `rh learn --from-gitlab` | Read requests to your own GitLab, with your own login; with `--post`, the review as a note |
+| `gh` (optional) | For `--pr`, `rh threads` and `rh learn --from-github` | Read requests to GitHub, with your own login; with `--post`, the review as a comment; with `rh threads --answer`, a reply in each thread that does not hold |
+| `glab` (optional) | For `--mr`, also of `rh threads`, and `rh learn --from-gitlab` | Read requests to your own GitLab, with your own login; with `--post`, the review as a note; with `rh threads --answer`, a reply in each thread that does not hold |
 
 ## What an engine can see
 
@@ -53,8 +53,10 @@ temporary folder. Add `.radarhound/` to your
 
 `rh review --pr N --post` posts the review as a comment on GitHub pull request
 N, and `rh review --mr N --post` as a note on GitLab merge request N, where
-everyone who can see the pull or merge request can read it. Without `--post`,
-nothing is posted. The GitHub Action runs `rh ci`, which always posts, unless
+everyone who can see the pull or merge request can read it.
+`rh threads --answer` posts the engine's reason in each review thread that does
+not hold. Without `--post` or `--answer`, nothing is posted.
+The GitHub Action runs `rh ci`, which always posts, unless
 its options hold `--dry-run`. It keeps the state and the reviews of the pull
 request, with the raw engine output, in the Actions cache of your repository,
 for the later runs of that pull request.

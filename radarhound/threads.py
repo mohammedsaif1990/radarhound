@@ -33,6 +33,9 @@ NOTE = (
 _WORDS = {"CONFIRMED": "holds", "REFUTED": "does not hold",
           "UNSURE": "not settled"}
 
+#: Each sign that Markdown or HTML reads, as the number that shows it.
+_PLAIN = dict((ord(sign), "&#%d;" % ord(sign)) for sign in "&*_~`[]<>$\\|")
+
 # Only GraphQL says which threads of a pull request are resolved.
 _QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -219,31 +222,53 @@ def _finding(thread, number, everyone):
 
 def _reply(head, why):
     """The text of an answer. The reason stands on one line behind other
-    words, so GitLab finds no command at the start of a line."""
+    words, so GitLab finds no command at the start of a line. It is shown
+    letter for letter: words of an engine that read the code and the thread
+    make no picture, no mention and no link behind other words, and name no
+    home folder."""
+    from .engines import mask_home
     from .github import _no_mentions
     from .output import _one_line
 
+    plain = mask_home(_one_line(why)).translate(_PLAIN)
     return ("%s\nChecked against the code at `%s`: this does not hold. %s\n\n"
             "<sub>[Radarhound](https://github.com/mohammedsaif1990/radarhound)"
-            "</sub>" % (MARKER, head[:10], _no_mentions(_one_line(why))))
+            "</sub>" % (MARKER, head[:10], _no_mentions(plain)))
 
 
-def _answer(write, threads, answers, head):
+def _answer(read, write, threads, answers, head):
     """Reply in each thread that does not hold, unless the last word there is
     a reply of this command already, and resolve it when a bot began it; a
-    person closes their own thread. ``{number: what was done}``."""
+    person closes their own thread. The check took minutes, so the threads
+    are read again before: one with a new word in it gets no answer.
+    ``{number: what was done}``."""
     from .github import GhError
     from .gitlab import GlabError
 
+    wanted = [at for at in range(len(threads)) if answers[at][0] == "REFUTED"]
+    if not wanted:
+        return {}
+    try:
+        now = dict((item["id"], item["said"]) for item in read())
+    except (GhError, GlabError) as exc:
+        return dict((at, "not answered: %s" % exc) for at in wanted)
     done = {}
-    for at, thread in enumerate(threads):
-        verdict, why = answers[at]
-        if verdict != "REFUTED" or not why:
+    for at in wanted:
+        thread, why = threads[at], answers[at][1]
+        said = now.get(thread["id"])
+        if not said:
+            done[at] = "resolved in the meantime"
             continue
         done[at] = "not answered"
         try:
-            if thread["said"][-1]["own"]:
+            if said[-1]["own"]:
                 done[at] = "answered before"
+            elif said != thread["said"]:
+                done[at] += ": somebody wrote there during the check"
+                continue
+            elif not why:
+                done[at] += ": no reason"
+                continue
             else:
                 write(thread["id"], _reply(head, why))
                 done[at] = "answered"
@@ -295,14 +320,17 @@ def render(name, head, threads, findings, column, done=None):
 
 
 def _read_github(root, cfg, number, client):
-    """``(threads, base commit, head commit, title, write)`` of a pull
-    request. ``write(thread id, text)`` replies in a thread, and without a
-    text it resolves the thread."""
+    """``(threads, base commit, head commit, title, read, write)`` of a pull
+    request. ``read()`` gives the threads of now. ``write(thread id, text)``
+    replies in a thread, and without a text it resolves the thread."""
     from . import github
 
     client = client or github.GhClient()
     repo = github.repo_or_exit(root, cfg)
-    threads = github_threads(client, repo, number, cfg.review_bot_users)
+    def read():
+        return github_threads(client, repo, number, cfg.review_bot_users)
+
+    threads = read()
     base, head, _key, title, _text = github.resolve_pr(
         root, client, repo, number)
 
@@ -314,7 +342,7 @@ def _read_github(root, cfg, number, client):
             "query": _RESOLVE if body is None else _REPLY,
             "variables": values})
 
-    return threads, base, head, title, write
+    return threads, base, head, title, read, write
 
 
 def _read_gitlab(root, cfg, number, client, everyone):
@@ -325,9 +353,12 @@ def _read_gitlab(root, cfg, number, client, everyone):
     _number, data, _refs, base, head, _branch, client = (
         review_mod._fetch_gitlab_mr(cfg, number, client))
     project = gitlab._project_or_exit(cfg)
-    threads = gitlab_threads(client, project, number,
-                             data.get("web_url") or "", everyone,
-                             cfg.review_bot_users)
+    def read():
+        return gitlab_threads(client, project, number,
+                              data.get("web_url") or "", everyone,
+                              cfg.review_bot_users)
+
+    threads = read()
     gitlab.ensure_mr_commits(root, project, number, base, head,
                              target_branch=data.get("target_branch") or "")
 
@@ -339,7 +370,7 @@ def _read_gitlab(root, cfg, number, client, everyone):
         else:
             client.api(path + "/notes", method="POST", fields={"body": body})
 
-    return threads, base, head, data.get("title") or "", write
+    return threads, base, head, data.get("title") or "", read, write
 
 
 def run(root, cfg, number, gitlab=False, everyone=False, client=None,
@@ -363,10 +394,10 @@ def run(root, cfg, number, gitlab=False, everyone=False, client=None,
     listed = None
     try:
         if gitlab:
-            found, base, head, title, write = _read_gitlab(
+            found, base, head, title, read, write = _read_gitlab(
                 root, cfg, number, client, everyone)
         else:
-            found, base, head, title, write = _read_github(
+            found, base, head, title, read, write = _read_github(
                 root, cfg, number, client)
         threads = [item for item in found if item["file"]]
         if len(threads) < len(found):
@@ -404,7 +435,8 @@ def run(root, cfg, number, gitlab=False, everyone=False, client=None,
     finally:
         if listed is not None:
             running_mod.unregister(listed)
-    done = _answer(write, mine, column["answers"], head) if answer else {}
+    done = (_answer(read, write, mine, column["answers"], head)
+            if answer else {})
     print(render(name, head, mine, findings, column, done))
     return 1 if (column["failed"] or column["stopped"]
                  or any("not " in text for text in done.values())) else 0

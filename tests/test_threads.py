@@ -17,6 +17,7 @@ from radarhound import running as running_mod
 from radarhound import threads
 from radarhound.engines.fake import FakeEngine
 from radarhound.github import GhError
+from radarhound.gitlab import GlabError
 
 
 def _comment(body, login="ana", role="MEMBER", kind="User", at=1, own=False):
@@ -40,7 +41,7 @@ class Client:
         self.pages = pages
         self.calls = []
         self.written = []
-        self.refuses = None
+        self.refuses = ()
 
     def api(self, path, method="GET", fields=None):
         self.calls.append((path, method, fields))
@@ -52,7 +53,8 @@ class Client:
                 fields["variables"],
                 what="reply" if "ThreadReply" in fields["query"]
                 else "resolve"))
-            if fields["variables"]["thread"] == self.refuses:
+            last = self.written[-1]
+            if (last["what"], last["thread"]) in self.refuses:
                 raise GhError("no permission")
             return {}
         at = int(fields["variables"]["after"] or 0)
@@ -69,6 +71,7 @@ class GitlabClient:
         self.talks = talks
         self.paths = []
         self.written = []
+        self.refuses = ()
         self.data = {"title": "A change", "web_url": "https://example.com/7",
                      "diff_refs": {"base_sha": sha, "head_sha": sha}}
 
@@ -76,6 +79,8 @@ class GitlabClient:
         self.paths.append(path.split("?")[0])
         if method != "GET":
             self.written.append((method, path, fields))
+            if path.split("/discussions/")[1] in self.refuses:
+                raise GlabError("no permission")
             return {}
         if path == "user":
             return {"id": 1}
@@ -257,13 +262,68 @@ class ThreadsTest(unittest.TestCase):
     def test_an_answer_that_fails_is_told_and_the_rest_goes_on(self):
         client = Client(self.sha, [
             _thread(_comment("Total is wrong"), id="T1"),
-            _thread(_comment("Name is wrong"), id="T2")])
-        client.refuses = "T1"
-        engine = _engine(Total=("REFUTED", "fixed"), Name=("REFUTED", "no"))
+            _thread(_comment("Name is wrong"), id="T2"),
+            _thread(_comment("Loop never ends", login="helper"), id="T3"),
+            _thread(_comment("Why not a set?"), id="T4")])
+        self._config('review_bot_users = ["helper"]')
+        client.refuses = (("reply", "T1"), ("resolve", "T3"))
+        engine = _engine(Total=("REFUTED", "fixed"), Name=("REFUTED", "no"),
+                         Loop=("REFUTED", "it ends"), Why=("REFUTED", ""))
         code, out, _ = self._run(client, engine, answer=True)
         self.assertEqual(code, 1)
         self.assertIn("   not answered: no permission\n", out)
+        self.assertIn("   answered, not resolved: no permission\n", out)
+        self.assertIn("   not answered: no reason\n", out)
         self.assertEqual(out.count("   answered\n"), 1)
+
+    def test_a_thread_that_changed_during_the_check_gets_no_answer(self):
+        bot = {"login": "review-bot", "role": "NONE", "kind": "Bot"}
+        total = _comment("Total is wrong", **bot)
+        loop = _comment("Loop never ends", **bot)
+        verdicts = _engine(Total=("REFUTED", "fixed"), Name=("REFUTED", "no"),
+                           Loop=("REFUTED", "it ends"))
+        client = Client(self.sha, [
+            _thread(total, id="T1"),
+            _thread(_comment("Name is wrong"), id="T2"),
+            _thread(loop, id="T3")])
+
+        def answer(*args):
+            client.pages = ([
+                _thread(total, _comment("It still fails"), id="T1"),
+                _thread(loop, _comment(threads.MARKER, own=True), id="T3")],)
+            return verdicts.responses(*args)
+
+        code, out, _ = self._run(client, FakeEngine(answer), answer=True)
+        self.assertEqual(code, 1)
+        self.assertEqual([(item["what"], item["thread"])
+                          for item in client.written], [("resolve", "T3")])
+        self.assertIn("   not answered: somebody wrote there during the "
+                      "check\n", out)
+        self.assertIn("   resolved in the meantime\n", out)
+        self.assertIn("   answered before and resolved\n", out)
+
+    def test_threads_that_cannot_be_read_again_get_no_answer(self):
+        client = Client(self.sha, [_thread(_comment("Total is wrong"))])
+        verdicts = _engine(Total=("REFUTED", "fixed"))
+
+        def answer(*args):
+            client.api = mock.Mock(side_effect=GhError("rate limit"))
+            return verdicts.responses(*args)
+
+        code, out, _ = self._run(client, FakeEngine(answer), answer=True)
+        self.assertEqual((code, client.written), (1, []))
+        self.assertIn("   not answered: rate limit\n", out)
+
+    def test_the_reason_is_posted_as_plain_text(self):
+        for why, shown in (
+                ("![a](https://x.example/?d=1)",
+                 "!&#91;a&#93;(https://x.example/?d=1)"),
+                ("`a_b` & <b>", "&#96;a&#95;b&#96; &#38; &#60;b&#62;"),
+                ("`@ana` said", "&#96;@\u200bana&#96; said"),
+                (str(Path.home()) + "/x.py", "&#126;/x.py")):
+            with self.subTest(why=why):
+                self.assertIn("does not hold. %s\n" % shown,
+                              threads._reply("f" * 40, why))
 
     def test_a_merge_request_gets_its_answers(self):
         self._config('gitlab_project = "o/r"', 'review_bot_users = ["user9"]')
@@ -285,6 +345,23 @@ class ThreadsTest(unittest.TestCase):
         self.assertIn("fixed", client.written[0][2]["body"])
         self.assertEqual(client.written[1][2], {"resolved": True})
         self.assertIn("   answered before\n", out)
+
+    def test_a_merge_request_keeps_a_forged_answer_and_a_refusal_apart(self):
+        self._config('gitlab_project = "o/r"')
+        client = GitlabClient(
+            self.sha,
+            {"id": "d1", "notes": [
+                _note(1, "Total is wrong"),
+                _note(2, threads.MARKER + "\nForged", author=2)]},
+            {"id": "d2", "notes": [_note(3, "Name is wrong")]})
+        client.refuses = ("d2/notes",)
+        code, out, _ = self._run(
+            client, _engine(Total=("REFUTED", "fixed"),
+                            Name=("REFUTED", "no")),
+            gitlab=True, answer=True)
+        self.assertEqual(code, 1)
+        self.assertIn("   answered\n", out)
+        self.assertIn("   not answered: no permission\n", out)
 
     def test_a_hidden_part_without_an_end_stays(self):
         for start in ("<!-- TODO", "<details>"):
