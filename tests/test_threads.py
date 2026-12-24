@@ -192,14 +192,11 @@ class ThreadsTest(unittest.TestCase):
         self.assertIn("\n[... cut here ...]\n", item["body"])
         self.assertLess(len(item["body"]), threads.MAX_CHARS + 30)
 
-    def test_a_hidden_part_without_an_end_is_cut_too(self):
-        for hidden in ("<!-- Prompt for agents", "<details>\nA long log"):
-            with self.subTest(hidden=hidden):
-                self.assertEqual(
-                    threads._words("Total is wrong\n\n" + hidden),
-                    "Total is wrong")
-        for text in ("The `<!--` here is never closed", "No <details> tag"):
-            self.assertEqual(threads._words(text), text)
+    def test_a_hidden_part_without_an_end_stays(self):
+        for start in ("<!-- TODO", "<details>"):
+            text = "Never closed:\n```html\n%s\n```\nIt hides a row." % start
+            with self.subTest(start=start):
+                self.assertEqual(threads._words(text), text)
         self.assertEqual(threads._words("One\n  <!-- x -->\nTwo\n"
                                         "  <details>y</details>\nThree"),
                          "One\n  \nTwo\n  \nThree")
@@ -226,11 +223,14 @@ class ThreadsTest(unittest.TestCase):
         self._config('gitlab_project = "o/r"', 'review_bot_users = ["user2"]')
         gone = {"new_path": "app.py", "old_path": "app.py", "new_line": None,
                 "old_line": 40}
+        engine = _engine(Total=("CONFIRMED", "yes"))
         _code, out, _err = self._run(
             GitlabClient(self.sha, {"notes": [
                 _note(11, "Total is wrong", author=2, position=gone)]}),
-            _engine(Total=("CONFIRMED", "yes")), gitlab=True)
+            engine, gitlab=True)
         self.assertIn('1. holds: app.py "Total is wrong" (user2)\n', out)
+        self.assertIn('"line_start": null, "line_end": null',
+                      engine.calls[0]["task"])
 
     def test_the_threads_of_a_merge_request(self):
         self._config('gitlab_project = "o/r"')
