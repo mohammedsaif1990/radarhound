@@ -568,7 +568,9 @@ class KeyTest(unittest.TestCase):
             with self.subTest(start):
                 self.assertEqual(mask_private(start + "abcd1234"), "***")
         name = "SECRET_KEY: "
+        bearer = "Bearer \t"
         for text, shown in (
+                (bearer + self.WORD, bearer + "***"),
                 ("AKIA" + "ABCD1234" * 2, "***"),
                 (".".join(["eyJ" + "abc123"] * 3), "***"),
                 (name + "ab/cd+" + "12345==", name + "***"),

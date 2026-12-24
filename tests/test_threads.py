@@ -344,6 +344,9 @@ class ThreadsTest(unittest.TestCase):
                 ("see #12, !45, &6 and GH-7",
                  "see #~12, !~45, &#38;~6 and GH-~7".replace(
                      "~", chr(0x200B))),
+                ("_https://x.example HTTP://x.example www.x.example _GH-7",
+                 "&#95;https:~//x.example HTTP:~//x.example www~.x.example "
+                 "&#95;GH-~7".replace("~", chr(0x200B))),
                 ("it reads API_KEY=abcd1234efgh",
                  "it reads API&#95;KEY=&#42;&#42;&#42;"),
                 (str(Path.home()) + "/x.py", "&#126;/x.py")):

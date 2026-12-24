@@ -36,10 +36,10 @@ _WORDS = {"CONFIRMED": "holds", "REFUTED": "does not hold",
 #: Each sign that Markdown or HTML reads, as the number that shows it.
 _PLAIN = dict((ord(sign), "&#%d;" % ord(sign)) for sign in "&*_~`[]<>$\\|")
 
-#: The start of a reference to another request, issue or epic: both hosts
-#: would write a note there.
+#: The start of a reference to another request, issue or epic, or of an
+#: address: both hosts would write a note there.
 _REFERENCE_RE = re.compile(
-    r"(?:[#!&]|\bGH-)(?=\d)|\bhttps?:(?=//)", re.IGNORECASE)
+    r"(?:[#!&]|GH-)(?=\d)|https?:(?=//)|www(?=\.)", re.IGNORECASE)
 
 # Only GraphQL says which threads of a pull request are resolved.
 _QUERY = """
