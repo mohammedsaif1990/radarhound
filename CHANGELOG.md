@@ -25,6 +25,9 @@ change behaviour.
 ### Fixed
 
 - A finding that names a line of a file the engine knows only from the diff, such as a new test file, shows the line of that file. Before, it could show the line of the engine's task text, which is past the end of the file (#397).
+### Fixed
+
+- `rh setup` no longer changes `.gitignore`: it keeps `.radarhound/` out of git in `.git/info/exclude`, as it says. `rh init` still adds its two lines in a repository that `rh setup` did not prepare (#423).
 
 ## [0.1.21] - 2026-12-23
 
