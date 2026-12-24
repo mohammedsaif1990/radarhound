@@ -783,6 +783,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
     findings_by_chunk = {}
     final_meta = {}
     provisional_failed = {}
+    retried_records = {}
     call_records = []
     task_by_number = {number: task for number, _f, task, _d in tasks}
     is_doc_by_number = {number: bool(_d) for number, _f, _t, _d in tasks}
@@ -975,6 +976,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     retry_queue.append(number)
                     provisional_failed[number] = (
                         use_name, int(rc or 0), answer)
+                    retried_records[number] = call_records[-1]
                     continue
                 provisional_failed.pop(number, None)
                 if stage == "ask":
@@ -1345,6 +1347,12 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     budget.check(reserve_pct) is not None):
                 # Budget hit: drain in-flight without new submits.
                 continue
+        # The fallback engine answered for a failed call: nothing is
+        # missing from the review, so the call does not count (#383).
+        for number, record in retried_records.items():
+            if final_meta.get(number, {}).get("status") == "ok":
+                record["failed"] = False
+                record["recovered"] = True
         # A failed chunk whose retry never ran (budget) stays failed.
         retried_never_submitted = False
         for number, prov in list(provisional_failed.items()):
