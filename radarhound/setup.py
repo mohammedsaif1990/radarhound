@@ -158,12 +158,14 @@ def exclude_paths(root, patterns):
     if text and not text.endswith("\n"):
         text += "\n"
     text += "".join("%s\n" % pattern for pattern in added)
+    tmp = exclude.with_name(exclude.name + ".tmp")
     try:
         exclude.parent.mkdir(parents=True, exist_ok=True)
-        tmp = exclude.with_name(exclude.name + ".tmp")
         tmp.write_text(text, encoding="utf-8")
         fsutil.replace_retry(tmp, exclude)
     except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
         return None
     return added
 

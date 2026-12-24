@@ -169,6 +169,20 @@ class SetupTest(unittest.TestCase):
         self.assertIn(".radarhound/reviews/", (self.root / ".gitignore")
                       .read_text(encoding="utf-8").splitlines())
 
+    def test_a_linked_exclude_file_stays_a_link(self):
+        exclude = self.root / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.unlink(missing_ok=True)
+        shared = self.root / "shared.txt"
+        shared.write_bytes(b"notes/\n")
+        try:
+            exclude.symlink_to(shared)
+        except OSError:
+            self.skipTest("no right to make a link here")
+        self.assertEqual(setup_mod.exclude_paths(self.root, ["x/"]), ["x/"])
+        self.assertTrue(exclude.is_symlink())
+        self.assertEqual(shared.read_text(encoding="utf-8"), "notes/\nx/\n")
+
     def test_a_failed_write_keeps_the_exclude_file(self):
         exclude = self.root / ".git" / "info" / "exclude"
         exclude.parent.mkdir(exist_ok=True)
@@ -185,6 +199,7 @@ class SetupTest(unittest.TestCase):
             code, out = self._run(agent="claude-code", yes=True, canary=False)
         self.assertEqual(code, 0, out)
         self.assertEqual(exclude.read_bytes(), b"notes/\n.radarhound/\n")
+        self.assertEqual(list(exclude.parent.glob("exclude?*")), [])
         self.assertIn("Cannot write .git/info/exclude\n", out)
         self.assertIn(".claude/commands/rh-*.md may show up in git status",
                       out)
