@@ -1,0 +1,76 @@
+"""Engines chosen for one review: ``rh review --engine PASS=ENGINE`` (#90).
+
+The config names the engine of each pass. A choice replaces it for one
+review only; the config file is not changed.
+"""
+
+from __future__ import annotations
+
+import sys
+
+# The pass a user names -> the config key it stands for.
+KEYS = {
+    "hunt": "hunt_engines",
+    "verify": "verify_engine",
+    "ask": "ask_engine",
+    "triage": "triage_engine",
+    "classifier": "classifier_engine",
+}
+
+
+def _fail(text, code=2):
+    print("radarhound: --engine: %s" % text, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def parse(items):
+    """``{pass: engine}`` from the ``PASS=ENGINE`` texts of the command
+    line; ends the run (exit 2) on any other text."""
+    choice = {}
+    for item in items or []:
+        step, _, name = str(item).partition("=")
+        step, name = step.strip(), name.strip()
+        if step not in KEYS or not name:
+            _fail("%r is not PASS=ENGINE with a pass of %s"
+                  % (item, ", ".join(KEYS)))
+        if step in choice:
+            _fail("the pass %s is given twice" % step)
+        choice[step] = name
+    return choice
+
+
+def use(root, cfg, choice, hunt_mode, injected=None):
+    """Put the chosen engines into ``cfg``, the config of this review.
+
+    A chosen engine that cannot run ends the review here, before its first
+    engine call: the fallback a config engine has would answer another
+    question than the one asked. A chosen hunt engine is the only one.
+    """
+    from . import canary as canary_mod
+    from . import engines as engines_mod
+    from .review import _needs_canary
+
+    entries = canary_mod.read_canary(root) if choice else {}
+    for step, name in (choice or {}).items():
+        if step in ("ask", "triage") and hunt_mode != "questions":
+            _fail("the pass %s runs only with --hunt-mode questions" % step)
+        try:
+            engine = (injected or {}).get(name) or engines_mod.get_engine(
+                name, cfg)
+        except ValueError as exc:
+            _fail("%s=%s: %s" % (step, name, exc))
+        needs_tools = step == "hunt" or (
+            step == "verify" and _needs_canary(cfg, name))
+        ok, message = canary_mod.engine_ok(
+            entries, name, step, needs_tools, cfg=cfg, engine=engine)
+        if not ok:
+            _fail(message, code=3)
+        setattr(cfg, KEYS[step], [name] if step == "hunt" else name)
+
+
+def notes(choice):
+    """The engine note of the report that names the choice, in a list."""
+    if not choice:
+        return []
+    return ["chosen for this review with --engine: %s" % ", ".join(
+        "%s=%s" % pair for pair in choice.items())]

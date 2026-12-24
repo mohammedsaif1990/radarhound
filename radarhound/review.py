@@ -3058,6 +3058,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     from . import budget as budget_mod
     from . import canary as canary_mod
     from . import chunking as chunking_mod
+    from . import enginechoice as enginechoice_mod
     from . import findings as findings_mod
     from . import gitutil
     from . import output as output_mod
@@ -3134,6 +3135,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     if reason is not None:
         _fail("cannot resume %s: %s" % (source.get("id"), reason),
               code=2)
+    enginechoice_mod.use(root, cfg, source.get("engine_choice"), "questions",
+                         engines)
     ranks = resume_mod.unanswered_ranks(source.get("questions"))
     if dry_run:
         # Report what would resume and write nothing: no review
@@ -3636,7 +3639,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                      no_fetch=False, branch=None, scope_choice=None,
                      pre_existing=None, report_mode=None, again=False,
                      pr=None, sleep_watch=None, force=False,
-                     resume=False):
+                     resume=False, engine_choice=None):
     """Run the review flow. Returns an info dict.
 
     ``engines`` optionally injects ``{name: engine}`` instances (tests);
@@ -3648,11 +3651,13 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     ``client`` injects a GlabClient or GhClient (tests).
     ``title``/``description_file`` supply local MR context (B4);
     ``context`` directly supplies ``{"title", "description"}``.
+    ``engine_choice`` is ``{pass: engine}`` for this review (``--engine``).
     """
     from . import budget as budget_mod
     from . import canary as canary_mod
     from . import chunking as chunking_mod
     from . import config as config_mod
+    from . import enginechoice as enginechoice_mod
     from . import findings as findings_mod
     from . import gitutil
     from . import output as output_mod
@@ -3731,12 +3736,15 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
              "branch": branch,
              "scope": scope_choice if scope_choice != "auto" else None,
              "scope_choice": None, "hunt_mode": hunt_mode,
-             "again": again, "pre_existing": None},
+             "again": again, "pre_existing": None,
+             "engine_choice": engine_choice},
         )
         if again:
             print("radarhound: --resume cannot be used with --again",
                   file=sys.stderr)
             raise SystemExit(2)
+    enginechoice_mod.use(root, cfg, engine_choice, _effective_hunt_mode,
+                         engines)
     _scope_choice_str = scope_choice or "auto"
     _scope_note = None
     _ref_notes = []  # #231/#235: refs swapped for their remote copies
@@ -4118,7 +4126,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     calls_file_early = root / ".radarhound" / "calls.jsonl"
     # The classifier engine is resolved once, on first use, so a fallback
     # gets one engine note however many classifier calls follow.
-    _early_engine_notes = []
+    _early_engine_notes = enginechoice_mod.notes(engine_choice)
     _classifier_memo = []
 
     def _classifier():
@@ -4684,6 +4692,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     _add_classifier_note(_engine_notes)
     if _engine_notes:
         payload["engine_notes"] = list(_engine_notes)
+    if engine_choice:
+        payload["engine_choice"] = dict(engine_choice)  # for --resume
     _slept_s = 0.0
     if sleep_watch is not None:
         try:
@@ -4837,7 +4847,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                context=None, hunt_mode=None, no_fetch=False,
                branch=None, scope_choice=None, pre_existing=None,
                report_mode=None, again=False, pr=None, force=False,
-               resume=False, wait_lock=False):
+               resume=False, wait_lock=False, engine_choice=None):
     """Run the review flow, one at a time per repo (B33).
 
     Takes ``.radarhound/review.lock`` unless ``dry_run`` is set;
@@ -4855,7 +4865,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
-            again=again, pr=pr, force=force, resume=resume)
+            again=again, pr=pr, force=force, resume=resume,
+            engine_choice=engine_choice)
     _sweep_old_temp_folders()
     from . import config as config_mod
     from . import project as project_mod
@@ -4960,7 +4971,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                     branch=branch, scope_choice=scope_choice,
                     pre_existing=pre_existing, report_mode=report_mode,
                     again=again, pr=pr, force=force, resume=resume,
-                    wait_lock=True)
+                    wait_lock=True, engine_choice=engine_choice)
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
@@ -4995,7 +5006,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 branch=branch, scope_choice=scope_choice,
                 pre_existing=pre_existing, report_mode=report_mode,
                 again=again, pr=pr, sleep_watch=_sleep_watch, force=force,
-                resume=resume)
+                resume=resume, engine_choice=engine_choice)
     finally:
         running_mod.unregister(running_path)
         try:

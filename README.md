@@ -126,6 +126,7 @@ rh review --dry-run            # print the decision and the chunks, write nothin
 rh review --scope latest       # only what changed since the last review (all of it on the first, or after a rebase)
 rh review --scope commit       # only the head commit, against its first parent
 rh review --mode scout         # material findings only (default: hound, everything real)
+rh review --again --engine verify=codex   # another engine for one pass, this review only
 rh review --pr 42              # review GitHub pull request 42 (fetches it if needed)
 rh review --pr 42 --post       # ...and post the review as one comment on the PR
 rh review --pr 42 --post --scope latest   # after a push: a new comment, only if it found something
@@ -205,7 +206,7 @@ comment on every key. The ones you will touch first:
 | Key | Meaning |
 |---|---|
 | `target_branch` | Base branch for the merge-base |
-| `hunt_engines`, `verify_engine` | Which engine runs each pass |
+| `hunt_engines`, `verify_engine` | Which engine runs each pass (`--engine` changes it for one review) |
 | `high_risk` | Globs that always get a deep review |
 | `max_calls_per_review`, `max_minutes` | Budgets for one review |
 | `max_scope_files` | A review of more files with changed lines than this is refused unless `--force`; binary files and pure renames do not count (default 500, 0 = off) |

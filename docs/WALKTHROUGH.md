@@ -69,7 +69,10 @@ written to `.rh/task.md` inside the snapshot, and the snapshot is removed when
 the review ends.
 
 Which model runs which pass is config: `ask_engine`, `hunt_engines`,
-`verify_engine` and `distill_engine`.
+`verify_engine` and `distill_engine`. To try another engine without editing
+the config, run `rh review --engine verify=codex` (once per pass: `hunt`,
+`verify`, `ask`, `triage`, `classifier`); the report's header names it. The
+engine must have passed `rh canary` first, and the review stops if it has not.
 
 ## 3. Read the report
 

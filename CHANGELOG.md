@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `rh review --engine PASS=ENGINE` runs one pass (`hunt`, `verify`, `ask`, `triage` or `classifier`) on another engine for this review only, without a config edit; the report names the choice, and an engine that has not passed `rh canary` ends the review before the first engine call instead of being replaced by another one (#90).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added
