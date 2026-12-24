@@ -331,6 +331,22 @@ def same_at_line(finding):
         "`%s`" % str(place).replace("`", "'") for place in places)
 
 
+def other_age_line(finding, most=5):
+    """The older copies of a new defect, or the new copy of an older one
+    (#56), or None. Each age has its own verdict (#94)."""
+    places = finding.get("other_age") if isinstance(finding, dict) else None
+    if not isinstance(places, list) or not places:
+        return None
+    text = ", ".join("`%s`" % str(place).replace("`", "'")
+                     for place in places[:most])
+    if len(places) > most:
+        text += " and %d more" % (len(places) - most)
+    return "%s at: %s." % (
+        "An older copy of the new defect"
+        if finding.get("origin") == "pre-existing"
+        else "Older copies of this defect", text)
+
+
 def source_unread_run_note(findings, most=3):
     """The run note for checked findings whose verifier could not read
     source it wanted (#207), naming them and what it wanted (#251), or
@@ -1786,6 +1802,9 @@ def render_markdown(payload, chunks, scope):
         _same_at = same_at_line(finding)
         if _same_at:
             lines.append(_same_at)
+        _other_age = other_age_line(finding)
+        if _other_age:
+            lines.append(_other_age)
         _unread = source_unread_line(finding)
         if _unread:
             lines.append(_unread)
@@ -1966,6 +1985,9 @@ def render_markdown(payload, chunks, scope):
                 _shown_severity(finding), finding.get("title", ""),
                 _where(finding),
             ))
+            _other_age = other_age_line(finding)
+            if _other_age:
+                lines.append("  - " + _other_age)
             # #206: the other members of its group were nowhere in the
             # report; list them under their head.
             for member in _group_members(payload, finding):
@@ -2036,6 +2058,9 @@ def render_markdown(payload, chunks, scope):
             if _head_is_preexisting(finding):
                 _td_line += " (pre-existing)"
             lines.append(_td_line)
+            _other_age = other_age_line(finding)
+            if _other_age:
+                lines.append("  - " + _other_age)
         if _td_docs:
             lines.append(
                 "- doc: %d Minor doc mismatch(es)" % len(_td_docs))
@@ -2055,6 +2080,9 @@ def render_markdown(payload, chunks, scope):
                 if _head_is_preexisting(finding):
                     _doc_line += " (pre-existing)"
                 lines.append(_doc_line)
+                _other_age = other_age_line(finding)
+                if _other_age:
+                    lines.append("    - " + _other_age)
     lines.append("")
     lines.append("## Still open")
     lines.append("")

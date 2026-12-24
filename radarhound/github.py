@@ -424,6 +424,9 @@ def comment_body(payload, repo=None, head_sha=None, link=None,
         same_at = output_mod.same_at_line(finding)
         if same_at:
             block += ["", same_at]
+        other_age = output_mod.other_age_line(finding)
+        if other_age:
+            block += ["", other_age]
         unread = output_mod.source_unread_line(finding)
         if unread:
             block += ["", "_%s_" % unread]

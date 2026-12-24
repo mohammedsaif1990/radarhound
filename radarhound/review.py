@@ -423,6 +423,9 @@ def _pre_existing_entry_lines(finding):
     _same_at = output_mod.same_at_line(finding)
     if _same_at:
         lines.append(_same_at)
+    _other_age = output_mod.other_age_line(finding)
+    if _other_age:
+        lines.append(_other_age)
     _unread = output_mod.source_unread_line(finding)
     if _unread:
         lines.append(_unread)
