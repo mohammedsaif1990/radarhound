@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import budget as budget_mod
 from radarhound import canary as canary_mod
@@ -135,6 +136,22 @@ class CoveredCallsTest(unittest.TestCase):
         self.assertEqual(code, 1, err)
         self.assertIn("radarhound: the review is complete, but the exit code "
                       "is 1 because of failed calls (triage)", err)
+
+    def test_a_failed_call_is_named_by_its_stage_or_its_pass(self):
+        info = {"status": "reviewed", "failed_calls": 3, "calls": [
+            {"failed": True, "pass": "verify"}, {"failed": True}, "damaged",
+            {"failed": True, "pass": "hunt", "stage": "group"},
+            {"failed": False, "pass": "hunt"}]}
+        for calls, named in ((info["calls"], "group, other, verify"),
+                             (None, "other")):
+            err = io.StringIO()
+            with self.subTest(named=named), mock.patch(
+                    "radarhound.review.run_review",
+                    return_value=dict(info, calls=calls)), \
+                    redirect_stderr(err):
+                self.assertEqual(main(["review"]), 1)
+                self.assertIn("because of failed calls (%s)\n" % named,
+                              err.getvalue())
 
 
 class RetryRecordTest(unittest.TestCase):

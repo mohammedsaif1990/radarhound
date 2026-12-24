@@ -38,12 +38,15 @@ TITLE_RE = re.compile(
     "^\\*\\*([^*\\n]{8,220})\\*\\*[ \\t]*$", re.MULTILINE)
 MARKER_RE = re.compile(r"<!--\s*radarhound\s+fp=([0-9a-f]{16})\s*-->")
 FIXED_RE = re.compile(r"\bfixed\b", re.IGNORECASE)
-#: "not fixed yet", "isn't fixed", "fixed now?", "is this fixed, or not?"
+#: "not fixed yet", "isn't fixed", "fixed now?", "is this fixed, or what?",
+#: "fixed, or not?"
 NOT_FIXED_RE = re.compile(
     r"(?:\b(?:not|never)\b|n['\u2019]t\b)[^.,;\n]*\bfixed\b"
     r"|\bfixed\b[^.,;!\n]*\?"
-    r"|\b(?:is|are|was|were|has|have)\s+(?:this|that|it|these|they)\b"
-    r"[^.!?\n]*\bfixed\b[^.!\n]*\?", re.IGNORECASE)
+    r"|\b(?:is|are|was|were|has|have|did)\s+"
+    r"(?:this|that|it|these|they|you)\b"
+    r"[^.!?\n]*\bfixed\b[^.!\n]*\?"
+    r"|\bfixed\b[^.!?\n]*\bor\s+not\s*\?", re.IGNORECASE)
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 LEARNED_FILE = "memory/learned_mrs.json"

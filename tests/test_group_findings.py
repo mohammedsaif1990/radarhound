@@ -299,7 +299,8 @@ class GroupRenderTest(unittest.TestCase):
                 (False, "budget", "\nFinding groups skipped: budget\n"),
                 (True, "budget", "\nGrouped: 4 findings into 3\nFinding groups "
                                  "skipped for a part of the review: budget\n"),
-                (False, "off", ""), (False, "fewer than 2", "")):
+                (False, "off", ""), (False, "fewer than 2", ""),
+                (True, "", ""), (True, None, ""), (False, "  ", "")):
             payload, output_mod, chunks, scope = self._payload(
                 _four_findings(), {"ran": ran, "findings": 4, "groups": 3,
                                    "reason": reason})
