@@ -31,6 +31,13 @@ class FailureReasonTest(unittest.TestCase):
                  "  }", "}"]
         result = EngineResult(text="", rc=1, stderr_tail="\n".join(lines))
         self.assertEqual(failure_reason(result), "exit 1: no subscription")
+        lines[3:5] = ['    "x": {"message":"no subscription","ref":"err_1"}']
+        result.stderr_tail = "\n".join(lines)
+        self.assertEqual(failure_reason(result), "exit 1: no subscription")
+        result.stderr_tail = "\n".join([
+            '{"level": "warn", "message": "retrying in 2s"}', "Error: {",
+            '  "code": 401', "}"])
+        self.assertEqual(failure_reason(result), 'exit 1: "code": 401')
         result.stderr_tail = "\n".join(["quota exceeded", "}", ""])
         self.assertEqual(failure_reason(result), "exit 1: quota exceeded")
 
