@@ -110,6 +110,9 @@ change behaviour.
 
 - A finding that asks for the opposite of what an earlier review of the branch asked for now says so in the very next review. Before, the earlier finding was only compared once it was marked fixed or declined. Its call is `your choice` instead of `fix now` (#285).
 - A declined finding whose code moved down or up by more than 20 lines stays declined when the next review raises it in other words. Earlier findings are now looked for where their line stands today, not only at the old line number (#47).
+### Fixed
+
+- `rh learn --from-gitlab` keeps a finding that you declined as declined when a review bot made the same point. Before, it became accepted and came back in the next review (#403).
 
 ## [0.1.21] - 2026-12-23
 
