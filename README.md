@@ -184,8 +184,9 @@ questions, so run `rh setup` in a terminal.
 ## Run on every pull request
 
 The GitHub Action in this repository reviews each pull request on your own
-runner, with your own model account, and posts the review as a comment:
-[docs/CI.md](https://github.com/mohammedsaif1990/radarhound/blob/main/docs/CI.md) has the workflow file to copy and
+runner, with your own model account, and posts the review as a comment. A GitLab
+CI job does the same for merge requests:
+[docs/CI.md](https://github.com/mohammedsaif1990/radarhound/blob/main/docs/CI.md) has the file to copy for each and
 what to know before you do.
 
 ## Commands
@@ -197,7 +198,7 @@ what to know before you do.
 | `rh canary [engine...]` | Check that an engine can read and cannot write or run a shell |
 | `rh review` | Review the current change scope |
 | `rh follow` | Follow a branch and review every new push |
-| `rh ci` | In a GitHub Actions job: review the pull request that started it and post the review |
+| `rh ci` | In a job of GitHub Actions or GitLab CI: review the pull or merge request that started it and post the review |
 | `rh feedback` | Accept or decline a finding, or record a miss |
 | `rh learn` | Distill feedback into lessons; import past review history; learn from a merge or pull request (`--from-gitlab N`, `--from-github N`) |
 | `rh lessons` | List, show, add, replace or retire lessons |
