@@ -204,6 +204,7 @@ what to know before you do.
 | `rh lessons` | List, show, add, replace or retire lessons |
 | `rh eval <key.json>` | Score reviews against an answer key; `--engine verify=codex` scores another engine for one pass |
 | `rh compare --verify claude,codex` | Check the findings of a stored review again with other verify engines, side by side |
+| `rh threads --pr N` | Check which open review threads of a GitHub pull request (or `--mr N`, a GitLab merge request) still hold in its code |
 | `rh stats` | Report reviews, findings, time and money |
 | `rh config` | Show, get or set a config value |
 | `rh slash install` | Install `/rh-*` slash commands for Claude Code in this repo's `.claude/commands` (`--dir <dir>` for another folder) |

@@ -154,6 +154,13 @@ day the fact was recorded; when it no longer holds, replace it:
   findings where they differ. The stored review stays as it is. The engines
   get the title of the merge request but not its description, because the
   review does not store that.
+- `rh threads --pr N` takes the review threads of a GitHub pull request that
+  nobody has resolved, whoever wrote them (a colleague or another review bot),
+  and checks each one against the code of the request as it is now. It prints
+  for each thread whether it holds, does not hold or is not settled, with the
+  reason and the link. It answers and resolves nothing. Threads and replies of
+  people who do not belong to the repository are left out; `--all` takes them
+  too. `rh threads --mr N` does the same for a GitLab merge request.
 - `rh page` writes an HTML page of every option and the recent runs.
 
 ## The same cycle from Claude Code

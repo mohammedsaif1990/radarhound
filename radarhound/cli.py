@@ -295,6 +295,18 @@ def build_parser():
     compare.add_argument("--verify", required=True, metavar="ENGINE,...",
                          help="the engines, for example claude,codex")
 
+    threads = sub.add_parser(
+        "threads", help="check the open review threads of a pull or merge "
+                        "request against its code of today")
+    where = threads.add_mutually_exclusive_group(required=True)
+    where.add_argument("--pr", type=int, metavar="N",
+                       help="GitHub pull request N (needs gh)")
+    where.add_argument("--mr", type=int, metavar="N",
+                       help="GitLab merge request N (needs glab)")
+    threads.add_argument("--all", action="store_true", dest="everyone",
+                         help="also check threads and read replies of people "
+                              "who do not belong to the repository")
+
     stats = sub.add_parser("stats", help="report reviews/findings/time/money")
     stats.add_argument("--trend", action="store_true",
                        help="print per-eval-run trend and deltas")
@@ -645,6 +657,8 @@ def _main(argv):
         return _main_eval(args, memory_dir)
     if args.cmd == "compare":
         return _main_compare(args)
+    if args.cmd == "threads":
+        return _main_threads(args)
     if args.cmd == "stats":
         return _main_stats(args, memory_dir)
     if args.cmd == "config":
@@ -1022,6 +1036,20 @@ def _main_compare(args):
     try:
         return compare_mod.run(root, config_mod.load(root), names,
                                review_id=args.review)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+
+def _main_threads(args):
+    from . import config as config_mod
+    from . import threads as threads_mod
+
+    root = _repo_root()
+    try:
+        return threads_mod.run(
+            root, config_mod.load(root),
+            args.pr if args.mr is None else args.mr,
+            gitlab=args.mr is not None, everyone=args.everyone)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
 
