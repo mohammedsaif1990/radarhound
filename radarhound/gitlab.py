@@ -43,8 +43,9 @@ FIXED_RE = re.compile(r"\bfixed\b", re.IGNORECASE)
 NOT_FIXED_RE = re.compile(
     r"(?:\b(?:not|never)\b|n['\u2019]t\b)[^.,;\n]*\bfixed\b"
     r"|\bfixed\b[^.,;!\n]*\?"
-    r"|(?<!\bi )(?<!\bwe )\b(?:is|are|was|were|has|have|did)\s+"
-    r"(?:this|that|it|these|they|you)\b"
+    r"|(?<!\bi )(?<!\bwe )"
+    r"\b(?:is|are|was|were|has|have|do|does|did)\s+"
+    r"(?:this|that|it|these|they|you|we|i)\b"
     r"[^.,;!?\n]*\bfixed\b[^.!\n]*\?"
     r"|\bfixed\b[^.,;!?\n]*,\s*or\s+not\s*\?", re.IGNORECASE)
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
