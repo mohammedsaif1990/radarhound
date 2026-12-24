@@ -171,7 +171,7 @@ def write_skill(root, folder, max_minutes=30):
     if target.exists():
         try:
             existing = target.read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             existing = ""
         if SKILL_MARKER not in existing:
             return target, False

@@ -1139,6 +1139,7 @@ def _print_covered(item, verb, summary):
 
 
 def _main_slash(args):
+    import re
     from pathlib import Path
 
     from . import slash as slash_mod
@@ -1149,6 +1150,11 @@ def _main_slash(args):
         try:
             user = bool(getattr(args, "user", False))
             given = getattr(args, "dir", None)
+            prefix = getattr(args, "prefix", "rh") or "rh"
+            if not re.fullmatch(r"\w[\w.-]*", prefix):
+                print("radarhound: --prefix takes letters, digits, '.', '_' "
+                      "and '-'", file=sys.stderr)
+                return 2
             agent = getattr(args, "agent", "claude-code")
             folder = Path(root) / slashagents.DIRS.get(agent,
                                                        ".claude/commands")
@@ -1164,7 +1170,7 @@ def _main_slash(args):
                     return 2
                 slashagents.install(
                     root, folder if given is None else Path(given), agent,
-                    prefix=getattr(args, "prefix", "rh") or "rh")
+                    prefix=prefix)
                 return 0
             if user:
                 out_dir = slash_mod.user_commands_dir()
@@ -1176,7 +1182,7 @@ def _main_slash(args):
                 out_dir = folder
             slash_mod.install(
                 root, out_dir,
-                prefix=getattr(args, "prefix", "rh") or "rh",
+                prefix=prefix,
                 user=True if user else None,
             )
         except SystemExit as exc:

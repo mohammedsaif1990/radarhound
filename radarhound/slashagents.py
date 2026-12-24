@@ -50,8 +50,9 @@ def _files(defn, agent, prefix):
             "it is empty when there is none." % call(agent, defn["name"], prefix))
     body = body.replace(slash_mod.MARKER, slash_mod.MARKER + "\n" + said, 1)
     head.insert(1, "name: %s" % name)
-    return [(name + "/SKILL.md", "\n".join(head + [body]) + "\n"),
-            (name + "/agents/openai.yaml", POLICY)]
+    # The policy comes first: a skill without it could start by itself.
+    return [(name + "/agents/openai.yaml", POLICY),
+            (name + "/SKILL.md", "\n".join(head + [body]) + "\n")]
 
 
 def _foreign(path):
@@ -59,7 +60,7 @@ def _foreign(path):
     if not path.exists():
         return False
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return True
     if path.suffix == ".yaml":

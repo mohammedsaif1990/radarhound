@@ -248,6 +248,14 @@ class SetupTest(unittest.TestCase):
         exclude = (self.root / ".git" / "info" / "exclude").read_text(encoding="utf-8")
         self.assertEqual(exclude.count(".radarhound/"), 1)
 
+    def test_a_skill_that_is_not_utf8_stays(self):
+        own = self.root / ".claude" / "skills" / "radarhound" / "SKILL.md"
+        own.parent.mkdir(parents=True)
+        own.write_bytes(b"my own \xff skill\n")
+        self.assertEqual(setup_mod.write_skill(self.root, ".claude/skills"),
+                         (own, False))
+        self.assertEqual(own.read_bytes(), b"my own \xff skill\n")
+
     def test_chooser_takes_a_number_and_defaults_to_the_first_found(self):
         out = setup_mod._Out(_Stream(), False, False)
         answers = iter(["9", "x", "2"])

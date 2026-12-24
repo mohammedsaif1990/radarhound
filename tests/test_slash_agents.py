@@ -1,5 +1,6 @@
 """Commands for Codex and OpenCode (#13)."""
 
+import codecs
 import contextlib
 import io
 import os
@@ -78,6 +79,9 @@ class SlashAgentsTest(unittest.TestCase):
         self._install("--agent", "codex", "--prefix", "team")
         text = self._text(".agents/skills/team-scope/SKILL.md")
         self.assertIn("to the next $team-review instead", text)
+        self.assertTrue(text.startswith("---\nname: team-scope\n"))
+        self.assertTrue((self.root / ".agents" / "skills" / "team-scope"
+                         / "agents" / "openai.yaml").is_file())
         self._install("--agent", "opencode", "--prefix", "team")
         text = self._text(".opencode/commands/team-scope.md")
         self.assertIn("to the next /team-review instead", text)
@@ -112,6 +116,44 @@ class SlashAgentsTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("--user is for Claude Code", err)
         self.assertFalse((self.root / ".agents").exists())
+
+    def test_a_prefix_that_is_no_plain_name_is_refused(self):
+        for agent in ("claude-code", "codex", "opencode"):
+            for prefix in ("../x", "a: b", "  ", "-x", "a/b"):
+                with self.subTest(agent=agent, prefix=prefix):
+                    code, err = self._install("--agent", agent,
+                                              "--prefix=" + prefix)
+                    self.assertEqual(code, 2)
+                    self.assertIn("--prefix takes letters", err)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()),
+                         [".git", ".radarhound"])
+
+    def test_a_failed_write_leaves_no_skill_without_its_policy(self):
+        folder = self.root / ".agents" / "skills" / "rh-config"
+        folder.mkdir(parents=True)
+        (folder / "agents").write_text("a file\n", encoding="utf-8")
+        code, _err = self._install("--agent", "codex")
+        self.assertEqual(code, 2)
+        self.assertFalse((folder / "SKILL.md").exists())
+
+    def test_a_policy_saved_with_a_byte_order_mark_is_still_ours(self):
+        self._install("--agent", "codex")
+        policy = (self.root / ".agents" / "skills" / "rh-page" / "agents"
+                  / "openai.yaml")
+        fresh = policy.read_bytes()
+        policy.write_bytes(codecs.BOM_UTF8 + fresh)
+        self.assertEqual(self._install("--agent", "codex"), (0, ""))
+        self.assertEqual(policy.read_bytes(), fresh)
+
+    def test_a_claude_command_that_is_not_utf8_stays(self):
+        own = self.root / ".claude" / "commands" / "rh-config.md"
+        own.parent.mkdir(parents=True)
+        own.write_bytes(b"my own \xff command\n")
+        code, err = self._install()
+        self.assertEqual(code, 0)
+        self.assertEqual(err.count("left untouched"), 1)
+        self.assertEqual(own.read_bytes(), b"my own \xff command\n")
+        self.assertTrue((own.parent / "rh-status.md").is_file())
 
     def test_what_the_user_types(self):
         self.assertEqual(slashagents.call("codex", "review"), "$rh-review")
