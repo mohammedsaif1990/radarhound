@@ -644,6 +644,8 @@ def merge_payload(source, resumed, new_review_id, running_version,
     try:
         merged["lesson_texts"] = output_mod.cited_lessons(
             merged, all_lessons or [])
+        merged["lesson_facts"] = output_mod.fact_dates(
+            merged["lesson_texts"], all_lessons)
     except Exception:
         pass
     try:

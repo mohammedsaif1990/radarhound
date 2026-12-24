@@ -199,7 +199,7 @@ what to know before you do.
 | `rh ci` | In a GitHub Actions job: review the pull request that started it and post the review |
 | `rh feedback` | Accept or decline a finding, or record a miss |
 | `rh learn` | Distill feedback into lessons; import past review history; learn from a merge or pull request (`--from-gitlab N`, `--from-github N`) |
-| `rh lessons` | List, show, add or retire lessons |
+| `rh lessons` | List, show, add, replace or retire lessons |
 | `rh eval <key.json>` | Score reviews against an answer key |
 | `rh stats` | Report reviews, findings, time and money |
 | `rh config` | Show, get or set a config value |

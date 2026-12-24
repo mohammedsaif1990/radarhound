@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 SEVERITY_ORDER = ("Critical", "Major", "Minor")
@@ -862,6 +863,26 @@ def cited_lessons(payload, lessons):
     return out
 
 
+def local_day(stamp):
+    """The day of the time ``stamp`` where the reader is, or ""."""
+    try:
+        moment = datetime.fromisoformat(str(stamp)).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return moment.date().isoformat()
+
+
+def fact_dates(ids, lessons):
+    """``{id: "2026-12-01"}``, the day each ``fact`` among the lessons
+    ``ids`` was recorded: a change can be newer than the fact (#363). A
+    retired fact is left out, because there is nothing to replace."""
+    return {str(lesson.get("id")): local_day(lesson.get("created"))
+            for lesson in lessons or []
+            if isinstance(lesson, dict) and lesson.get("kind") == "fact"
+            and not lesson.get("retired")
+            and str(lesson.get("id")) in ids}
+
+
 def _lesson_sort_key(lesson_id):
     try:
         return (0, int(lesson_id[1:]))
@@ -1665,7 +1686,17 @@ def render_markdown(payload, chunks, scope):
         lines.append("(none)")
     lines.append("")
 
+    _lesson_texts = payload.get("lesson_texts") or {}
+    if not isinstance(_lesson_texts, dict):
+        _lesson_texts = {}
+    _facts = payload.get("lesson_facts")
+    _facts = {
+        _id: "fact of %s" % (_day or "an unknown day")
+        for _id, _day in (_facts.items() if isinstance(_facts, dict) else ())
+        if _id in _lesson_texts}
+
     def _render_block(severity_label, finding):
+        _start = len(lines)
         is_code = _is_code_finding(finding)
         # The heading carries the same notes as the verdict line (#164);
         # a code finding's section already says it is pre-existing.
@@ -1810,6 +1841,10 @@ def render_markdown(payload, chunks, scope):
                 except Exception:
                     pass
             lines.append(also_line)
+        _cited = lesson_ids_in("\n".join(lines[_start:]))
+        for _id in sorted(_cited.intersection(_facts), key=_lesson_sort_key):
+            lines.append("Cites: %s, a %s: %s" % (
+                _id, _facts[_id], _one_line(_lesson_texts[_id])))
         lines.append("")
 
     by_severity = {name: [] for name in SEVERITY_ORDER}
@@ -2218,8 +2253,7 @@ def render_markdown(payload, chunks, scope):
     else:
         lines.append("(none)")
     lines.append("")
-    _lesson_texts = payload.get("lesson_texts") or {}
-    if isinstance(_lesson_texts, dict) and _lesson_texts:
+    if _lesson_texts:
         _cited = lesson_ids_in("\n".join(lines))
         _shown_ids = sorted((i for i in _lesson_texts if i in _cited),
                             key=_lesson_sort_key)
@@ -2229,10 +2263,17 @@ def render_markdown(payload, chunks, scope):
             lines.append("Ids like L29 in this report are lessons learned "
                          "from this project's past reviews "
                          "(`rh lessons show <id>`).")
+            if any(_lesson_id in _facts for _lesson_id in _shown_ids):
+                lines.append("A fact that no longer holds: `rh lessons "
+                             "replace <id> --text \"...\"` or `rh lessons "
+                             "retire <id> --reason \"...\"`.")
             lines.append("")
             for _lesson_id in _shown_ids:
-                lines.append("- %s: %s" % (
-                    _lesson_id, _one_line(_lesson_texts[_lesson_id])))
+                lines.append("- %s%s: %s" % (
+                    _lesson_id,
+                    " (%s)" % _facts[_lesson_id]
+                    if _lesson_id in _facts else "",
+                    _one_line(_lesson_texts[_lesson_id])))
             lines.append("")
     _tbp = list(payload.get("time_by_pass") or [])
     if _tbp:

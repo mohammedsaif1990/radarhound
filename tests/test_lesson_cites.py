@@ -1,9 +1,11 @@
 """Lesson ids a report cites are listed with their text (#226)."""
 
 import unittest
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from radarhound import output as output_mod
+from radarhound import resume as resume_mod
 
 
 def _scope():
@@ -92,6 +94,68 @@ class CitedLessonsTest(unittest.TestCase):
         md = output_mod.render_markdown(payload, [], scope)
         self.assertNotIn("## Lessons cited", md)
 
+    def test_a_fact_shows_its_day_at_the_finding_and_in_the_list(self):
+        lessons = [
+            {"id": "L29", "kind": "fact", "text": "Required everywhere.",
+             "created": "2026-11-02T10:00:00"},
+            {"id": "L30", "kind": "fact", "text": "No day."},
+            {"id": "L31", "kind": "check", "text": "A check.",
+             "created": "2026-11-02T10:00:00"},
+            {"id": "L32", "kind": "fact", "text": "Not cited."}]
+        payload, scope = _payload("contradicts L29, L30 and L31")
+        texts = output_mod.cited_lessons(payload, lessons)
+        payload["lesson_texts"] = texts
+        payload["lesson_facts"] = output_mod.fact_dates(
+            texts, lessons + ["L29"])
+        finding, section = output_mod.render_markdown(
+            payload, [], scope).split("## Lessons cited", 1)
+        self.assertIn(
+            "\nCites: L29, a fact of 2026-11-02: Required everywhere.\n"
+            "Cites: L30, a fact of an unknown day: No day.\n\n", finding)
+        self.assertEqual(finding.count("Cites: "), 2)
+        self.assertIn("- L29 (fact of 2026-11-02): Required everywhere.\n"
+                      "- L30 (fact of an unknown day): No day.\n"
+                      "- L31: A check.\n", section)
+        self.assertIn("rh lessons replace <id>", section)
+
+    def test_the_day_is_the_day_of_the_reader(self):
+        for clock in ((0, 30), (23, 30)):
+            here = datetime(2026, 11, 2, *clock).astimezone()
+            stamp = here.astimezone(timezone.utc).isoformat()
+            self.assertEqual(output_mod.local_day(stamp), "2026-11-02")
+        for stamp in (None, "", "soon", 7):
+            self.assertEqual(output_mod.local_day(stamp), "")
+
+    def test_a_retired_fact_or_an_odd_id_breaks_nothing(self):
+        facts = [{"id": lesson_id, "kind": "fact", "retired": retired,
+                  "created": "2026-11-02"}
+                 for lesson_id, retired in (
+                     ("L1", False), ("L2", "replaced by L3"), (["L4"], False),
+                     (None, False))]
+        self.assertEqual(
+            output_mod.fact_dates({"L1": "a", "L2": "b"}, facts),
+            {"L1": "2026-11-02"})
+
+    def test_a_resumed_review_shows_the_day_too(self):
+        source = _payload("contradicts L29")[0]
+        source["lesson_facts"] = {"L7": "2020-01-01"}
+        merged = resume_mod.merge_payload(
+            source, {}, "rid2", "9.9.9",
+            [{"id": "L29", "kind": "fact", "text": "t29",
+              "created": "2026-11-02T10:00:00"}])
+        self.assertEqual(merged["lesson_texts"], {"L29": "t29"})
+        self.assertEqual(merged["lesson_facts"], {"L29": "2026-11-02"})
+
+    def test_no_hint_without_a_fact(self):
+        payload, scope = _payload("matches the L29 class")
+        payload["lesson_texts"] = {"L29": "t29"}
+        for facts in ({}, None, ["L29"], {"L30": "2026-11-02"}):
+            payload["lesson_facts"] = facts
+            text = output_mod.render_markdown(payload, [], scope)
+            self.assertIn("- L29: t29", text)
+            self.assertNotIn("rh lessons replace", text)
+            self.assertNotIn("Cites: ", text)
+
     def test_bad_lessons_are_skipped(self):
         payload, _scope_ = _payload("the L29 class")
         self.assertEqual(output_mod.cited_lessons(
@@ -152,7 +216,7 @@ class ReviewStoresLessonTextsTest(unittest.TestCase):
                         "claude-opus": _pass_entry("claude-opus", opus)}),
             encoding="utf-8")
         lesson = lessons_mod.add_lesson(
-            repo, "check", [], "A retry must not re-send a row.")
+            repo, "fact", [], "A retry must not re-send a row.")
         self.assertEqual(lesson["id"], "L1")
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             info = review_mod.run_review(
@@ -160,8 +224,11 @@ class ReviewStoresLessonTextsTest(unittest.TestCase):
         payload = json.loads(Path(info["json"]).read_text(encoding="utf-8"))
         self.assertEqual(payload.get("lesson_texts"),
                          {"L1": "A retry must not re-send a row."})
+        day = output_mod.local_day(lesson["created"])
+        self.assertEqual(payload.get("lesson_facts"), {"L1": day})
         md = Path(info["md"]).read_text(encoding="utf-8")
-        self.assertIn("- L1: A retry must not re-send a row.", md)
+        self.assertIn("- L1 (fact of %s): A retry must not re-send a row."
+                      % day, md)
 
 
 if __name__ == "__main__":
