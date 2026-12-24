@@ -499,6 +499,38 @@ class RepoAndFetchTest(unittest.TestCase):
         self.assertTrue(github_mod._has_commit(self.repo, head))
 
 
+class MentionTest(unittest.TestCase):
+    def test_an_at_word_in_a_finding_notifies_nobody(self):
+        body = github_mod.comment_body({"id": "r1", "findings": [{
+            "fp": "a" * 16, "severity": "Major", "file": "a.py",
+            "line_start": 1, "title": "@cached hides the error",
+            "body": "Ask @acme/core.", "trigger": "Call (@retry)."}]},
+            "acme/widget", "b" * 40)
+        self.assertIn("### Major: @\u200bcached hides", body)
+        self.assertIn("Ask @\u200bacme/core.", body)
+        self.assertIn("Call (@\u200bretry).", body)
+
+    def test_code_and_addresses_stay_as_they_are(self):
+        for text in ("Use `@cached` here", "``a ` @b``", "mail a@b.example",
+                     "[x](https://h.example/@types/a.ts#L1)",
+                     "see https://h.example/@types/a.ts", "a @ b",
+                     "```py\n@cached\ndef f():\n```\nend",
+                     "```\n@a\n```py\n@b\n```", "~~~\n@cached\n",
+                     "   ```\r\n@a\r\n   ```", "````\n```\n@a\n````"):
+            with self.subTest(text):
+                self.assertEqual(github_mod._no_mentions(text), text)
+
+    def test_a_backtick_that_opens_no_code_hides_no_mention(self):
+        for text in ("a ` b @ann", "a ` b\n\n@ann ` c", "\\` @ann `",
+                     "`` a ` @ann", "```x``` @ann", "```py\nx\n```\n@ann",
+                     "(https://h.example/a)@ann", "<https://h.example>@ann",
+                     "```\r\nx\r\n```\r\n@ann", "```\nx\n```` \n@ann",
+                     "    ```\n@ann"):
+            with self.subTest(text):
+                self.assertEqual(github_mod._no_mentions(text),
+                                 text.replace("@", "@\u200b"))
+
+
 class CommentBodyTest(unittest.TestCase):
     def test_incomplete_and_long_reviews(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",

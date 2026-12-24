@@ -17,6 +17,11 @@ change behaviour.
   blames a program on Linux and macOS (#316).
 - A codex call that fails because the network is down is named a network error, so an offline `rh review` with codex stops after two slow calls too (#328).
 - `rh review` no longer exits 1 for a complete review when a call failed on one engine and the fallback engine answered in its place. When a complete review still exits 1, because a call of an optional step failed, it now says so and names the step (#383).
+### Fixed
+
+- An `@word` in a finding, such as a decorator or a package scope, is no
+  longer posted as a mention that notifies the user or group of that name
+  (#388).
 
 ## [0.1.21] - 2026-12-23
 

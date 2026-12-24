@@ -27,6 +27,14 @@ COMMENT_MARKER = "<!-- radarhound review -->"
 # A different text on purpose: neither marker is part of the other.
 LATEST_MARKER = "<!-- radarhound latest push -->"
 _MAX_COMMENT_CHARS = 60000  # GitHub's limit is 65536
+# Where the host makes no mention: a fenced block, a code span on one line,
+# an address. The last branch is the mention itself.
+_MENTION_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})"
+    r".*?(?:\n {0,3}(?P=fence)[`~]*[ \t\r]*$|\Z)"
+    r"|(?<![\\`])(?P<tick>`+)(?!`)[^\n]*?(?<!`)(?P=tick)(?!`)"
+    r"|https?://[^\s()<>]+"
+    r"|(?P<at>(?<!\w)@)(?=\w)", re.MULTILINE | re.DOTALL)
 
 
 class GhError(Exception):
@@ -384,7 +392,19 @@ def comment_body(payload, repo=None, head_sha=None):
                                 payload.get("id", ""))
             break
         body += "\n" + block
-    return body + footer
+    return _no_mentions(body) + footer
+
+
+def _no_mentions(text):
+    """``text`` in which an ``@word`` notifies nobody (#388).
+
+    A finding may name a decorator, a package scope or a person; posted as
+    it is, each becomes a mention. An invisible space after the ``@`` keeps
+    the words and stops that. Code and addresses stay as they are.
+    """
+    return _MENTION_RE.sub(
+        lambda found: "@\u200b" if found.group("at") else found.group(0),
+        text)
 
 
 def _viewer(client):
