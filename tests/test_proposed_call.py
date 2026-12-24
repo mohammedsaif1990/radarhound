@@ -116,6 +116,7 @@ class VerifyFieldsTest(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="rh-test-b10-carry-")).resolve()
         self.addCleanup(shutil.rmtree, str(tmp), True)
         cfg = config_mod.default_config()
+        (tmp / "a.py").write_text("guard\n", encoding="utf-8")
 
         def respond(task, workdir, tools, model, effort):
             return "\n".join([
@@ -124,7 +125,7 @@ class VerifyFieldsTest(unittest.TestCase):
                     likelihood="occasional", cost="heavy",
                     why_call="Silent stock loss."),
                 json.dumps({"index": 1, "verdict": "REFUTED",
-                            "why": "not real", "evidence": []}),
+                            "why": "not real", "evidence": ["a.py:1"]}),
             ])
 
         engine = FakeEngine(responses=respond)

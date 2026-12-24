@@ -113,6 +113,9 @@ change behaviour.
 ### Fixed
 
 - `rh learn --from-gitlab` keeps a finding that you declined as declined when a review bot made the same point. Before, it became accepted and came back in the next review (#403).
+### Changed
+
+- The verifier can remove a finding only when it names a line of code that shows the finding is wrong. A refutation without one, or with a line that does not exist, is kept as `UNSURE` with the verifier's reason. The review JSON keeps the lines of each refutation (#91).
 
 ## [0.1.21] - 2026-12-23
 

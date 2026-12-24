@@ -32,9 +32,9 @@ def _confirm_line(index):
                        "why": "yes", "evidence": ["a.py:3"]})
 
 
-def _refute_line(index):
+def _refute_line(index, evidence=("a.py:3",)):
     return json.dumps({"index": index, "verdict": "REFUTED",
-                       "why": "not real", "evidence": []})
+                       "why": "not real", "evidence": list(evidence)})
 
 
 class VerifyParseTest(unittest.TestCase):
@@ -107,6 +107,7 @@ class VerifyRunTest(unittest.TestCase):
 
         self.cfg = default_config()
         self.calls_file = self.tmp / "calls.jsonl"
+        (self.tmp / "a.py").write_text("1\n2\n3\n", encoding="utf-8")
 
     def _run(self, findings, depth, respond):
         engine = FakeEngine(responses=respond)
@@ -328,6 +329,69 @@ class VerifyRunTest(unittest.TestCase):
         self.assertEqual(len(kept), 1)
         self.assertTrue(kept[0]["unsure"])
         self.assertEqual(kept[0]["verdict"], "UNSURE")
+
+    def test_a_refutation_without_a_line_is_unsure(self):
+        # #91: the one verdict that removes a finding has to show why.
+        (self.tmp / "empty.py").write_text("", encoding="utf-8")
+        for evidence in ([], ["it is handled in a.py"], ["a.py:4"],
+                         ["a.py:0"], ["gone.py:1"], ["empty.py:1"],
+                         ["../a.py:1"], ["%s/a.py:1" % self.tmp.parent]):
+            with self.subTest(evidence):
+                _engine, kept, refuted, _records = self._run(
+                    [_finding()], "light", {"*": _refute_line(0, evidence)})
+                self.assertEqual(refuted, [])
+                self.assertEqual(kept[0]["verdict"], "UNSURE")
+                self.assertEqual(
+                    kept[0]["unsure_why"],
+                    "refuted without a line of code that shows it: not real")
+
+    def test_a_refutation_keeps_the_lines_it_names(self):
+        for name in (".rh-base/src/old.py", "src/new.py", "src/My file.py",
+                     "app/(group)/[id].tsx"):
+            path = self.tmp / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("1\n2\n", encoding="utf-8")
+        for cite in ("a.py:3", "a.py:2-9", "`a.py:1` returns early",
+                     "guarded (src/new.py:2)", "gone.py:1, src/new.py:1",
+                     "new.py:2", "b/src/new.py:1", ".rh-base/src/old.py:2",
+                     "src/My file.py:1", "[src/new.py:2]", "guard(a.py:1)",
+                     "see app/(group)/[id].tsx:1",
+                     "(app/(group)/[id].tsx:1)",
+                     "%s:2" % (self.tmp / "a.py")):
+            with self.subTest(cite):
+                _engine, kept, refuted, _records = self._run(
+                    [_finding()], "light", {"*": _refute_line(0, [cite])})
+                self.assertEqual(kept, [])
+                self.assertEqual(refuted[0]["reason"], "not real")
+                self.assertEqual(refuted[0]["evidence"],
+                                 [cite.replace("\\", "/")])
+
+    def test_a_line_outside_the_tree_shows_nothing(self):
+        # The file exists, so only the limits of the tree refuse it.
+        outside = Path(tempfile.mkdtemp(dir=self.tmp.parent)).resolve()
+        self.addCleanup(shutil.rmtree, str(outside), True)
+        (outside / "b.py").write_text("1\n", encoding="utf-8")
+        for folder in ("../" + outside.name, str(outside)):
+            with self.subTest(folder):
+                _engine, kept, refuted, _records = self._run(
+                    [_finding()], "light",
+                    {"*": _refute_line(0, [folder + "/b.py:1"])})
+                self.assertEqual(refuted, [])
+                self.assertEqual(kept[0]["verdict"], "UNSURE")
+
+    def test_a_path_from_the_top_of_the_tree_counts(self):
+        (self.tmp / "src").mkdir()
+        (self.tmp / "src" / "new.py").write_text("1\n", encoding="utf-8")
+        _engine, kept, refuted, _records = self._run(
+            [_finding()], "light", {"*": _refute_line(0, ["/src/new.py:1"])})
+        self.assertEqual(kept, [])
+        self.assertEqual(len(refuted), 1)
+
+    def test_the_task_asks_a_refutation_for_its_line(self):
+        task = verify_mod.build_task([_finding()])
+        self.assertIn('so its "evidence" must name the line that shows',
+                      task)
+        self.assertIn("is UNSURE, never REFUTED", task)
 
 
 if __name__ == "__main__":

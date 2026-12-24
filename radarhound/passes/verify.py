@@ -5,7 +5,8 @@ chunk; light reviews run one batched call per chunk. The task shows the
 finding(s) as JSON and asks for one JSON verdict line per finding:
 ``{"index":N,"verdict":"CONFIRMED|REFUTED|UNSURE","why":"...",
 "evidence":["path:line"]}``. REFUTED findings are dropped (kept in the
-review json under ``refuted`` with the reason); UNSURE findings are kept
+review json under ``refuted`` with the reason and the lines cited; one
+that cites no line of the code is UNSURE instead); UNSURE findings are kept
 with ``"unsure": true``.
 """
 
@@ -30,6 +31,10 @@ VERDICT_INSTRUCTION = (
     "elsewhere: cite where), UNSURE. One JSON line per finding: "
     '{"index":N,"verdict":"CONFIRMED|REFUTED|UNSURE","why":"...",'
     '"evidence":["path:line"]}.'
+    ' REFUTED removes the finding, so its "evidence" must name the line that '
+    "shows the claim is wrong: the guard, the check, the caller, or the code "
+    'that does something else. "I could not find it" or "unlikely" is '
+    "UNSURE, never REFUTED."
     ' Add "unread":["path",...] naming every file you needed but could '
     "not read (a dependency, a path outside the repository, access "
     'denied); write "unread":[] when you read all you needed.'
@@ -609,19 +614,28 @@ def source_unread(*texts):
     return any(_UNREAD_RE.search(str(text or "")) for text in texts)
 
 
-def _split_verdict(finding, verdict):
+def _split_verdict(finding, verdict, snapshot=None):
     """Apply one verdict; shared by ``apply()`` and the inline loop.
 
     Returns ``("refuted", entry)`` for REFUTED and ``("kept", clean)``
     for CONFIRMED/UNSURE. The six B10 fields ride on every kept
     finding (None when the model omitted them or the verdict never
-    ran); REFUTED lines need none of them.
+    ran); REFUTED lines need none of them. A REFUTED line removes a
+    finding, so without a line of a file in ``snapshot`` in its evidence
+    it is UNSURE (#91).
     """
     if verdict["verdict"] == "REFUTED":
-        return ("refuted", {
-            "finding": _strip_finding(finding),
-            "reason": verdict["why"],
-        })
+        from .. import findings as findings_mod
+
+        if findings_mod.opens_a_cite(verdict["evidence"], snapshot):
+            return ("refuted", {
+                "finding": _strip_finding(finding),
+                "reason": verdict["why"],
+                "evidence": list(verdict["evidence"]),
+            })
+        verdict = dict(verdict, verdict="UNSURE", why=(
+            "refuted without a line of code that shows it: %s"
+            % (verdict["why"] or "no reason given")))
     clean = _strip_finding(finding)
     if verdict["verdict"] == "CONFIRMED":
         clean["verdict"] = "CONFIRMED"
@@ -817,7 +831,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
 
     ``kept`` holds confirmed findings (``"verdict": "CONFIRMED"``) and
     unsure ones (``"verdict": "UNSURE", "unsure": True``); ``refuted``
-    holds ``{"finding": ..., "reason": ...}`` entries. Internal
+    holds ``{"finding", "reason", "evidence"}`` entries. Internal
     ``chunk`` keys are stripped from both. When the budget is hit
     mid-verify, the remaining findings are kept as UNSURE with the
     budget reason. ``context`` is the optional MR context (B4).
@@ -843,7 +857,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
 
     def apply(batch, verdicts):
         for finding, verdict in zip(batch, verdicts):
-            kind, entry = _split_verdict(finding, verdict)
+            kind, entry = _split_verdict(finding, verdict, snapshot)
             if kind == "refuted":
                 refuted.append(entry)
             else:
@@ -1024,7 +1038,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             entries = []
             for index, finding in enumerate(batch):
                 if index in present:
-                    entries.append(_split_verdict(finding, verdicts[index]))
+                    entries.append(_split_verdict(
+                        finding, verdicts[index], snapshot))
                 else:
                     entries.append(
                         ("kept", _unsure_batch([finding], text)[0]))
