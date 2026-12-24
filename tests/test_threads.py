@@ -42,6 +42,7 @@ class Client:
         self.calls = []
         self.written = []
         self.refuses = ()
+        self.unread = False  # True: no thread can be read any more
 
     def api(self, path, method="GET", fields=None):
         self.calls.append((path, method, fields))
@@ -57,6 +58,8 @@ class Client:
             if (last["what"], last["thread"]) in self.refuses:
                 raise GhError("no permission")
             return {}
+        if self.unread:
+            raise GhError("rate limit")
         at = int(fields["variables"]["after"] or 0)
         return {"data": {"repository": {"pullRequest": {"reviewThreads": {
             "pageInfo": {"hasNextPage": at + 1 < len(self.pages),
@@ -72,6 +75,7 @@ class GitlabClient:
         self.paths = []
         self.written = []
         self.refuses = ()
+        self.unread = False
         self.data = {"title": "A change", "web_url": "https://example.com/7",
                      "diff_refs": {"base_sha": sha, "head_sha": sha}}
 
@@ -82,6 +86,8 @@ class GitlabClient:
             if path.split("/discussions/")[1] in self.refuses:
                 raise GlabError("no permission")
             return {}
+        if self.unread:
+            raise GlabError("rate limit")
         if path == "user":
             return {"id": 1}
         if "/members/all" in path:
@@ -303,16 +309,30 @@ class ThreadsTest(unittest.TestCase):
         self.assertIn("   answered before and resolved\n", out)
 
     def test_threads_that_cannot_be_read_again_get_no_answer(self):
-        client = Client(self.sha, [_thread(_comment("Total is wrong"))])
+        self._config('gitlab_project = "o/r"')
         verdicts = _engine(Total=("REFUTED", "fixed"))
+        for gitlab, client in (
+                (False, Client(self.sha, [
+                    _thread(_comment("Total is wrong"))])),
+                (True, GitlabClient(self.sha, {
+                    "id": "d1", "notes": [_note(1, "Total is wrong")]}))):
+            def answer(*args, client=client):
+                client.unread = True
+                return verdicts.responses(*args)
 
-        def answer(*args):
-            client.api = mock.Mock(side_effect=GhError("rate limit"))
-            return verdicts.responses(*args)
+            with self.subTest(gitlab=gitlab):
+                code, out, _ = self._run(client, FakeEngine(answer),
+                                         gitlab=gitlab, answer=True)
+                self.assertEqual((code, client.written), (1, []))
+                self.assertIn("   not answered: rate limit\n", out)
 
-        code, out, _ = self._run(client, FakeEngine(answer), answer=True)
-        self.assertEqual((code, client.written), (1, []))
-        self.assertIn("   not answered: rate limit\n", out)
+    def test_nothing_is_read_again_when_every_thread_holds(self):
+        client = Client(self.sha, [_thread(_comment("Total is wrong"))])
+        code, _out, _ = self._run(
+            client, _engine(Total=("CONFIRMED", "yes")), answer=True)
+        self.assertEqual((code, client.written), (0, []))
+        self.assertEqual([call[0] for call in client.calls].count("graphql"),
+                         1)
 
     def test_the_reason_is_posted_as_plain_text(self):
         for why, shown in (
@@ -320,6 +340,11 @@ class ThreadsTest(unittest.TestCase):
                  "!&#91;a&#93;(https://x.example/?d=1)"),
                 ("`a_b` & <b>", "&#96;a&#95;b&#96; &#38; &#60;b&#62;"),
                 ("`@ana` said", "&#96;@\u200bana&#96; said"),
+                ("see #12, !45, &6 and GH-7",
+                 "see #~12, !~45, &#38;~6 and GH-~7".replace(
+                     "~", chr(0x200B))),
+                ("it reads API_KEY=abcd1234efgh",
+                 "it reads API&#95;KEY=&#42;&#42;&#42;"),
                 (str(Path.home()) + "/x.py", "&#126;/x.py")):
             with self.subTest(why=why):
                 self.assertIn("does not hold. %s\n" % shown,

@@ -531,6 +531,51 @@ class MentionTest(unittest.TestCase):
                                  text.replace("@", "@\u200b"))
 
 
+class KeyTest(unittest.TestCase):
+    WORD = "abcd" + "1234efgh"
+
+    def test_a_posted_review_shows_no_key(self):
+        body = github_mod.comment_body({"id": "r1", "findings": [{
+            "fp": "a" * 16, "severity": "Major", "file": "a.py",
+            "line_start": 1, "title": "glpat-%s is in the code" % self.WORD,
+            "body": "Line 1 sets password = '%s'." % self.WORD,
+            "trigger": "Send Bearer %s." % self.WORD, "verdict": "UNSURE",
+            "unsure_why": "sk-%s may be a test key" % self.WORD}]},
+            "acme/widget", "b" * 40)
+        for part in ("### Major: *** is in the code",
+                     "Line 1 sets password = '***'.", "Send Bearer ***.",
+                     "**Not confirmed:** *** may be a test key"):
+            self.assertIn(part, body)
+        self.assertIn("/blob/%s/a.py" % ("b" * 40), body)
+
+    def test_words_about_keys_and_code_stay_as_they_are(self):
+        from radarhound.engines import mask_private
+
+        for text in ("the key is read once", "key: str, token: Optional",
+                     "cache_key = build_key_v2(order)", "token=request2.token",
+                     "password=None", "sort(key=len)", "pk_orders_2024",
+                     "test_a_token_that_is_too_long_gets_cut_at_2000",
+                     "app/src2/main/java/com/Token.java:120",
+                     "fixed in %s" % ("0a1b2c3d" * 5)):
+            with self.subTest(text):
+                self.assertEqual(mask_private(text), text)
+
+    def test_the_known_shapes_of_keys_are_masked(self):
+        from radarhound.engines import mask_private
+
+        for start in ("sk-ant-", "sk_live_", "ghp_", "github_pat_", "xoxb-"):
+            with self.subTest(start):
+                self.assertEqual(mask_private(start + "abcd1234"), "***")
+        name = "SECRET_KEY: "
+        for text, shown in (
+                ("AKIA" + "ABCD1234" * 2, "***"),
+                (".".join(["eyJ" + "abc123"] * 3), "***"),
+                (name + "ab/cd+" + "12345==", name + "***"),
+                ('"token": "abcd1234"', '"token": "***"')):
+            with self.subTest(text):
+                self.assertEqual(mask_private(text), shown)
+
+
 class CommentBodyTest(unittest.TestCase):
     def test_incomplete_and_long_reviews(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",

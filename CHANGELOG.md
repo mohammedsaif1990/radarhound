@@ -94,7 +94,7 @@ change behaviour.
 - A declined finding whose code moved down or up by more than 20 lines stays declined when the next review raises it in other words. Earlier findings are now looked for where their line stands today, not only at the old line number (#47).
 - `rh learn --from-gitlab` keeps a finding that you declined as declined when a review bot made the same point. Before, it became accepted and came back in the next review (#403).
 - The comment of `rh review --pr N --post` says which findings the verifier could not confirm: "(unsure)" in the heading and in the count line, and the reason under "Not confirmed". They looked like confirmed ones (#408).
-- The same comment writes the reviewer's home folder as `~` in the text of a finding (#408).
+- The same comment writes the reviewer's home folder as `~` in the text of a finding (#408), and a key or token of a common shape as `***`.
 - A review after the base was merged into the branch no longer reports the base's own changes as new. In a file that both changed, it now reads only the lines of the branch, which `git merge-tree` tells apart (git 2.38 or newer). In a file where that merge has a conflict, it reads all lines that differ from the base, and the report names the file. With an older git it still reads the base's lines in such files, and the report says so (#201).
 - A damaged line in `.radarhound/findings.jsonl`, such as a merge marker or a line that was cut short, no longer ends `rh review` with a traceback after every engine call, nor `rh feedback` and `rh stats`. The line is skipped and named on stderr, and a later save keeps it, in `lessons.jsonl` and `feedback.jsonl` too. When a merge left two lines of one finding, an open one no longer replaces one with a verdict (#415).
 

@@ -36,6 +36,10 @@ _WORDS = {"CONFIRMED": "holds", "REFUTED": "does not hold",
 #: Each sign that Markdown or HTML reads, as the number that shows it.
 _PLAIN = dict((ord(sign), "&#%d;" % ord(sign)) for sign in "&*_~`[]<>$\\|")
 
+#: The start of a reference to another request, issue or epic: both hosts
+#: would write a note there.
+_REFERENCE_RE = re.compile(r"(?:[#!&]|\bGH-)(?=\d)", re.IGNORECASE)
+
 # Only GraphQL says which threads of a pull request are resolved.
 _QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -224,13 +228,15 @@ def _reply(head, why):
     """The text of an answer. The reason stands on one line behind other
     words, so GitLab finds no command at the start of a line. It is shown
     letter for letter: words of an engine that read the code and the thread
-    make no picture, no mention and no link behind other words, and name no
-    home folder."""
-    from .engines import mask_home
+    make no picture, no mention, no reference and no link behind other words,
+    and name no home folder and no key."""
+    from .engines import mask_private
     from .github import _no_mentions
     from .output import _one_line
 
-    plain = mask_home(_one_line(why)).translate(_PLAIN)
+    plain = _REFERENCE_RE.sub(
+        lambda sign: sign[0] + chr(0x200B),
+        mask_private(_one_line(why))).translate(_PLAIN)
     return ("%s\nChecked against the code at `%s`: this does not hold. %s\n\n"
             "<sub>[Radarhound](https://github.com/mohammedsaif1990/radarhound)"
             "</sub>" % (MARKER, head[:10], _no_mentions(plain)))

@@ -50,6 +50,26 @@ def mask_home(text):
     return text
 
 
+#: Keys and tokens by their shape, and what a name like API_KEY is set to.
+#: The value has a digit and is no call or attribute (28 and 5b are the
+#: opening brackets), so words about a key and code that reads one stay.
+_KEY_RE = re.compile(
+    r"\b(?:(?:sk|pk|rk)(?:-|_live_|_test_)|gh[opsu]_|github_pat_|glpat-"
+    r"|xox[abpr]-)(?=[\w-]*\d)[\w-]{8,}"
+    r"|\beyJ[\w-]{6,}(?:\.[\w-]+)+|\bAKIA[0-9A-Z]{16}\b"
+    r"|(?P<name>(?i:bearer\s+"
+    r"|(?:token|key|secret|password)[^\w\n]{0,3}[:=][^\w\n]{0,3}))"
+    r"(?=[\w+/-]*\d)(?![\w+/=-]*(?:\x28|[.\x5b]\w))[\w+/=-]{8,}"
+)
+
+
+def mask_private(text):
+    """``text`` of an engine as it may be posted: the home folder is ``~``,
+    and a key or token is ``***``."""
+    return _KEY_RE.sub(lambda found: (found["name"] or "") + "***",
+                       mask_home(text))
+
+
 def _scrub(line):
     """Mask what must not leave the machine in a posted comment: keys and
     tokens, the user's home folder, and @mentions; and keep Markdown out."""

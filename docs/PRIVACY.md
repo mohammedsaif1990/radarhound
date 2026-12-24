@@ -55,7 +55,10 @@ temporary folder. Add `.radarhound/` to your
 N, and `rh review --mr N --post` as a note on GitLab merge request N, where
 everyone who can see the pull or merge request can read it.
 `rh threads --answer` posts the engine's reason in each review thread that does
-not hold. Without `--post` or `--answer`, nothing is posted.
+not hold. In what is posted, your home folder is written as `~`, and a key or
+token that a finding or a reason quotes as `***`, when it has a common shape
+(`sk-...`, `ghp_...`, `API_KEY=...`).
+Without `--post` or `--answer`, nothing is posted.
 The GitHub Action runs `rh ci`, which always posts, unless
 its options hold `--dry-run`. It keeps the state and the reviews of the pull
 request, with the raw engine output, in the Actions cache of your repository,
