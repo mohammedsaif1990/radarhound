@@ -337,7 +337,8 @@ class ThreadsTest(unittest.TestCase):
     def test_the_reason_is_posted_as_plain_text(self):
         for why, shown in (
                 ("![a](https://x.example/?d=1)",
-                 "!&#91;a&#93;(https://x.example/?d=1)"),
+                 "!&#91;a&#93;(https:~//x.example/?d=1)".replace(
+                     "~", chr(0x200B))),
                 ("`a_b` & <b>", "&#96;a&#95;b&#96; &#38; &#60;b&#62;"),
                 ("`@ana` said", "&#96;@\u200bana&#96; said"),
                 ("see #12, !45, &6 and GH-7",

@@ -57,7 +57,7 @@ _KEY_RE = re.compile(
     r"\b(?:(?:sk|pk|rk)(?:-|_live_|_test_)|gh[opsu]_|github_pat_|glpat-"
     r"|xox[abpr]-)(?=[\w-]*\d)[\w-]{8,}"
     r"|\beyJ[\w-]{6,}(?:\.[\w-]+)+|\bAKIA[0-9A-Z]{16}\b"
-    r"|(?P<name>(?i:bearer\s+"
+    r"|(?P<name>(?i:bearer[ \t]+"
     r"|(?:token|key|secret|password)[^\w\n]{0,3}[:=][^\w\n]{0,3}))"
     r"(?=[\w+/-]*\d)(?![\w+/=-]*(?:\x28|[.\x5b]\w))[\w+/=-]{8,}"
 )

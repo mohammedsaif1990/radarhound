@@ -552,6 +552,7 @@ class KeyTest(unittest.TestCase):
         from radarhound.engines import mask_private
 
         for text in ("the key is read once", "key: str, token: Optional",
+                     "the bearer\nhandler2024 reads it",
                      "cache_key = build_key_v2(order)", "token=request2.token",
                      "password=None", "sort(key=len)", "pk_orders_2024",
                      "test_a_token_that_is_too_long_gets_cut_at_2000",
