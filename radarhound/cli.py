@@ -122,6 +122,11 @@ def build_parser():
     review.add_argument("--wait", action="store_true", help="when another review is running in this repo, wait for it to end instead of exiting 3")
     review.add_argument("--force", action="store_true",
                         help="review a scope of more files than max_scope_files")
+    review.add_argument("--fail-on", default=None, dest="fail_on",
+                        choices=("critical", "major", "minor"),
+                        help="exit 6 when the review has a finding of this severity or "
+                             "higher, so a pull request check can block a merge (not for "
+                             "pre-existing or declined ones)")
     running = sub.add_parser(
         "running",
         help="list radarhound reviews and distillations running on this "
@@ -511,6 +516,12 @@ def _main(argv):
                 _json_exists = False
             if _json_exists:
                 _maybe_refresh_page(_review_root_from_info(info))
+        _gate = 0
+        if (args.fail_on and isinstance(info, dict)
+                and info.get("json")):
+            from . import gate as gate_mod
+
+            _gate = gate_mod.exit_code(info["json"], args.fail_on)
         if isinstance(info, dict) and (
                 str(info.get("status", "")) == "incomplete"
                 or int(info.get("failed_calls", 0) or 0) > 0):
@@ -523,7 +534,7 @@ def _main(argv):
                     _warning = None
                 if _warning:
                     print(_warning, file=sys.stderr)
-            else:
+            elif not _gate:
                 _steps = sorted({
                     str(call.get("stage") or call.get("pass") or "other")
                     for call in info.get("calls") or []
@@ -531,10 +542,10 @@ def _main(argv):
                 print("radarhound: the review is complete, but the exit code "
                       "is 1 because of failed calls (%s)"
                       % (", ".join(_steps) or "other"), file=sys.stderr)
-            return 1
+            return _gate or 1
         if isinstance(info, dict) and info.get("post_error"):
-            return 1
-        return 0
+            return _gate or 1
+        return _gate
     if args.cmd == "follow":
         from .follow import run_follow
 

@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `rh review --fail-on critical|major|minor` exits 6 when the review has a finding of that severity or higher, and names each one, so a pull request check can block a merge. Pre-existing and declined findings do not count; after a review of only the newest commits, findings of earlier reviews of the branch that are neither fixed nor declined do. For this, an accepted finding whose line is gone is now marked fixed, as an open one already was, and one that is not fixed yet is listed under Still open with `--scope latest` (#8).
+
 ### Fixed
 
 - On Windows, a file that cannot be opened may be held by a program or

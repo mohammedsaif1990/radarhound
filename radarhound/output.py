@@ -166,6 +166,8 @@ def carried_note(finding):
         if finding.get("first_review") else "an earlier review")]
     if finding.get("origin") == "pre-existing":
         parts.append("pre-existing, outside this change")
+    if finding.get("status") == "accepted":
+        parts.append("accepted, not fixed yet")
     if finding.get("touched"):
         parts.append("its file changed in this range and it was not "
                      "raised again, so it may be fixed; a full review "

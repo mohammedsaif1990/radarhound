@@ -130,6 +130,7 @@ rh review --pr 42              # review GitHub pull request 42 (fetches it if ne
 rh review --pr 42 --post       # ...and post the review as one comment on the PR
 rh review --pr 42 --post --scope latest   # after a push: a new comment, only if it found something
 rh review --mr 123             # review GitLab merge request 123
+rh review --fail-on major      # exit 6 when it has a Major or Critical finding, for a check that blocks a merge
 rh review '!123'               # the same; '#42' or PR#42 means --pr 42 (quote them in a shell)
 rh follow --source origin --branch my-branch   # review every new push
 rh feedback <fingerprint> decline --reason "by design"
@@ -191,7 +192,7 @@ questions, so run `rh setup` in a terminal.
 | `rh --version` | Print the version and the folder it runs from |
 | `rh page` | Write a page showing every option and the recent runs; prints the changed options, the last few runs and, last, the path |
 
-Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused (a scope of more than `max_scope_files` files, unless `--force`) or git error, 3 an engine has no passing canary or another review is already running (`--wait` waits for it instead), 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again).
+Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused (a scope of more than `max_scope_files` files, unless `--force`) or git error, 3 an engine has no passing canary or another review is already running (`--wait` waits for it instead), 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again), 6 `--fail-on` found a finding that blocks.
 
 A failed call does not count when another engine or a retry answered in its
 place. When a complete review still exits 1, the last lines it prints name the
@@ -200,6 +201,18 @@ steps whose calls failed.
 When the range was already reviewed with the same scope, `rh review` runs
 nothing, says when that review ran, and exits 0; the last line it prints is
 the saved report's path. `--again` runs a new review.
+
+`rh review --fail-on critical|major|minor` exits 6 when the review has a
+finding of that severity or higher, and names each one, so a pull request
+check can block a merge. It counts every finding the report has, also the ones
+scout mode hides, but no pre-existing ones and none you declined. After a
+review of only the newest commits it also counts the findings that earlier
+reviews of the branch raised and that are neither fixed nor declined, also the
+ones you accepted. A finding is fixed when its line is gone from the file, or
+when you say so with `rh feedback <fp> fixed`. It works on a range that was
+already reviewed too, so after a verdict, run it again. A report that cannot be
+read, also an earlier one, gives 1. 6 wins over 1; the other exit codes stay as
+they are, so a check passes only on 0.
 
 ## Configuration
 
