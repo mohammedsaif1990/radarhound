@@ -70,23 +70,31 @@ class KeysTest(unittest.TestCase):
             self.assertEqual(termios.tcgetattr(handle)[3] & line_mode, 0)
             for data, name in ((b"\x1b\x5bA", "up"), (b"\x1bOB", "down"),
                                (b"\x1b", "\x1b"), (b"2", "2"),
-                               (b"\n", "enter")):
+                               (b"\x1b\x5b1;2A", "\x1b\x5b1;2A"),
+                               (b"\x1b\x5b12~", "\x1b\x5b12~"),
+                               (b"\n", "enter"), (b"\r", "enter"),
+                               (b"\x04", "enter")):
                 os.write(master, data)
                 self.assertEqual(read(), name)
+            with mock.patch.object(chooser.os, "read", return_value=b""):
+                self.assertEqual(read(), "enter")
         self.assertEqual(termios.tcgetattr(handle)[3] & line_mode, line_mode)
 
     def test_no_keys_without_a_terminal_that_can_do_it(self):
         stream = mock.Mock()
         with mock.patch.object(chooser.banner, "_enable_windows_vt",
-                               return_value=True):
-            with mock.patch.dict(os.environ, {"TERM": "dumb"}):
-                self.assertIsNone(chooser.keys(stream))
-            with mock.patch.dict(os.environ, {"TERM": "x", "COLUMNS": "40"}):
-                self.assertIsNone(chooser.keys(stream))
+                               return_value=True) as escapes:
+            for term, columns in (("dumb", "80"), ("x", "40")):
+                with mock.patch.dict(os.environ, {"TERM": term,
+                                                  "COLUMNS": columns}):
+                    self.assertIsNone(chooser.keys(stream))
+            # Both answers came before the terminal itself was asked.
+            escapes.assert_not_called()
             with mock.patch.dict(os.environ, {"TERM": "x", "COLUMNS": "80"}), \
                     open(os.devnull, encoding="utf-8") as nothing, \
                     mock.patch.object(chooser.sys, "stdin", nothing):
                 self.assertIsNone(chooser.keys(stream))
+            escapes.assert_called_once_with(stream)
 
 
 class SetupChooserTest(unittest.TestCase):
@@ -106,6 +114,7 @@ class SetupChooserTest(unittest.TestCase):
         self.assertNotIn("Arrow keys", text)
 
     def test_an_interactive_setup_reads_keys_from_its_terminal(self):
+        # The first step fails, so setup writes nothing here.
         out = io.StringIO()
         keys = mock.Mock(return_value=contextlib.nullcontext(
             _reader("3", "enter")))

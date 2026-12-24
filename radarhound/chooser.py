@@ -35,9 +35,14 @@ def _posix_keys(handle):
     def read():
         data = os.read(handle, 1)
         if data == b"\x1b":
-            # An arrow key sends three bytes at once, the Esc key one.
-            while len(data) < 3 and select.select([handle], [], [], 0.05)[0]:
-                data += os.read(handle, 1)
+            # The Esc key sends one byte. Other keys send more at once, up to
+            # a letter or a tilde; read them all, or a digit is left over.
+            while ((len(data) < 3 or not 64 <= data[-1] < 127)
+                   and select.select([handle], [], [], 0.05)[0]):
+                more = os.read(handle, 1)
+                if not more:
+                    break
+                data += more
         return _POSIX.get(data, data.decode("ascii", "replace"))
 
     before = termios.tcgetattr(handle)
