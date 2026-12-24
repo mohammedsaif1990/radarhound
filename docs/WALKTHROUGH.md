@@ -29,7 +29,7 @@ in order, one line each:
 | Target branch | `setup.py` | Reads the default branch from git and writes it to `target_branch` |
 | Canary | `canary.py` | Builds a throw-away repo and checks that each default engine can find a function, cannot write a file and cannot run a shell command. Writes `canary.json` |
 | Profile | `project.py`, `profile_prefix.md` | One model call that writes a short profile of the project |
-| Agent | `setup.py`, `slash.py` | Installs the `radarhound` skill for your agent, and slash commands for Claude Code |
+| Agent | `setup.py`, `slash.py`, `slashagents.py` | Installs the `radarhound` skill and the `rh-*` commands for your agent |
 
 Each step also exists on its own: `rh init`, `rh canary`, `rh init --refresh`
 and `rh slash install`.
@@ -145,3 +145,5 @@ one by hand.
 2. Tell Claude which findings to fix and which to decline. It records each
    verdict with `rh feedback`.
 3. `/rh-review --scope latest` reviews only the fix.
+
+The same commands work in OpenCode (`/rh-review`) and in Codex (`$rh-review`).

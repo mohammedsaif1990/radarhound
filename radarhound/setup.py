@@ -169,7 +169,7 @@ def write_skill(root, folder, max_minutes=30):
     if target.exists():
         try:
             existing = target.read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             existing = ""
         if SKILL_MARKER not in existing:
             return target, False
@@ -184,6 +184,7 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     from . import config as config_mod
     from . import gitutil
     from . import project as project_mod
+    from . import slashagents
 
     stream = stream or sys.stdout
     banner.show(stream)
@@ -210,6 +211,8 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     local = [".radarhound/"]
     if agent == "claude-code":
         local.append(".claude/commands/rh-*.md")
+    elif agent in slashagents.IGNORED:
+        local.append(slashagents.IGNORED[agent])
     added = exclude_paths(root, local)
     if added is None:
         out.skip("Cannot use .git/info/exclude; .gitignore keeps the reviews "
@@ -321,6 +324,16 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
                    % len(summary["written"]))
             for name in summary["skipped"]:
                 out.skip("Left your own %s untouched" % name)
+        elif key in slashagents.DIRS:
+            with _captured():
+                summary = slashagents.install(
+                    root, Path(root) / slashagents.DIRS[key], key)
+            out.ok("Commands: %d in %s (%s, %s, ...)"
+                   % (len(summary["written"]), slashagents.DIRS[key],
+                      slashagents.call(key, "review"),
+                      slashagents.call(key, "status")))
+            for name in summary["skipped"]:
+                out.skip("Left your own %s untouched" % name)
         for folder in folders:
             path, written = write_skill(root, folder, max_minutes)
             rel = path.relative_to(root).as_posix()
@@ -342,7 +355,8 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     if agent == "claude-code":
         out.line("  2. In Claude Code, say \"review my branch\", or type /rh-review.")
     elif agent in ("codex", "opencode"):
-        out.line("  2. In %s, say \"review my branch with radarhound\"." % label)
+        out.line("  2. In %s, say \"review my branch with radarhound\", or type %s."
+                 % (label, slashagents.call(agent, "review")))
     else:
         out.line("  2. Run: rh review")
     out.line("  3. Record your verdicts with rh feedback; Radarhound learns from them.")

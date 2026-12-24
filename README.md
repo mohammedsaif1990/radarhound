@@ -106,14 +106,15 @@ rh setup
 It asks which coding agent you work in (Claude Code, Codex or OpenCode), then
 in one go: creates `.radarhound/`, finds your target branch, keeps the state
 folder out of git, checks that the review engines can read but cannot write or
-run a shell, profiles the project, and installs a skill (plus slash commands
-for Claude Code). Re-running it is safe.
+run a shell, profiles the project, and installs a skill and the `rh-*`
+commands. Re-running it is safe.
 
 Then commit your work on a branch and run `rh review`, or in your agent say
 "review my branch". The review is written to `.radarhound/reviews/`.
 
 The single steps are still there for scripts: `rh init`, `rh canary`,
-`rh init --refresh`, `rh slash install` (into `.claude/commands`), and
+`rh init --refresh`, `rh slash install` (into `.claude/commands`; `--agent
+codex` or `--agent opencode` for another agent), and
 `rh setup --yes --agent claude-code` asks nothing.
 
 [docs/WALKTHROUGH.md](https://github.com/mohammedsaif1990/radarhound/blob/main/docs/WALKTHROUGH.md) follows one change through a full
@@ -159,6 +160,10 @@ For Claude Code it also installs slash commands into the project's
 `.claude/commands`. Each command file names one repository, so a shared folder
 such as `~/.claude/commands` can serve only one project.
 
+Codex and OpenCode get the same commands. In OpenCode type `/rh-review`
+(`.opencode/commands`). In Codex they are skills, so type `$rh-review`
+(`.agents/skills`); Codex does not start them by itself.
+
 In a Claude Code session:
 
 1. `/rh-review` runs the review in the background, reads the report and lists
@@ -188,6 +193,7 @@ questions, so run `rh setup` in a terminal.
 | `rh stats` | Report reviews, findings, time and money |
 | `rh config` | Show, get or set a config value |
 | `rh slash install` | Install `/rh-*` slash commands for Claude Code in this repo's `.claude/commands` (`--dir <dir>` for another folder) |
+| `rh slash install --agent codex` | The same commands for Codex, in `.agents/skills`; `--agent opencode` writes them to `.opencode/commands` |
 | `rh slash install --user` | Install them once for every project: each runs in the repo it is typed in |
 | `rh --version` | Print the version and the folder it runs from |
 | `rh page` | Write a page showing every option and the recent runs; prints the changed options, the last few runs and, last, the path |

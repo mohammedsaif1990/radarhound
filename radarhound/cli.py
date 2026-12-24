@@ -275,18 +275,25 @@ def build_parser():
     config_set.add_argument("key", help="config key")
     config_set.add_argument("value", help="new value")
 
-    slash = sub.add_parser("slash", help="manage Claude Code slash commands")
+    slash = sub.add_parser(
+        "slash", help="manage the commands for Claude Code, Codex and OpenCode")
     slash_sub = slash.add_subparsers(dest="slash_cmd", required=True)
     slash_install = slash_sub.add_parser(
         "install", help="install slash command files")
+    slash_install.add_argument(
+        "--agent", choices=["claude-code", "codex", "opencode"],
+        default="claude-code",
+        help="the coding agent to write them for (default claude-code)")
     slash_place = slash_install.add_mutually_exclusive_group()
     slash_place.add_argument("--dir", default=None,
                              help="directory for command files (default: "
-                                  "this repository's .claude/commands)")
+                                  "this repository's .claude/commands, "
+                                  ".agents/skills for codex, "
+                                  ".opencode/commands for opencode)")
     slash_place.add_argument("--user", action="store_true",
                              help="install in ~/.claude/commands for every "
                                   "project: each command runs in the repo "
-                                  "it is typed in")
+                                  "it is typed in (claude-code only)")
     slash_install.add_argument("--prefix", default="rh",
                                help="filename prefix (default rh)")
 
@@ -1153,21 +1160,39 @@ def _print_covered(item, verb, summary):
 
 
 def _main_slash(args):
+    import re
     from pathlib import Path
 
     from . import slash as slash_mod
+    from . import slashagents
 
     root = _config_root()
     if getattr(args, "slash_cmd", None) == "install":
         try:
             user = bool(getattr(args, "user", False))
             given = getattr(args, "dir", None)
+            prefix = getattr(args, "prefix", "rh") or "rh"
+            if not re.fullmatch(r"\w[\w.-]*", prefix):
+                print("radarhound: --prefix takes letters, digits, '.', '_' "
+                      "and '-'", file=sys.stderr)
+                return 2
+            agent = getattr(args, "agent", "claude-code")
+            folder = Path(root) / slashagents.DIRS.get(agent,
+                                                       ".claude/commands")
             if given is not None and not str(given).strip():
                 print("radarhound: --dir needs a folder; leave it out to "
-                      "install into %s"
-                      % (Path(root) / ".claude" / "commands"),
-                      file=sys.stderr)
+                      "install into %s" % folder, file=sys.stderr)
                 return 2
+            if agent in slashagents.DIRS:
+                if user:
+                    print("radarhound: --user is for Claude Code; for "
+                          "another agent name its folder with --dir",
+                          file=sys.stderr)
+                    return 2
+                slashagents.install(
+                    root, folder if given is None else Path(given), agent,
+                    prefix=prefix)
+                return 0
             if user:
                 out_dir = slash_mod.user_commands_dir()
             elif given is not None:
@@ -1175,10 +1200,10 @@ def _main_slash(args):
             else:
                 # #136: no flag means this repository's own commands
                 # folder, where setup and a refresh write them too.
-                out_dir = Path(root) / ".claude" / "commands"
+                out_dir = folder
             slash_mod.install(
                 root, out_dir,
-                prefix=getattr(args, "prefix", "rh") or "rh",
+                prefix=prefix,
                 user=True if user else None,
             )
         except SystemExit as exc:

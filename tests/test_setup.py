@@ -239,6 +239,33 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue((self.root / ".opencode" / "skills" / "radarhound" / "SKILL.md").is_file())
 
+    def test_codex_and_opencode_get_their_own_commands(self):
+        # #13: only Claude Code had the shortcuts.
+        exclude = self.root / ".git" / "info" / "exclude"
+        for agent, typed, first, pattern in (
+                ("codex", "$rh-review", ".agents/skills/rh-review/SKILL.md",
+                 ".agents/skills/rh-*/"),
+                ("opencode", "/rh-review", ".opencode/commands/rh-review.md",
+                 ".opencode/commands/rh-*.md")):
+            with self.subTest(agent=agent):
+                code, out = self._run(agent=agent, yes=True, canary=False)
+                self.assertEqual(code, 0, out)
+                self.assertTrue((self.root / first).is_file())
+                self.assertIn(pattern,
+                              exclude.read_text(encoding="utf-8").splitlines())
+                self.assertIn("Commands: 9 in", out)
+                self.assertIn("or type %s." % typed, out)
+
+    def test_setup_keeps_a_codex_command_the_user_wrote(self):
+        own = self.root / ".agents" / "skills" / "rh-mode" / "SKILL.md"
+        own.parent.mkdir(parents=True)
+        own.write_text("my own skill\n", encoding="utf-8")
+        code, out = self._run(agent="codex", yes=True, canary=False)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(own.read_text(encoding="utf-8"), "my own skill\n")
+        self.assertIn("Commands: 8 in", out)
+        self.assertIn("Left your own rh-mode untouched", out)
+
     def test_rerun_is_safe_and_keeps_a_skill_the_user_wrote(self):
         own = self.root / ".claude" / "skills" / "radarhound" / "SKILL.md"
         own.parent.mkdir(parents=True)
@@ -250,6 +277,14 @@ class SetupTest(unittest.TestCase):
         self.assertIn("untouched", out)
         exclude = (self.root / ".git" / "info" / "exclude").read_text(encoding="utf-8")
         self.assertEqual(exclude.count(".radarhound/"), 1)
+
+    def test_a_skill_that_is_not_utf8_stays(self):
+        own = self.root / ".claude" / "skills" / "radarhound" / "SKILL.md"
+        own.parent.mkdir(parents=True)
+        own.write_bytes(b"my own \xff skill\n")
+        self.assertEqual(setup_mod.write_skill(self.root, ".claude/skills"),
+                         (own, False))
+        self.assertEqual(own.read_bytes(), b"my own \xff skill\n")
 
     def test_chooser_takes_a_number_and_defaults_to_the_first_found(self):
         out = setup_mod._Out(_Stream(), False, False)
