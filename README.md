@@ -103,7 +103,8 @@ In your project:
 rh setup
 ```
 
-It asks which coding agent you work in (Claude Code, Codex or OpenCode), then
+It asks which coding agent you work in (Claude Code, Codex or OpenCode; choose
+with the arrow keys or type a number), then
 in one go: creates `.radarhound/`, finds your target branch, keeps the state
 folder out of git, checks that the review engines can read but cannot write or
 run a shell, profiles the project, and installs a skill and the `rh-*`
