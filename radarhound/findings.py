@@ -1928,10 +1928,23 @@ NEAR_LINES = 20
 EARLIER_LIMIT = 5
 
 
+def _line_today(old, lines):
+    """The number of the line that the record ``old`` is about in
+    ``lines``, the file as it is now: code above it may have moved it
+    (#47). The stored number when that line is gone or stands there more
+    than once."""
+    text = old.get("anchor_text")
+    if text and lines.count(text) == 1:
+        return lines.index(text) + 1
+    return int(old.get("line_start", 0))
+
+
 def nearby_earlier(store, file_path, line_start, earlier_reviews,
-                   exclude_fp=None):
-    """Records of ``file_path`` within NEAR_LINES of ``line_start`` that
-    an earlier review in ``earlier_reviews`` saw, nearest first:
+                   snapshot_dir, exclude_fp=None):
+    """Records of ``file_path`` within NEAR_LINES of ``line_start``, by
+    their stored line or by where that line stands in the snapshot, that
+    an earlier review in ``earlier_reviews`` saw, nearest first, each with
+    the line number of today:
     ``[(fp, record, review), ...]``, where ``review`` is the latest of
     those earlier reviews in the record's history (not ``last_review``,
     which a review of another branch may have set). [] without earlier
@@ -1944,6 +1957,7 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
         earlier = None
     if not earlier:
         return []
+    lines = snapshot_lines(snapshot_dir, file_path)
     out = []
     for old_fp, old in (store or {}).items():
         try:
@@ -1951,11 +1965,9 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
                 continue
             if str(old.get("file", "")) != str(file_path):
                 continue
-            try:
-                old_line = int(old.get("line_start", 0))
-            except (TypeError, ValueError):
-                continue
-            distance = abs(old_line - int(line_start or 0))
+            today = _line_today(old, lines)
+            distance = min(abs(number - int(line_start or 0)) for number
+                           in (int(old.get("line_start", 0)), today))
             if distance > NEAR_LINES:
                 continue
             matched = [item.get("review")
@@ -1966,7 +1978,8 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
                 continue
         except Exception:
             continue
-        out.append((distance, old_fp, old, matched[-1]))
+        out.append((distance, old_fp, dict(old, line_start=today),
+                    matched[-1]))
     out.sort(key=lambda item: (item[0], item[1]))
     return [(old_fp, old, review)
             for _distance, old_fp, old, review in out]
@@ -1996,7 +2009,8 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
             own_fp = fingerprint(
                 file_path, finding.get("title", ""), anchor_text)
             near = nearby_earlier(store, file_path, line_start,
-                                  earlier_reviews, exclude_fp=own_fp)
+                                  earlier_reviews, snapshot_dir,
+                                  exclude_fp=own_fp)
             settled = [item for item in near
                          if item[1].get("status") in ("fixed", "declined")]
             others = [item for item in near if item not in settled]
@@ -2014,7 +2028,7 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
 
 
 def _earlier_links(store, relation, file_path, line_start,
-                   earlier_reviews, fp):
+                   earlier_reviews, snapshot_dir, fp):
     """``(reverses, repeats, undoes)``: the earlier findings that the
     verifier's ``relation`` links to the finding ``fp``, and whether its
     ask undoes one that was not declined (#285)."""
@@ -2024,7 +2038,8 @@ def _earlier_links(store, relation, file_path, line_start,
     if not isinstance(relation, dict) or not relation:
         return reverses, repeats, undoes
     for old_fp, old, old_review in nearby_earlier(
-            store, file_path, line_start, earlier_reviews, exclude_fp=fp):
+            store, file_path, line_start, earlier_reviews, snapshot_dir,
+            exclude_fp=fp):
         kind = relation.get(old_fp)
         entry = {
             "fp": old_fp,
@@ -2090,7 +2105,7 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         # stays out of the report and the store.
         _reverses, _repeats, _undoes = _earlier_links(
             before, finding.pop("earlier_relation", None), file_path,
-            line_start, earlier_reviews, fp)
+            line_start, earlier_reviews, snapshot_dir, fp)
         finding.pop("earlier", None)
         if _undoes and finding.get("call") == "fix now":
             finding["call"] = "your choice"

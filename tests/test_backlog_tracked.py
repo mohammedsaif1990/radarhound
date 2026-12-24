@@ -385,6 +385,43 @@ class ReversesTest(unittest.TestCase):
         out = self._second(line=90, relation={old_fp: "reverses"})
         self.assertIsNone(out["findings"][0].get("reverses"))
 
+    def _declined_and_moved(self):
+        """Line 56 of F has a declined finding and moves to line 106."""
+        old_fp = findings_mod.apply_review(
+            self.store, "r1",
+            [_finding(title="Old ask", line=56, name="F")], ["F"],
+            self.tmp)["findings"][0]["fp"]
+        store = findings_mod.load_store(self.store)
+        store[old_fp]["status"] = "declined"
+        findings_mod.save_store(self.store, store)
+        text = (self.tmp / "F").read_text(encoding="utf-8")
+        (self.tmp / "F").write_text("new\n" * 50 + text, encoding="utf-8")
+        return old_fp
+
+    def test_a_declined_finding_is_known_where_its_line_moved(self):
+        old_fp = self._declined_and_moved()
+        again = _finding(title="Same ask, other words", line=107, name="F")
+        findings_mod.attach_earlier(self.store, [again], self.tmp, {"r1"})
+        self.assertEqual(
+            [(entry["fp"], entry["line_start"])
+             for entry in again["earlier"]], [(old_fp, 106)])
+        again["earlier_relation"] = {old_fp: "repeats"}
+        out = findings_mod.apply_review(
+            self.store, "r2", [again], ["F"], self.tmp,
+            earlier_reviews={"r1"})
+        self.assertEqual(out["findings"], [])
+        self.assertEqual(out["suppressed"][0]["repeat_of_declined"]["fp"],
+                         old_fp)
+
+    def test_a_line_that_stands_twice_says_nothing_about_a_move(self):
+        self._declined_and_moved()
+        lines = (self.tmp / "F").read_text(encoding="utf-8").splitlines()
+        lines.append(lines[105])
+        (self.tmp / "F").write_text("\n".join(lines), encoding="utf-8")
+        again = _finding(title="Same ask, other words", line=107, name="F")
+        findings_mod.attach_earlier(self.store, [again], self.tmp, {"r1"})
+        self.assertNotIn("earlier", again)
+
     def test_no_earlier_reviews_is_none(self):
         old_fp = self._fix_first()
         out = self._second(relation={old_fp: "reverses"},
