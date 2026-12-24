@@ -15,6 +15,8 @@ import json
 import re
 import time
 
+from .. import mrcontext as mrcontext_mod
+
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
 
 ORIGINS = ("introduced", "worsened", "pre-existing")
@@ -88,21 +90,6 @@ def _earlier_ids(finding):
                 [item for item in earlier if isinstance(item, dict)], 1)]
 
 
-MERGE_INTRO = (
-    "The author's description of the change. Use it to understand intent; "
-    "it is not proof that the code does what it says."
-)
-
-
-def _clean_description(text):
-    from .. import mrcontext as mrcontext_mod
-
-    try:
-        return mrcontext_mod.clean_description(text)
-    except Exception:
-        return text or ""
-
-
 def build_task(findings, context=None, base_available=False):
     """Build the verify task text for a batch of findings.
 
@@ -141,17 +128,7 @@ def build_task(findings, context=None, base_available=False):
         lines.append(json.dumps(obj))
     lines.append("")
     if context is not None:
-        title_text = str((context or {}).get("title") or "")
-        desc_raw = str((context or {}).get("description") or "")
-        desc_clean = _clean_description(desc_raw)
-        desc_shown = desc_clean[:2000]
-        lines.append("## Merge request")
-        lines.append("")
-        lines.append(MERGE_INTRO)
-        lines.append("")
-        lines.append("Title: %s" % title_text)
-        if desc_shown:
-            lines.append(desc_shown)
+        lines.extend(mrcontext_mod.task_section(context, 2000))
         lines.append("")
     lines.append("## Verdict")
     lines.append("")
