@@ -158,9 +158,14 @@ day the fact was recorded; when it no longer holds, replace it:
   nobody has resolved, whoever wrote them (a colleague or another review bot),
   and checks each one against the code of the request as it is now. It prints
   for each thread whether it holds, does not hold or is not settled, with the
-  reason and the link. It answers and resolves nothing. Threads and replies of
-  people who do not belong to the repository are left out; `--all` takes them
-  too. `rh threads --mr N` does the same for a GitLab merge request.
+  reason and the link. Threads and replies of people who do not belong to the
+  repository are left out; `--all` takes them too. `rh threads --mr N` does the
+  same for a GitLab merge request.
+- `rh threads --pr N --answer` also replies, as you, in each thread that does
+  not hold, with the reason and the commit it was checked against. A thread
+  that a bot began is then resolved; a thread of a person stays open for them.
+  Fix what holds, push, and run it again: a thread that your fix settled gets
+  its answer then.
 - `rh page` writes an HTML page of every option and the recent runs.
 
 ## The same cycle from Claude Code

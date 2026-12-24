@@ -2,8 +2,9 @@
 
 ``rh threads --pr N`` (GitHub) or ``--mr N`` (GitLab) takes what people and
 review bots still ask for there, gives each thread to the verify step like
-a finding, and prints which of them hold in the code of today. It writes
-nothing to the request and changes no stored finding.
+a finding, and prints which of them hold in the code of today. It changes no
+stored finding, and it writes to the request only with ``--answer``: a reply
+in each thread that does not hold.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import time
 
 MAX_CHARS = 6000  # of one thread, in the verify task
 MAX_PAGES = 20
+MARKER = "<!-- radarhound thread -->"  # in each reply of this command
 
 NOTE = (
     "These are open review comments on this change, by people and by other "
@@ -39,6 +41,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
+          id
           isResolved
           isOutdated
           path
@@ -49,6 +52,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
               url
               body
               authorAssociation
+              viewerDidAuthor
               author { __typename login }
             }
           }
@@ -60,10 +64,25 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 """
 
 
-def github_threads(client, repo, number):
+_REPLY = """
+mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(
+    input: {pullRequestReviewThreadId: $thread, body: $body}
+  ) { comment { url } }
+}
+"""
+_RESOLVE = """
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}
+"""
+
+
+def github_threads(client, repo, number, bots=()):
     """The open threads of a pull request, in the shape of this module: a
-    dict with ``file``, ``line``, ``outdated`` and ``said``, the comments
-    with ``by``, ``known`` (belongs to the repository), ``url``, ``body``."""
+    dict with ``id``, ``file``, ``line``, ``outdated`` and ``said``, the
+    comments with ``by``, ``bot``, ``known`` (belongs to the repository),
+    ``own`` (a reply of this command, by the same user), ``url``, ``body``."""
     from .github import _INSIDERS, GhError
 
     owner, _slash, name = repo.partition("/")
@@ -83,14 +102,18 @@ def github_threads(client, repo, number):
             said = []
             for item in thread["comments"]["nodes"]:
                 author = item.get("author") or {}
+                bot = author.get("__typename") == "Bot"
                 said.append({
                     "by": author.get("login") or "ghost",
+                    "bot": bot or author.get("login") in bots,
                     "known": (item.get("authorAssociation") in _INSIDERS
-                              or author.get("__typename") == "Bot"),
+                              or bot),
+                    "own": (bool(item.get("viewerDidAuthor"))
+                            and MARKER in str(item.get("body"))),
                     "url": item.get("url"), "body": item.get("body")})
             if said and not thread["isResolved"]:
                 found.append({
-                    "file": thread["path"], "said": said,
+                    "id": thread["id"], "file": thread["path"], "said": said,
                     "line": thread.get("line") or thread.get("originalLine"),
                     "outdated": bool(thread.get("isOutdated"))})
         if not page["pageInfo"]["hasNextPage"]:
@@ -115,8 +138,17 @@ def gitlab_threads(client, project, number, web_url, everyone=False,
         item.get("id") for item in gitlab._paged(
             client, base + "members/all"))
 
+    me = None
+    if any(MARKER in str(item.get("body"))
+           for talk in talks for item in talk.get("notes") or []):
+        me = (client.api("user") or {}).get("id")
+
     def known(author):
         return author.get("id") in members or author.get("username") in bots
+
+    def own(item):
+        return (me is not None and MARKER in str(item.get("body"))
+                and (item.get("author") or {}).get("id") == me)
 
     found = []
     for talk in talks:
@@ -127,14 +159,17 @@ def gitlab_threads(client, project, number, web_url, everyone=False,
             continue
         at = first.get("position") or {}
         found.append({
-            "file": at.get("new_path"),
+            "id": talk.get("id"), "file": at.get("new_path"),
             # A removed line has only its number in the old file.
             "line": at.get("new_line"),
             "outdated": any(item.get("system")
                             and gitlab._is_changed_line_note(item)
                             for item in notes),
             "said": [{"by": (item.get("author") or {}).get("username"),
+                      "bot": ((item.get("author") or {}).get("username")
+                              in bots),
                       "known": known(item.get("author") or {}),
+                      "own": own(item),
                       "url": "%s#note_%s" % (web_url, item.get("id")),
                       "body": item.get("body")} for item in said]})
     return found
@@ -168,7 +203,8 @@ def _finding(thread, number, everyone):
     """The thread in the shape that the verify step reads."""
     line = thread["line"]
     said = ["%s: %s" % (item["by"], _words(item["body"]))
-            for item in thread["said"] if everyone or item["known"]]
+            for item in thread["said"]
+            if not item["own"] and (everyone or item["known"])]
     body = "\n\n".join(said)
     if len(body) > MAX_CHARS:
         # The claim is at the start, and what became of it at the end.
@@ -181,8 +217,48 @@ def _finding(thread, number, everyone):
             "body": body, "trigger": "", "evidence": []}
 
 
-def render(name, head, threads, findings, column):
-    """The verdict on each thread, with its reason and its address."""
+def _reply(head, why):
+    """The text of an answer. The reason stands on one line behind other
+    words, so GitLab finds no command at the start of a line."""
+    from .github import _no_mentions
+    from .output import _one_line
+
+    return ("%s\nChecked against the code at `%s`: this does not hold. %s\n\n"
+            "<sub>[Radarhound](https://github.com/mohammedsaif1990/radarhound)"
+            "</sub>" % (MARKER, head[:10], _no_mentions(_one_line(why))))
+
+
+def _answer(write, threads, answers, head):
+    """Reply in each thread that does not hold, unless the last word there is
+    a reply of this command already, and resolve it when a bot began it; a
+    person closes their own thread. ``{number: what was done}``."""
+    from .github import GhError
+    from .gitlab import GlabError
+
+    done = {}
+    for at, thread in enumerate(threads):
+        verdict, why = answers[at]
+        if verdict != "REFUTED" or not why:
+            continue
+        done[at] = "not answered"
+        try:
+            if thread["said"][-1]["own"]:
+                done[at] = "answered before"
+            else:
+                write(thread["id"], _reply(head, why))
+                done[at] = "answered"
+            if thread["said"][0]["bot"]:
+                write(thread["id"])
+                done[at] += " and resolved"
+        except (GhError, GlabError) as exc:
+            done[at] += (", not resolved: %s" if done[at] != "not answered"
+                         else ": %s") % exc
+    return done
+
+
+def render(name, head, threads, findings, column, done=None):
+    """The verdict on each thread, with its reason and its address, and what
+    ``done`` says about its answer."""
     from .output import _one_line
 
     answers = column["answers"]
@@ -206,6 +282,8 @@ def render(name, head, threads, findings, column):
                   "   %s" % (_one_line(why or calls.get(at))
                              or "no reason given"),
                   "   %s" % first["url"]]
+        if done and at in done:
+            lines.append("   %s" % _one_line(done[at]))
     if column["failed"]:
         lines.append("%d of %d calls failed; a thread without an answer "
                      "counts as not settled."
@@ -217,19 +295,30 @@ def render(name, head, threads, findings, column):
 
 
 def _read_github(root, cfg, number, client):
-    """``(threads, base commit, head commit, title)`` of a pull request."""
+    """``(threads, base commit, head commit, title, write)`` of a pull
+    request. ``write(thread id, text)`` replies in a thread, and without a
+    text it resolves the thread."""
     from . import github
 
     client = client or github.GhClient()
     repo = github.repo_or_exit(root, cfg)
-    threads = github_threads(client, repo, number)
+    threads = github_threads(client, repo, number, cfg.review_bot_users)
     base, head, _key, title, _text = github.resolve_pr(
         root, client, repo, number)
-    return threads, base, head, title
+
+    def write(thread, body=None):
+        values = {"thread": thread}
+        if body is not None:
+            values["body"] = body
+        client.api("graphql", method="POST", fields={
+            "query": _RESOLVE if body is None else _REPLY,
+            "variables": values})
+
+    return threads, base, head, title, write
 
 
 def _read_gitlab(root, cfg, number, client, everyone):
-    """``(threads, base commit, head commit, title)`` of a merge request."""
+    """The same for a merge request."""
     from . import gitlab
     from . import review as review_mod
 
@@ -241,14 +330,24 @@ def _read_gitlab(root, cfg, number, client, everyone):
                              cfg.review_bot_users)
     gitlab.ensure_mr_commits(root, project, number, base, head,
                              target_branch=data.get("target_branch") or "")
-    return threads, base, head, data.get("title") or ""
+
+    def write(thread, body=None):
+        path = "projects/%s/merge_requests/%d/discussions/%s" % (
+            gitlab.encode_project(project), number, thread)
+        if body is None:
+            client.api(path, method="PUT", fields={"resolved": True})
+        else:
+            client.api(path + "/notes", method="POST", fields={"body": body})
+
+    return threads, base, head, data.get("title") or "", write
 
 
 def run(root, cfg, number, gitlab=False, everyone=False, client=None,
-        engines=None):
-    """Check the open threads of one request and print the result. Exit code
-    0, 1 when a thread got no answer, 2 on an error of the host or of git;
-    an engine without a passing canary exits 3."""
+        engines=None, answer=False):
+    """Check the open threads of one request and print the result; with
+    ``answer``, reply in those that do not hold. Exit code 0, 1 when a
+    thread got no verdict or a reply failed, 2 on an error of the host or of
+    git; an engine without a passing canary exits 3."""
     from . import canary as canary_mod
     from . import compare as compare_mod
     from . import gitutil
@@ -264,10 +363,11 @@ def run(root, cfg, number, gitlab=False, everyone=False, client=None,
     listed = None
     try:
         if gitlab:
-            found, base, head, title = _read_gitlab(root, cfg, number, client,
-                                                    everyone)
+            found, base, head, title, write = _read_gitlab(
+                root, cfg, number, client, everyone)
         else:
-            found, base, head, title = _read_github(root, cfg, number, client)
+            found, base, head, title, write = _read_github(
+                root, cfg, number, client)
         threads = [item for item in found if item["file"]]
         if len(threads) < len(found):
             print("%d of %d open threads left out: they are on no file"
@@ -304,5 +404,7 @@ def run(root, cfg, number, gitlab=False, everyone=False, client=None,
     finally:
         if listed is not None:
             running_mod.unregister(listed)
-    print(render(name, head, mine, findings, column))
-    return 1 if column["failed"] or column["stopped"] else 0
+    done = _answer(write, mine, column["answers"], head) if answer else {}
+    print(render(name, head, mine, findings, column, done))
+    return 1 if (column["failed"] or column["stopped"]
+                 or any("not " in text for text in done.values())) else 0
