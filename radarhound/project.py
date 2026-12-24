@@ -212,6 +212,15 @@ def _discover_overrides(scan_result, suggestions, defaults):
     return overrides, from_profile_keys
 
 
+def _ignored(root, path):
+    """True when git ignores the path already, by any of its ignore files."""
+    try:
+        gitutil.run(["check-ignore", "-q", "--", path], cwd=root)
+    except gitutil.GitError:
+        return False
+    return True
+
+
 def init(cwd=None, no_engine=False, refresh=False):
     """Create ``.radarhound/`` in the enclosing git repo. Exit code 0.
 
@@ -566,7 +575,8 @@ def init(cwd=None, no_engine=False, refresh=False):
     else:
         existing = []
     have = set(line.strip() for line in existing)
-    missing = [line for line in needed if line not in have]
+    missing = [line for line in needed
+               if line not in have and not _ignored(root, line)]
     if missing:
         with open(gitignore, "a", encoding="utf-8") as handle:
             if existing and not gitignore.read_text(encoding="utf-8").endswith("\n"):

@@ -139,6 +139,19 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Engine check skipped", out)
         self.assertIn("rh-review", out)
 
+    def test_a_tracked_gitignore_stays_as_it_is(self):
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.root)] + list(args),
+                                  check=True, capture_output=True).stdout
+
+        (self.root / ".gitignore").write_bytes(b"build/\n")
+        git("add", ".gitignore")
+        for _ in range(2):
+            code, out = self._run(agent="none", yes=True, canary=False)
+            self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / ".gitignore").read_bytes(), b"build/\n")
+        self.assertEqual(git("ls-files", "--others", "--exclude-standard"), b"")
+
     def test_a_config_that_cannot_be_written_is_named(self):
         # The branch name comes from the repository: it is not put into a
         # command to paste.

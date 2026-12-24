@@ -207,7 +207,18 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     label = dict((key, lab) for key, lab, _p, _d in AGENTS).get(agent, "None")
     out.heading("Setting up Radarhound for %s" % label)
 
-    # 1. The state folder and config.
+    # 1. Keep machine-local files out of git, before init looks whether
+    # .gitignore needs a line for them.
+    local = [".radarhound/"]
+    if agent == "claude-code":
+        local.append(".claude/commands/rh-*.md")
+    added = exclude_paths(root, local)
+    if added:
+        out.ok("Kept out of git (in .git/info/exclude): %s" % ", ".join(added))
+    else:
+        out.ok("State folder already kept out of git")
+
+    # 2. The state folder and config.
     with _captured() as log:
         code = project_mod.init(cwd=str(root), no_engine=True)
     if code != 0:
@@ -216,7 +227,7 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
         return code
     out.ok("Created .radarhound/ with a commented config.toml")
 
-    # 2. The target branch.
+    # 3. The target branch.
     cfg = config_mod.load(root)
     branch = default_branch(root)
     if branch and branch != cfg.target_branch:
@@ -234,16 +245,6 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     else:
         out.skip("No main or master branch found; set target_branch with "
                  "rh config set target_branch <branch>")
-
-    # 3. Keep machine-local files out of git.
-    local = [".radarhound/"]
-    if agent == "claude-code":
-        local.append(".claude/commands/rh-*.md")
-    added = exclude_paths(root, local)
-    if added:
-        out.ok("Kept out of git (in .git/info/exclude): %s" % ", ".join(added))
-    else:
-        out.ok("State folder already kept out of git")
 
     # 4. The canary, then the profile.
     profile_ready = False

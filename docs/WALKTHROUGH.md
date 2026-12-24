@@ -24,9 +24,9 @@ in order, one line each:
 
 | Step | Script | What it does |
 |---|---|---|
+| Keep out of git | `setup.py` | Adds `.radarhound/` to `.git/info/exclude`, which stays on your machine. No tracked file changes |
 | Init | `project.py`, `discover.py` | Creates `.radarhound/` with a commented `config.toml`. Scans the repo for rules files such as `CLAUDE.md`, specs, CI files and a backlog file. No model call |
 | Target branch | `setup.py` | Reads the default branch from git and writes it to `target_branch` |
-| Keep out of git | `setup.py` | Adds `.radarhound/` to `.git/info/exclude`, which stays on your machine |
 | Canary | `canary.py` | Builds a throw-away repo and checks that each default engine can find a function, cannot write a file and cannot run a shell command. Writes `canary.json` |
 | Profile | `project.py`, `profile_prefix.md` | One model call that writes a short profile of the project |
 | Agent | `setup.py`, `slash.py` | Installs the `radarhound` skill for your agent, and slash commands for Claude Code |
