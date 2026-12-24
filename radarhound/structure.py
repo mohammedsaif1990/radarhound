@@ -182,10 +182,13 @@ def _js_file_read(subject, text, code, pos):
     lead = code[:parts[0].start()]
     start = ""
     of_test = r"(?:__dirname|import\.meta\.dirname)\s*,\s*|(?<=URL.)\s*"
-    if re.search(r"\b(?:require|import\.meta)\.resolve\(\s*\Z", lead):
-        if parts[0][1][1:2] != ".":
-            return None  # a file of a package
-        start = "test"
+    if re.fullmatch(r"\s*(?:(?:\w+\.)*fileURLToPath\(\s*)?"
+                    r"(?:require|import\.meta)\.resolve\(\s*", lead):
+        first = parts[0][1][1:]
+        if re.search(r"\bpaths\b", code) or not first.startswith(
+                (".", "${__dirname}/")):
+            return None  # another folder, or a file of a package
+        start = "test" if first[0] == "." else "run"
     elif re.fullmatch(_JS_PATH_CALLS + "(?:" + of_test + ")", lead) and (
             "URL(" not in lead or "import.meta.url" in code):
         start = "test"
@@ -975,7 +978,8 @@ def stale_text_pins(root, scope, cfg):
                                                  _basename(blamed.path))),
                         "trigger": trigger,
                         "evidence": [raw_line, blamed.path],
-                        "body": base_body + " Scope: %s." % chain[:120],
+                        "body": base_body + " Scope: %s." % (
+                            " ".join(chain.split())[:120]),
                         "structure_pin": True,
                     })
                     continue

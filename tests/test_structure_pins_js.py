@@ -132,7 +132,9 @@ class JsPinTest(unittest.TestCase):
             near % "lines": "new URL(\n  '../src/index.ts',\n"
                             "  import.meta.url,\n)",
             near % "module": "require.resolve('../src/index.ts')",
-            near % "meta": "fileURLToPath(import.meta.resolve('../main.ts'))",
+            near % "meta": "fileURLToPath(import.meta.resolve("
+                           "'../src/index.ts'))",
+            near % "resolved": "require.resolve(`${__dirname}/../main.ts`)",
             "tests/filled.test.ts": "`packages/${name}/lib/only.ts`",
             "tests/full.test.ts": "join(DIR, 'packages', 'a/src/index.ts')",
             "tests/run_root.test.ts": "'packages/a/src/index.ts'",
@@ -143,6 +145,9 @@ class JsPinTest(unittest.TestCase):
             near % "variable": "join(DIR, 'src/index.ts')",
             near % "beside": "require.resolve('./only.ts')",
             near % "package": "require.resolve('a/lib/only.ts')",
+            near % "scope": "import.meta.resolve(`${name}/lib/only.ts`)",
+            near % "paths": "require.resolve('../main.ts', {paths: [DIR]})",
+            near % "joined": "join(DIR, require.resolve('../main.ts'))",
             "packages/b/tests/b.test.ts": "join(__dirname, '../main.ts')",
             "packages/b/tests/run.test.ts": "'main.ts'",
             "tests/root.test.ts": "'src/index.ts'",
