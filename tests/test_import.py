@@ -127,13 +127,17 @@ class ImportTest(unittest.TestCase):
 
     def test_a_damaged_line_does_not_end_the_import(self):
         good = self.data.read_bytes()
-        for damaged, added in ((NOT_UTF8, 2), (NESTED, 0)):
+        memory = self.repo / ".radarhound" / "memory"
+        for damaged in (NOT_UTF8, NESTED):
+            # What the first line has imported is not added a second time.
+            shutil.rmtree(str(memory), ignore_errors=True)
+            memory.mkdir()
             with self.subTest(damaged=damaged[:9]), \
                     redirect_stderr(io.StringIO()) as err:
                 self.data.write_bytes(damaged + b"\n" + good)
                 summary = botimport_mod.import_file(
                     self.repo, str(self.data), repo="app", since=301)
-                self.assertEqual(summary["added"], added)
+                self.assertEqual(summary["added"], 2)
                 self.assertIn("history.jsonl: left out 1 line(s)",
                               err.getvalue())
 
