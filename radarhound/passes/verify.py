@@ -60,6 +60,12 @@ VERDICT_INSTRUCTION = (
     "open dialog),"
     ' "cost":"quick|heavy" (quick: a few lines, one place; heavy: a design '
     'or several places), "why_call":"one sentence".'
+    " Check the finding's \"trigger\" too: open the code that reads the "
+    "command, flags or input it names. When that code refuses it (a parser "
+    "error, a validation, a guard), the defect cannot happen that way: look "
+    "for a trigger that is accepted and add it as "
+    '"trigger":"one sentence" (only in this case); with none, the '
+    "finding is REFUTED (cite the line that refuses it)."
     " A test that the change itself declares a pin of unchanged behaviour (a comment in the test such as 'green on base', 'same as today', 'pin', or the MR description saying so) is meant to pass on the old code: a finding that only says it passes on base, or cannot catch the change, is REFUTED (cite the comment)."
     " REFUTED lines need none of these."
 )
@@ -423,6 +429,23 @@ def _is_placeholder(text):
     return not _NOTE_PATH_RE.search(match.group(2) or "")
 
 
+def _norm_trigger(value):
+    """Return the trigger the verifier names (#392), or None when it names
+    none: no text, or a placeholder such as "none"."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return None if _is_placeholder(text) else text or None
+
+
+def _fold(text):
+    """``text`` without its spacing, the quotes and punctuation around it
+    and the case of its first letter. The case inside it stays: two flags
+    can differ in it."""
+    text = " ".join(text.split()).strip(" .:;!`'\"")
+    return text[:1].lower() + text[1:]
+
+
 def _verdict_lines(text):
     """Return ``by_index`` of verdict dicts decoded from ``text``."""
     by_index = {}
@@ -463,6 +486,7 @@ def _verdict_lines(text):
             "likelihood": _norm_choice(obj.get("likelihood"), LIKELIHOODS),
             "cost": _norm_choice(obj.get("cost"), COSTS),
             "why_call": _norm_why_call(obj.get("why_call")),
+            "trigger": _norm_trigger(obj.get("trigger")),
             "relation": _norm_relation(obj.get("relation")),
             "unread": _norm_unread(obj.get("unread")),
               "same_at": _norm_places(obj.get("same_at")),
@@ -606,6 +630,15 @@ def _split_verdict(finding, verdict):
     clean["likelihood"] = verdict.get("likelihood")
     clean["cost"] = verdict.get("cost")
     clean["why_call"] = verdict.get("why_call")
+    # #392: the code refuses the trigger of the finding and accepts this
+    # one. An answer that only repeats the trigger changes nothing.
+    first = str(finding.get("trigger") or "").strip()
+    if verdict.get("trigger") and _fold(verdict["trigger"]) != _fold(first):
+        clean["trigger"] = verdict["trigger"]
+        if first:
+            clean["trigger"] += (
+                " (from the verifier; the code refuses the first one: %s)"
+                % first)
     # The verifier's own list is the signal; its words are a fallback for
     # an answer without the field (#214 review: prose matching cannot be
     # both complete and free of false alarms).

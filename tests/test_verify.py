@@ -86,6 +86,19 @@ class VerifyEvidenceTest(unittest.TestCase):
                 self.assertIn(words, rules, issue)
 
 
+class VerifyTaskTest(unittest.TestCase):
+    def test_the_task_asks_whether_the_trigger_is_accepted(self):
+        # #392: a Major was confirmed with two flags that the command line
+        # refuses together.
+        task = verify_mod.build_task([_finding()])
+        self.assertIn("open the code that reads the command, flags or input "
+                      "it names", task)
+        self.assertIn('add it as "trigger":"one sentence" (only in this case)',
+                      task)
+        self.assertIn("with none, the finding is REFUTED (cite the line that "
+                      "refuses it)", task)
+
+
 class VerifyRunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="rh-test-verify-")).resolve()
@@ -103,6 +116,43 @@ class VerifyRunTest(unittest.TestCase):
             budget, self.calls_file, "r1",
         )
         return engine, kept, refuted, records
+
+    def test_the_accepted_trigger_replaces_the_refused_one(self):
+        # #392: a CONFIRMED finding does not show the verdict's "why".
+        answers = [("CONFIRMED", "Pass one flag."),
+                   ("UNSURE", "Pass one flag."),
+                   ("CONFIRMED", " Run it twice. "), ("CONFIRMED", None),
+                   # The same trigger in other words, or no trigger.
+                   ("CONFIRMED", "run it  twice"), ("CONFIRMED", "none"),
+                   ("CONFIRMED", "N/A - it is accepted"),
+                   ("CONFIRMED", False), ("CONFIRMED", "`Run it twice!`")]
+        found = [_finding("Minor", "M%d" % index, 1)
+                 for index in range(len(answers))]
+        found.append(dict(_finding("Minor", "M9", 1), trigger=None))
+        answers.append(("CONFIRMED", "Pass one flag."))
+        lines = [json.dumps({"index": index, "verdict": verdict, "why": "x",
+                             "evidence": [], "trigger": trigger})
+                 for index, (verdict, trigger) in enumerate(answers)]
+        engine, kept, refuted, records = self._run(
+            found, "light", lambda *args: "\n".join(lines))
+        both = ("Pass one flag. (from the verifier; the code refuses the "
+                "first one: Run it twice.)")
+        self.assertEqual([item["trigger"] for item in kept],
+                           [both, both] + ["Run it twice."] * 7
+                           + ["Pass one flag."])
+        self.assertEqual(found[0]["trigger"], "Run it twice.")
+
+    def test_a_flag_in_other_case_is_another_trigger(self):
+        # The review of #392: "-V" can be accepted where "-v" is refused.
+        for named in ("rh -V", "--post alone"):
+            line = json.dumps({"index": 0, "verdict": "CONFIRMED",
+                               "why": "x", "evidence": [], "trigger": named})
+            kept = self._run([dict(_finding("Minor", "M", 1),
+                                   trigger="rh -v")],
+                             "light", lambda *args: line)[1]
+            self.assertEqual(
+                kept[0]["trigger"], named + " (from the verifier; the code "
+                "refuses the first one: rh -v)")
 
     def test_a_failing_engine_stops_the_batches_not_started(self):
         self.cfg.parallel = 1

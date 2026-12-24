@@ -100,6 +100,9 @@ change behaviour.
 
 - The verifier checks that a fix which a finding names settles the defect by itself, and says so when more has to change (#317).
 - The verifier gets rules on what to read before it answers: look up what the repository can answer (#257), read the old code before it confirms that a test always passes (#70), confirm a compile error only with a build log, a CI result or the compiler's rule (#339), read the manifest before it confirms a loss on rotation (#365), read the part that shows the result before it calls a failure silent (#362), judge how often something happens from the repository's own defaults (#318), count callers only with a search (#309), refute a finding that only says another place lacks the new behaviour of the change, unless that place is another output of the same data (#256), and answer "unsure" when the finding rests on a file it could not read (#46).
+### Fixed
+
+- The verifier checks that the command or input a finding names as its trigger is accepted by the code that reads it. When it is not, the report shows the one that is. Before, a finding could be confirmed with a command that the command line refuses (#392).
 
 ## [0.1.21] - 2026-12-23
 
