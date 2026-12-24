@@ -184,6 +184,7 @@ questions, so run `rh setup` in a terminal.
 | `rh learn` | Distill feedback into lessons; import past review history |
 | `rh lessons` | List, show, add or retire lessons |
 | `rh eval <key.json>` | Score reviews against an answer key |
+| `rh compare --verify claude,codex` | Check the findings of a stored review again with other verify engines, side by side |
 | `rh stats` | Report reviews, findings, time and money |
 | `rh config` | Show, get or set a config value |
 | `rh slash install` | Install `/rh-*` slash commands for Claude Code in this repo's `.claude/commands` (`--dir <dir>` for another folder) |

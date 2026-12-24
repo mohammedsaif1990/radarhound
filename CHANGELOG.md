@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `rh compare --verify claude,codex` checks the findings of a stored review again with each of these verify engines and prints their verdicts, time and cost side by side (#90).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

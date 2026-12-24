@@ -250,6 +250,15 @@ def build_parser():
                             choices=("sweep", "questions"),
                             help="hunt mode for this run (default: config)")
 
+    compare = sub.add_parser(
+        "compare", help="check the findings of a stored review again with "
+                        "other verify engines, side by side")
+    compare.add_argument("review", nargs="?", default=None,
+                         help="review id (default: the newest review with "
+                              "findings)")
+    compare.add_argument("--verify", required=True, metavar="ENGINE,...",
+                         help="the engines, for example claude,codex")
+
     stats = sub.add_parser("stats", help="report reviews/findings/time/money")
     stats.add_argument("--trend", action="store_true",
                        help="print per-eval-run trend and deltas")
@@ -563,6 +572,8 @@ def _main(argv):
         return _main_learn(args, memory_dir)
     if args.cmd == "eval":
         return _main_eval(args, memory_dir)
+    if args.cmd == "compare":
+        return _main_compare(args)
     if args.cmd == "stats":
         return _main_stats(args, memory_dir)
     if args.cmd == "config":
@@ -901,6 +912,19 @@ def _main_eval(args, memory_dir=None):
         code = exc.code if isinstance(exc.code, int) else 2
         return code
     return 0
+
+
+def _main_compare(args):
+    from . import compare as compare_mod
+    from . import config as config_mod
+
+    root = _repo_root()
+    names = [name.strip() for name in args.verify.split(",") if name.strip()]
+    try:
+        return compare_mod.run(root, config_mod.load(root), names,
+                               review_id=args.review)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
 
 
 def _main_stats(args, memory_dir=None):
