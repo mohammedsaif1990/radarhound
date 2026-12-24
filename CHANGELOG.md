@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A damaged line in `.radarhound/findings.jsonl`, such as a merge marker or a line that was cut short, no longer ends `rh review` with a traceback after every engine call, nor `rh feedback` and `rh stats`. The line is skipped and named on stderr, and a later save keeps it, in `lessons.jsonl` and `feedback.jsonl` too (#415).
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

@@ -2,14 +2,71 @@
 
 from __future__ import annotations
 
+import codecs
+import json
 import os
 import shutil
 import stat
+import sys
 import time
+from pathlib import Path
 
 
 # Only Windows refuses to replace a file because a program holds it open.
 _WINDOWS = os.name == "nt"
+
+_NAMED = set()  # store files whose damaged lines were named on stderr
+
+
+def read_json_lines(path):
+    """``(records, damaged)`` of a file with one JSON object per line, both
+    empty when it is missing. ``damaged`` has the bytes of each line that is
+    no JSON object, such as a merge marker or a line that was cut short."""
+    path = Path(path)
+    if not path.exists():
+        return [], []
+    records, damaged = [], []
+    for raw in path.read_bytes().removeprefix(codecs.BOM_UTF8).splitlines():
+        if not raw.strip():
+            continue
+        try:
+            record = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            record = None
+        if isinstance(record, dict):
+            records.append(record)
+        else:
+            damaged.append(raw)
+    return records, damaged
+
+
+def load_json_lines(path):
+    """The records of a store file. A damaged line is skipped and named
+    once on stderr: it must not end a review whose engine calls are paid
+    (#415)."""
+    records, damaged = read_json_lines(path)
+    if damaged and str(path) not in _NAMED:
+        _NAMED.add(str(path))
+        print("radarhound: %s: skipped %d damaged line(s); they stay in the "
+              "file, at its end after the next save, until you repair or "
+              "delete them" % (path, len(damaged)), file=sys.stderr)
+    return records
+
+
+def write_json_lines(path, records):
+    """Rewrite a store file atomically, one record per line. The damaged
+    lines of the current file are kept, at the end (#415)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    damaged = read_json_lines(path)[1]
+    tmp = path.with_name(path.name + ".tmp")
+    end = os.linesep.encode("ascii")
+    with open(tmp, "wb") as handle:
+        for record in records:
+            handle.write(json.dumps(record).encode("ascii") + end)
+        for raw in damaged:
+            handle.write(raw + end)
+    replace_retry(tmp, path)
 
 
 def is_lock_error(exc):

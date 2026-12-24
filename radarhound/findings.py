@@ -18,7 +18,6 @@ any stripped line of that file in the head snapshot -> ``fixed``.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 from pathlib import Path
@@ -893,30 +892,14 @@ def fingerprint(file_path, title, anchor_text):
 
 
 def load_store(path):
-    """Load the findings store ({} when missing). Blank lines skipped."""
-    store_path = Path(path)
-    if not store_path.exists():
-        return {}
-    store = {}
-    for line in store_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        record = json.loads(line)
-        if isinstance(record, dict) and record.get("fp"):
-            store[record["fp"]] = record
-    return store
+    """Load the findings store ({} when missing). Damaged lines skipped."""
+    return {record["fp"]: record
+            for record in fsutil.load_json_lines(path) if record.get("fp")}
 
 
 def save_store(path, store):
     """Rewrite the store atomically (one JSON record per line)."""
-    store_path = Path(path)
-    if store_path.parent and str(store_path.parent) not in ("", "."):
-        store_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = store_path.with_name(store_path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for fp in sorted(store):
-            handle.write(json.dumps(store[fp]) + "\n")
-    fsutil.replace_retry(tmp, store_path)
+    fsutil.write_json_lines(path, [store[fp] for fp in sorted(store)])
 
 
 def record_groups(store_path, findings, review_id):
