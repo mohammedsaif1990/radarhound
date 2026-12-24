@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import findings as findings_mod
 from radarhound import review as review_mod
@@ -76,10 +77,15 @@ class AttachTest(unittest.TestCase):
                 path.write_text(json.dumps({"id": name, "branch": "feat"}),
                                 encoding="utf-8")
                 os.utime(path, (1000 - age, 1000 - age))
-            self.assertEqual(
-                list(review_mod._branch_reviews(tmp, "feat")),
-                ["20260101-000000-c", "20260101-000000-b",
-                 "20260102-000000-a"])
+            # A folder lists its files in any order.
+            listed = sorted(Path(tmp).glob("*.json"))
+            for paths in (listed, listed[::-1]):
+                with self.subTest(first=paths[0].name), mock.patch.object(
+                        Path, "glob", return_value=paths):
+                    self.assertEqual(
+                        list(review_mod._branch_reviews(tmp, "feat")),
+                        ["20260101-000000-c", "20260101-000000-b",
+                         "20260102-000000-a"])
 
 
 class TaskTest(unittest.TestCase):

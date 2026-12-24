@@ -1,5 +1,7 @@
 """Lesson ids a report cites are listed with their text (#226)."""
 
+import os
+import time
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -126,6 +128,24 @@ class CitedLessonsTest(unittest.TestCase):
         for stamp in (None, "", "soon", 7):
             self.assertEqual(output_mod.local_day(stamp), "")
 
+    @unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
+    def test_the_day_west_of_utc_is_the_day_before(self):
+        old = os.environ.get("TZ")
+
+        def restore():
+            if old is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old
+            time.tzset()
+
+        self.addCleanup(restore)
+        os.environ["TZ"] = "EST+5"
+        time.tzset()
+        # 02:00 UTC is 21:00 of the day before, five hours west.
+        self.assertEqual(output_mod.local_day("2026-11-02T02:00:00+00:00"),
+                         "2026-11-01")
+
     def test_a_retired_fact_or_an_odd_id_breaks_nothing(self):
         facts = [{"id": lesson_id, "kind": "fact", "retired": retired,
                   "created": "2026-11-02"}
@@ -145,6 +165,21 @@ class CitedLessonsTest(unittest.TestCase):
               "created": "2026-11-02T10:00:00"}])
         self.assertEqual(merged["lesson_texts"], {"L29": "t29"})
         self.assertEqual(merged["lesson_facts"], {"L29": "2026-11-02"})
+
+    def test_a_resumed_review_shows_no_day_of_a_retired_fact(self):
+        source, scope = _payload("contradicts L29")
+        source["lesson_facts"] = {"L29": "2026-11-02"}
+        merged = resume_mod.merge_payload(
+            source, {}, "rid2", "9.9.9",
+            [{"id": "L29", "kind": "fact", "text": "t29",
+              "retired": "replaced by L30",
+              "created": "2026-11-02T10:00:00"}])
+        self.assertEqual(merged["lesson_texts"], {"L29": "t29"})
+        self.assertEqual(merged["lesson_facts"], {})
+        text = output_mod.render_markdown(merged, [], scope)
+        self.assertIn("- L29: t29", text)
+        self.assertNotIn("Cites: ", text)
+        self.assertNotIn("rh lessons replace", text)
 
     def test_no_hint_without_a_fact(self):
         payload, scope = _payload("matches the L29 class")

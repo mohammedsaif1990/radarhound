@@ -84,7 +84,12 @@ class PublicSetTest(unittest.TestCase):
         self.assertEqual([line[0] for line in commands],
                          ["init", "canary", "eval"])
         for command in commands:
-            cli.build_parser().parse_args(command)
+            args = cli.build_parser().parse_args(command)
+        # The paths of the last one count from the printed folder.
+        folder = Path(self.printed.split("  cd ")[1].splitlines()[0])
+        self.assertEqual(folder, self.repo)
+        for name in (args.key, args.context):
+            self.assertTrue((folder / name).is_file(), name)
 
     def test_the_readme_lists_every_case(self):
         text = (EVALS / "README.md").read_text(encoding="utf-8")

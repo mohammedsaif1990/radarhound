@@ -96,7 +96,7 @@ class SameLineTest(unittest.TestCase):
             with self.subTest(file=finding["file"]):
                 self.assertIsNone(self._places(finding))
 
-    def _verify(self, verdict, tools="readonly"):
+    def _verify(self, verdict, spec=(("tools", "readonly"),)):
         answer = {"index": 0, "why": "yes", "evidence": [], "unread": []}
         answer.update(verdict)
         tasks = []
@@ -106,7 +106,8 @@ class SameLineTest(unittest.TestCase):
             return json.dumps(answer)
 
         engine = FakeEngine(respond)
-        engine.spec = {"tools": tools}
+        if spec is not None:
+            engine.spec = dict(spec)
         kept, refuted, _records = verify_mod.run_verify(
             [_finding()], "light", engine, "fake", self.cfg,
             str(self.root), budget_mod.Budget(9, 30),
@@ -136,11 +137,14 @@ class SameLineTest(unittest.TestCase):
     def test_an_engine_without_tools_is_not_asked(self):
         self._files({"tools/deals.js": "// copy\n%s\n" % COPY,
                     "tools/promos.js": "%s\n" % COPY})
-        kept, _refuted, task = self._verify(
-            {"verdict": "CONFIRMED", "same_at": ["tools/promos.js:1"]},
-            tools="none")
-        self.assertNotIn("same_line", task)
-        self.assertFalse(kept[0].get("same_at"))
+        for spec, asked in (({"tools": "none"}, False), ({}, False),
+                            (None, True)):
+            with self.subTest(spec=spec):
+                kept, _refuted, task = self._verify(
+                    {"verdict": "CONFIRMED",
+                     "same_at": ["tools/promos.js:1"]}, spec)
+                self.assertEqual("same_line" in task, asked)
+                self.assertEqual(bool(kept[0].get("same_at")), asked)
 
     def test_a_failed_search_leaves_the_review_as_it_is(self):
         self._files({"tools/deals.js": "// copy\n%s\n" % COPY})

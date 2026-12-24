@@ -176,6 +176,9 @@ class TaskLineTest(unittest.TestCase):
                 self.assertEqual(finding["line_start"], number)
                 self.assertIn("lines %d-%d" % (number, number + 1),
                               finding["body"])
+                self.assertEqual(finding["cites_relocated"], [
+                    "n.py:359 -> %d" % number,
+                    "n.py:360 -> %d" % (number + 1)])
 
     def test_the_cites_of_one_file_move_together(self):
         # <5> is a line that t.py has as well, <40> is past its end.

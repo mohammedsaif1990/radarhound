@@ -128,6 +128,15 @@ class SlashAgentsTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.root.iterdir()),
                          [".git", ".radarhound"])
 
+    def test_a_prefix_may_be_empty_or_hold_a_dot(self):
+        for prefix, name in (("", "rh"), ("my.team_a-b", "my.team_a-b")):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(
+                    self._install("--agent", "opencode",
+                                  "--prefix=" + prefix), (0, ""))
+                self.assertTrue((self.root / ".opencode" / "commands"
+                                 / (name + "-mode.md")).is_file())
+
     def test_a_failed_write_leaves_no_skill_without_its_policy(self):
         folder = self.root / ".agents" / "skills" / "rh-config"
         folder.mkdir(parents=True)

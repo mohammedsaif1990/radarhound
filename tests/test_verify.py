@@ -7,7 +7,10 @@ import threading
 import unittest
 from pathlib import Path
 
+from unittest import mock
+
 from radarhound import budget as budget_mod
+from radarhound import findings as findings_mod
 from radarhound.engines.fake import FakeEngine
 from radarhound.passes import verify as verify_mod
 
@@ -380,6 +383,22 @@ class VerifyRunTest(unittest.TestCase):
                     {"*": _refute_line(0, [folder + "/b.py:1"])})
                 self.assertEqual(refuted, [])
                 self.assertEqual(kept[0]["verdict"], "UNSURE")
+
+    def test_a_path_on_another_drive_ends_no_search(self):
+        with mock.patch("os.path.relpath",
+                        side_effect=ValueError("another drive")) as relpath:
+            # The first cite opens nothing, so the search must go on.
+            self.assertTrue(findings_mod.opens_a_cite(
+                ["%s:2" % (self.tmp.parent / "gone.py"), "/a.py:2"],
+                self.tmp))
+        self.assertTrue(relpath.called)
+
+    def test_what_stands_around_a_text_does_not_count(self):
+        for mark in " .:;!`'" + '"':
+            with self.subTest(mark):
+                self.assertEqual(
+                    verify_mod._fold(mark + "Run  it Twice" + mark),
+                    "run it Twice")
 
     def test_a_path_from_the_top_of_the_tree_counts(self):
         (self.tmp / "src").mkdir()

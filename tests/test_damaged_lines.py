@@ -32,13 +32,23 @@ class DamagedStoreTest(unittest.TestCase):
     def test_the_readable_records_are_loaded(self):
         self.path.write_bytes(b"\n".join(
             [MARKER, b'{"fp": "a1"}', CUT, NOT_UTF8, b"[1]", b"",
-             NO_NAME, b'{"fp": "d4"}']))
+             NO_NAME, b'{"title": "t"}', b'{"fp": ""}', b'{"fp": "d4"}']))
         with redirect_stderr(io.StringIO()) as err:
             store = findings.load_store(self.path)
             findings.load_store(self.path)
         self.assertEqual(sorted(store), ["a1", "d4"])
         self.assertEqual(
-            err.getvalue().count("skipped 5 damaged line(s)"), 1)
+            err.getvalue().count("skipped 7 damaged line(s)"), 1)
+
+    def test_the_later_of_two_equal_lines_counts(self):
+        for status in ("open", "declined"):
+            with self.subTest(status):
+                self.path.write_text("".join(
+                    json.dumps({"fp": "a1", "status": status, "title": title})
+                    + "\n" for title in ("first", "second")),
+                    encoding="utf-8")
+                store = findings.load_store(self.path)
+                self.assertEqual(store["a1"]["title"], "second")
 
     def test_an_open_line_never_replaces_a_verdict(self):
         verdict = b'{"fp": "a1", "status": "declined"}'
