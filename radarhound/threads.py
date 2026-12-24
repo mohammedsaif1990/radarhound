@@ -145,7 +145,7 @@ def _words(body):
     diffs, logs and prompts for other agents there. One without an end
     stays: more text costs less than a lost claim."""
     text = str(body or "").replace("\r\n", "\n")
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"<!--(?:(?!<!--).)*?-->", "", text, flags=re.DOTALL)
     folded = re.compile(r"<details\b(?:(?!<details\b).)*?</details>",
                         re.DOTALL | re.IGNORECASE)
     count = 1

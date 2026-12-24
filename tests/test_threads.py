@@ -201,6 +201,11 @@ class ThreadsTest(unittest.TestCase):
                                         "  <details>y</details>\nThree"),
                          "One\n  \nTwo\n  \nThree")
 
+    def test_a_hidden_part_begins_at_the_last_start(self):
+        text = "Writing `<!--` here breaks the total."
+        self.assertEqual(
+            threads._words(text + "\n<!-- review-bot:1 -->"), text)
+
     def test_a_blank_verify_engine_means_claude(self):
         self._config('verify_engine = ""')
         engine = _engine(Total=("CONFIRMED", "yes"))
