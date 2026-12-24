@@ -230,6 +230,10 @@ def build_parser():
     learn.add_argument("--from-gitlab", default=None, metavar="MR",
                        dest="from_gitlab", type=int,
                        help="learn from one GitLab MR")
+    learn.add_argument("--from-github", default=None, metavar="PR",
+                       dest="from_github", type=int,
+                       help="learn from one GitHub pull request: the findings "
+                       "of review_bot_users and the replies")
 
     evaluation = sub.add_parser("eval", help="evaluate on an answer key")
     evaluation.add_argument("key", help="path to key json")
@@ -857,10 +861,12 @@ def _main_learn(args, memory_dir=None):
         actions.append("import")
     if args.from_gitlab is not None:
         actions.append("gitlab")
+    if args.from_github is not None:
+        actions.append("github")
     if not actions:
         print(
-            "radarhound: learn needs --distill, "
-            "--import-history FILE or --from-gitlab MR",
+            "radarhound: learn needs --distill, --import-history FILE, "
+            "--from-gitlab MR or --from-github PR",
             file=sys.stderr,
         )
         return 2
@@ -880,15 +886,22 @@ def _main_learn(args, memory_dir=None):
         if isinstance(summary, dict):
             if int(summary.get("distill_failed", 0) or 0) > 0:
                 failed = True
-    if args.from_gitlab is not None:
-        from . import gitlab as gitlab_mod
+    from . import github as github_mod
+    from . import gitlab as gitlab_mod
 
+    for number, learn_from in (
+            (args.from_gitlab, gitlab_mod.learn_from_gitlab),
+            (args.from_github, github_mod.learn_from_github)):
+        if number is None:
+            continue
         try:
-            summary = gitlab_mod.learn_from_gitlab(
-                root, args.from_gitlab, cfg, memory_dir=memory_dir)
+            summary = learn_from(root, number, cfg, memory_dir=memory_dir)
         except SystemExit as exc:
             code = exc.code if isinstance(exc.code, int) else 2
             return code
+        except (gitlab_mod.GlabError, github_mod.GhError) as exc:
+            print("radarhound: %s" % exc, file=sys.stderr)
+            return 2
         if isinstance(summary, dict):
             if int(summary.get("distill_failed", 0) or 0) > 0:
                 failed = True

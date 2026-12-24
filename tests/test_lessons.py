@@ -159,6 +159,11 @@ class LessonsStoreTest(unittest.TestCase):
                             "manual"]
         self.assertEqual(lessons_mod.sources_mrs(lesson), {301, 305})
 
+    def test_sources_mrs_reads_a_pull_request(self):
+        lesson = _lesson("L1")
+        lesson["source"] = ["app#12#n5", "c#app!10#1", "fp:abcdef01"]
+        self.assertEqual(lessons_mod.sources_mrs(lesson), {10, 12})
+
     def test_sources_mrs_empty_without_mrs(self):
         lesson = _lesson("L1")
         lesson["source"] = ["fp:abcdef01", "manual"]

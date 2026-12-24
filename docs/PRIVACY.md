@@ -7,7 +7,7 @@ network connection of its own. It runs three kinds of program on your machine:
 |---|---|---|
 | `git` | To read your commits and build the snapshot | Nothing. It fetches the base branch from your own remote before a review (`--no-fetch` turns that off), and the followed branch in `rh follow` |
 | The engine CLI you configured (Claude Code by default) | To review the code | The prompt and the files the engine reads, to that CLI's provider, under your own account and that provider's terms |
-| `gh` (optional) | For `--pr` | Read requests to GitHub, with your own login; with `--post`, the review as a comment |
+| `gh` (optional) | For `--pr` and `rh learn --from-github` | Read requests to GitHub, with your own login; with `--post`, the review as a comment |
 | `glab` (optional) | For `--mr` and `rh learn --from-gitlab` | Read requests to your own GitLab, with your own login; with `--post`, the review as a note |
 
 ## What an engine can see

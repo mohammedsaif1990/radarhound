@@ -13,6 +13,11 @@ found by its marker.
 A review of only the newest commits (``--scope latest``) never touches
 that comment: its findings may still apply. It adds a comment of its own
 when it has something to say, and posts nothing otherwise.
+
+``rh learn --from-github N`` reads the review comments of the bots in
+``review_bot_users``, the replies to them, and the answers to Radarhound's
+own comment. What it learns goes into later prompts, so only replies by
+people of the repository count.
 """
 
 from __future__ import annotations
@@ -35,6 +40,8 @@ _MENTION_RE = re.compile(
     r"|(?<![\\`])(?P<tick>`+)(?!`)[^\n]*?(?<!`)(?P=tick)(?!`)"
     r"|https?://[^\s()<>]+"
     r"|(?P<at>(?<!\w)@)(?=\w)", re.MULTILINE | re.DOTALL)
+# Anyone can comment on a public pull request; these belong to the repository.
+_INSIDERS = ("OWNER", "MEMBER", "COLLABORATOR")
 
 
 class GhError(Exception):
@@ -501,6 +508,183 @@ class PostTarget:
             partial=is_partial(payload))
 
 
+def _all_comments(client, path):
+    """Every comment of a list, oldest first."""
+    items = []
+    for page in range(1, 51):
+        data = client.api("%s?per_page=100&page=%d" % (path, page))
+        if not isinstance(data, list):
+            raise GhError("gh api %s gave no list" % path)
+        items += [item for item in data if isinstance(item, dict)]
+        if len(data) < 100:
+            return items
+    raise GhError("gh api %s has more than 50 pages" % path)
+
+
+def _login(comment):
+    return str((comment.get("user") or {}).get("login") or "")
+
+
+def _bot_name(login, users):
+    """The entry of ``review_bot_users`` that ``login`` is, or None.
+
+    GitHub ends the login of an app in ``[bot]``; the setting may leave
+    that out."""
+    login = login.lower()
+    for user in users:
+        if login in (str(user).lower(), str(user).lower() + "[bot]"):
+            return user
+    return None
+
+
+def _bot_threads(comments, users):
+    """(threads that a review bot started, number of comments left out).
+
+    A thread has the shape of a GitLab discussion, for
+    ``gitlab.learn_from_threads``. Anybody can register a login without
+    the ending ``[bot]``, so such a bot must belong to the repository.
+    """
+    threads = {}
+    left_out = 0
+    for item in comments:
+        login = _login(item)
+        bot = _bot_name(login, users)
+        app = bot is not None and login.lower().endswith("[bot]")
+        start = item.get("in_reply_to_id")
+        if start not in threads and (start is not None or bot is None):
+            continue
+        if not app and item.get("author_association") not in _INSIDERS:
+            left_out += 1
+            continue
+        threads.setdefault(start or item.get("id"), []).append({
+            "id": item.get("id"),
+            "type": "DiffNote",
+            "author": {"username": bot or login},
+            "body": str(item.get("body") or "").replace("\r\n", "\n"),
+            "position": {
+                "new_path": item.get("path"),
+                "new_line": item.get("line") or item.get("original_line")},
+        })
+    return [{"notes": notes} for notes in threads.values()], left_out
+
+
+def _plain(text):
+    """The words of ``text`` only: quoting changes the markup."""
+    return " %s " % " ".join(re.findall(r"\w+", str(text or "").lower()))
+
+
+#: A line that opens or closes a code block. "```x```" is code in a line.
+_FENCE_RE = re.compile(r"\s*(`{3,}|~{3,})([^`]*)$")
+
+
+def _answers(body):
+    """(quoted lines, the text below them) for every quote of a comment."""
+    pairs = []
+    quote, text = [], []
+    code = ""
+    for line in body.splitlines() + [None]:
+        fence = _FENCE_RE.match(line or "")
+        if fence and not code:
+            code = fence.group(1)
+        elif fence and fence.group(1).startswith(code) and (
+                not fence.group(2).strip()):
+            code = ""
+        if line is None or not code and line.lstrip().startswith(">"):
+            answer = "\n".join(text).strip()
+            if answer:
+                pairs.append((quote, answer))
+                quote = []
+            text = []
+            quote.append(line or "")
+        elif quote:
+            text.append(line)
+    return pairs
+
+
+def _posted_threads(comments, reviews):
+    """(threads on the findings of the posted review, comments left out).
+
+    The conversation of a pull request has no threads. A comment answers a
+    finding when it quotes the finding's title and has text below the quote.
+    The titles come from the reports of this pull request, because the next
+    ``--post`` edits the comment. A quote that names two findings is left
+    alone.
+    """
+    titles = {}
+    for payload in sorted(reviews, key=lambda item: str(item.get("id"))):
+        here = {}
+        for finding in _shown_heads(payload)[1]:
+            title = _plain(finding.get("title"))
+            here[title] = None if title in here else finding.get("fp")
+        titles.update(here)
+    titles.pop(_plain(""), None)
+    threads = []
+    left_out = 0
+    posted = False
+    for item in comments:
+        body = str(item.get("body") or "").replace("\r\n", "\n")
+        if body.startswith((COMMENT_MARKER, LATEST_MARKER)):
+            posted = True
+            continue
+        if not posted:
+            continue
+        for quote, answer in _answers(body):
+            named = set()
+            for line in quote:
+                found = [t for t in titles if t in _plain(line)]
+                if found:
+                    # One title may be part of a longer one.
+                    named.add(titles[max(found, key=len)])
+            if len(named) != 1 or None in named:
+                continue
+            if item.get("author_association") not in _INSIDERS:
+                left_out += 1
+                continue
+            threads.append({"notes": [
+                {"id": None, "body": "<!-- radarhound fp=%s -->" % named.pop()},
+                {"id": item.get("id"), "body": answer,
+                 "author": {"username": _login(item)}}]})
+    return threads, left_out
+
+
+def learn_from_github(root, number, cfg=None, client=None, memory_dir=None):
+    """Learn from one pull request; returns the summary dict of
+    ``gitlab.learn_from_threads``. ``client`` is a ``GhClient``."""
+    from . import config as config_mod
+    from . import gitlab as gitlab_mod
+
+    if cfg is None:
+        cfg = config_mod.load(root)
+    if client is None:
+        client = GhClient()
+    repo = repo_or_exit(root, cfg)
+    data = fetch_pr(client, repo, number)
+    head = data.get("head") or {}
+    base = data.get("base") or {}
+    reviews = gitlab_mod.rh_reviews_for_branch(root, state_key(repo, number))
+    if head.get("repo") and (head["repo"].get("full_name")
+                             == (base.get("repo") or {}).get("full_name")):
+        # Not for a fork: its branch is often called main, as is ours.
+        reviews += gitlab_mod.rh_reviews_for_branch(root, head.get("ref"))
+    users = getattr(cfg, "review_bot_users", []) or []
+    if not users:
+        print("radarhound: review_bot_users is empty in "
+              ".radarhound/config.toml, so no review bot is read")
+    threads, left_out = _bot_threads(_all_comments(
+        client, "repos/%s/pulls/%d/comments" % (repo, number)), users)
+    answers, more = _posted_threads(_all_comments(
+        client, "repos/%s/issues/%d/comments" % (repo, number)), reviews)
+    left_out += more
+    if left_out:
+        print("radarhound: %d comment%s left out: not by an owner, member "
+              "or collaborator of %s"
+              % (left_out, "" if left_out == 1 else "s", repo))
+    return gitlab_mod.learn_from_threads(
+        root, cfg, threads + answers, "#%d" % number,
+        "%s#%d" % (repo.lower(), number), reviews,
+        "pull request #%d" % number, head.get("sha") or "", memory_dir)
+
+
 __all__ = [
     "COMMENT_MARKER",
     "LATEST_MARKER",
@@ -512,6 +696,7 @@ __all__ = [
     "fetch_pr",
     "has_news",
     "is_partial",
+    "learn_from_github",
     "post_review",
     "repo_or_exit",
     "resolve_pr",

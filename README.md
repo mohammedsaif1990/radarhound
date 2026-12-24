@@ -137,6 +137,7 @@ rh review --fail-on major      # exit 6 when it has a Major or Critical finding,
 rh review '!123'               # the same; '#42' or PR#42 means --pr 42 (quote them in a shell)
 rh follow --source origin --branch my-branch   # review every new push
 rh feedback <fingerprint> decline --reason "by design"
+rh learn --from-github 42      # learn from the review bots on PR 42 and the answers to them and to the posted review
 rh page                        # an HTML page of every option and the recent runs
 rh stats                       # reviews, findings, time and money
 ```
@@ -189,7 +190,7 @@ questions, so run `rh setup` in a terminal.
 | `rh review` | Review the current change scope |
 | `rh follow` | Follow a branch and review every new push |
 | `rh feedback` | Accept or decline a finding, or record a miss |
-| `rh learn` | Distill feedback into lessons; import past review history |
+| `rh learn` | Distill feedback into lessons; import past review history; learn from a merge or pull request (`--from-gitlab N`, `--from-github N`) |
 | `rh lessons` | List, show, add or retire lessons |
 | `rh eval <key.json>` | Score reviews against an answer key |
 | `rh stats` | Report reviews, findings, time and money |
@@ -238,7 +239,7 @@ comment on every key. The ones you will touch first:
 | `github_repo` | GitHub `owner/name` for `--pr`; empty: read from the `origin` remote |
 | `post_quiet_reviews` | With `--post --scope latest`, comment "no new findings" when the new commits are clean (default on) |
 | `gitlab_project` | GitLab project path for `--mr` |
-| `review_bot_users` | Usernames of review bots on GitLab; `rh learn --from-gitlab` learns from their findings and your replies |
+| `review_bot_users` | Usernames of review bots; `rh learn --from-gitlab N` and `--from-github N` learn from their findings and your replies |
 | `rules_yaml_file` | A YAML file of per-path review instructions to load into every review |
 
 ## Engines

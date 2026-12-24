@@ -62,6 +62,13 @@ change behaviour.
 ### Security
 
 - The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The classifier call of `router = "b"` runs in an empty folder and no longer in your checkout. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
+- `rh learn --from-github N` learns from a GitHub pull request, as
+  `--from-gitlab` does from a merge request: the findings of the bots in
+  `review_bot_users`, the replies to them, and the answers to Radarhound's own
+  comment. To answer one of its findings, quote the finding's title and write
+  below the quote. Only replies by an owner, member or collaborator of the
+  repository count (#9).
+
 ### Changed
 
 - `rh review --mr N --post` now posts the review on the GitLab merge request.
@@ -72,6 +79,9 @@ change behaviour.
 
 ### Fixed
 
+- `rh learn --from-gitlab N` prints one line and exits 2 when `glab` fails,
+  instead of a traceback, and says how many review bot comments it could not
+  read (#9).
 - `rh review --mr N` prints one line and exits 2 when `glab` cannot read the
   merge request, instead of a traceback (#10).
 - `rh review --pr N --post --resume` says that nothing was posted when the

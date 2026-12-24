@@ -29,7 +29,7 @@ LESSONS_MD = "memory/lessons.md"
 
 KINDS = ("check", "suppress", "fact")
 
-_SOURCES_MR_RE = re.compile(r"^[^!]+!(\d+)#")
+_SOURCES_MR_RE = re.compile(r"^(?:[^!]+!|[^!#]+#)(\d+)#")
 
 
 def _now():
@@ -338,10 +338,11 @@ def add_lesson(root, kind, scope, text, source="manual",
 
 
 def sources_mrs(lesson):
-    """Return the set of MR numbers cited in a lesson's ``source`` list.
+    """Return the set of MR and PR numbers in a lesson's ``source`` list.
 
-    Parses sources with ``^[^!]+!(\\d+)#`` (covers import ``#<i>`` and
-    GitLab ``#n<note id>``); ``fp:`` and ``manual`` sources carry no MR.
+    Reads ``<repo>!<mr>#...`` (import ``#<i>`` and GitLab ``#n<note id>``)
+    and GitHub's ``<repo>#<pr>#n<comment id>``; ``fp:`` and ``manual``
+    sources carry no number.
     """
     numbers = set()
     for source in (lesson or {}).get("source") or []:
