@@ -439,7 +439,7 @@ def _context_for_mr(context_map, mr_key):
 def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
              repeat=2, seed=1, allow_unverifiable=False, engines=None,
              memory_dir=None, context_file=None, parallel_mrs=1,
-             hunt_mode=None):
+             hunt_mode=None, engine_choice=None):
     """Run the eval; returns ``(run_id, recalls)``.
 
     Writes ``.radarhound/eval/<run_id>/<mr>-r<k>.json`` + ``.md``,
@@ -448,13 +448,15 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     of recall. Exits 2/3 on key/sha/leakage problems, and 1 when an
     engine keeps failing: the run stops there, and the repeat it was in
     gets no recall (#316). ``context_file`` is an optional per-MR
-    title/description JSON file (B4).
+    title/description JSON file (B4). ``engine_choice`` is ``{pass:
+      engine}`` for this run (``--engine``, #90).
     """
     from threading import Lock
 
     from . import budget as budget_mod
     from . import calllog
     from . import config as config_mod
+    from . import enginechoice
     from . import lessons as lessons_mod
     from . import output as output_mod
     from . import review as review_mod
@@ -465,6 +467,10 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         cfg = config_mod.load(root)
     if hunt_mode is not None:
         cfg.hunt_mode = hunt_mode
+    # The matcher keeps the verify engine of the config: runs with other
+    # engines are then scored by the same one.
+    verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
+    enginechoice.use(root, cfg, engine_choice, cfg.hunt_mode, engines)
     try:
         repeat = int(repeat)
     except (TypeError, ValueError):
@@ -534,7 +540,6 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     eval_dir = _eval_dir(root, run_id)
     eval_dir.mkdir(parents=True, exist_ok=True)
 
-    verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
     from . import canary as canary_mod
     from . import engines as engines_mod
 
@@ -595,7 +600,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             if result.get("failing"):
                 stopped.append("MR %s: %s" % (mr_key, result["failing"]))
                 return None
-            # Matcher call on verify_engine, tools off.
+            # Matcher call on the config's verify_engine, tools off.
             key_findings = key_all[mr_key]
             task = build_eval_matcher_task(key_findings, rh_findings)
             workdir = tempfile.mkdtemp(prefix="rh-eval-")
@@ -894,6 +899,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             "recall": recall,
             "minutes": total_minutes,
             "calls": total_calls,
+            "engines": dict(engine_choice or {}),
         }
         eval_jsonl.parent.mkdir(parents=True, exist_ok=True)
         with open(eval_jsonl, "a", encoding="utf-8") as handle:
@@ -936,6 +942,8 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     # Printed table per MR (last repeat) plus mean and spread.
     print("eval %s key %s memory %s lessons %d" % (
         run_id, key_path, "on" if use_memory else "off", lessons_active))
+    for note in enginechoice.notes(engine_choice, "run"):
+        print(note)
     last_line = None
     if recalls:
         try:

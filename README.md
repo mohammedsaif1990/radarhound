@@ -201,7 +201,7 @@ what to know before you do.
 | `rh feedback` | Accept or decline a finding, or record a miss |
 | `rh learn` | Distill feedback into lessons; import past review history; learn from a merge or pull request (`--from-gitlab N`, `--from-github N`) |
 | `rh lessons` | List, show, add, replace or retire lessons |
-| `rh eval <key.json>` | Score reviews against an answer key |
+| `rh eval <key.json>` | Score reviews against an answer key; `--engine verify=codex` scores another engine for one pass |
 | `rh stats` | Report reviews, findings, time and money |
 | `rh config` | Show, get or set a config value |
 | `rh slash install` | Install `/rh-*` slash commands for Claude Code in this repo's `.claude/commands` (`--dir <dir>` for another folder) |

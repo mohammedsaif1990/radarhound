@@ -1,7 +1,7 @@
 """Engines chosen for one review: ``rh review --engine PASS=ENGINE`` (#90).
 
 The config names the engine of each pass. A choice replaces it for one
-review only; the config file is not changed.
+review only, or for one run of ``rh eval``; the config file is not changed.
 """
 
 from __future__ import annotations
@@ -76,9 +76,9 @@ def use(root, cfg, choice, hunt_mode, injected=None):
     cfg.chosen_passes = frozenset(choice)
 
 
-def notes(choice):
+def notes(choice, what="review"):
     """The engine note of the report that names the choice, in a list."""
     if not choice:
         return []
-    return ["chosen for this review with --engine: %s" % ", ".join(
-        "%s=%s" % pair for pair in choice.items())]
+    return ["chosen for this %s with --engine: %s" % (what, ", ".join(
+        "%s=%s" % pair for pair in choice.items()))]
