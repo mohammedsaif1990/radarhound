@@ -180,6 +180,13 @@ The other commands are `/rh-status`, `/rh-config`, `/rh-mode`, `/rh-hunt`,
 `/rh-pre`, `/rh-depth`, `/rh-scope` and `/rh-page`. Setup itself asks
 questions, so run `rh setup` in a terminal.
 
+## Run on every pull request
+
+The GitHub Action in this repository reviews each pull request on your own
+runner, with your own model account, and posts the review as a comment:
+[docs/CI.md](https://github.com/mohammedsaif1990/radarhound/blob/main/docs/CI.md) has the workflow file to copy and
+what to know before you do.
+
 ## Commands
 
 | Command | What it does |
@@ -189,6 +196,7 @@ questions, so run `rh setup` in a terminal.
 | `rh canary [engine...]` | Check that an engine can read and cannot write or run a shell |
 | `rh review` | Review the current change scope |
 | `rh follow` | Follow a branch and review every new push |
+| `rh ci` | In a GitHub Actions job: review the pull request that started it and post the review |
 | `rh feedback` | Accept or decline a finding, or record a miss |
 | `rh learn` | Distill feedback into lessons; import past review history; learn from a merge or pull request (`--from-gitlab N`, `--from-github N`) |
 | `rh lessons` | List, show, add or retire lessons |

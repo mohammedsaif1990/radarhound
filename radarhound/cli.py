@@ -127,6 +127,10 @@ def build_parser():
                         help="exit 6 when the review has a finding of this severity or "
                              "higher, so a pull request check can block a merge (not for "
                              "pre-existing or declined ones)")
+    sub.add_parser(
+        "ci", usage="rh ci [options of rh review]",
+        help="in a GitHub Actions job: review the pull request that started "
+             "it and post the review")
     running = sub.add_parser(
         "running",
         help="list radarhound reviews and distillations running on this "
@@ -453,7 +457,14 @@ def main(argv=None):
 
 
 def _main(argv):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args, rest = parser.parse_known_args(argv)
+    if args.cmd == "ci":
+        from .ci import run as run_ci
+
+        return run_ci(rest)
+    if rest:
+        parser.error("unrecognized arguments: %s" % " ".join(rest))
     memory_dir = getattr(args, "memory_dir", None)
     if memory_dir == ".radarhound/memory":
         pass

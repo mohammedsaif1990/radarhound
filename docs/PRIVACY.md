@@ -42,4 +42,7 @@ temporary folder. Add `.radarhound/` to your
 `rh review --pr N --post` posts the review as a comment on GitHub pull request
 N, and `rh review --mr N --post` as a note on GitLab merge request N, where
 everyone who can see the pull or merge request can read it. Without `--post`,
-nothing is posted.
+nothing is posted. The GitHub Action runs `rh ci`, which always posts, unless
+its options hold `--dry-run`. It keeps the state and the reviews of the pull
+request, with the raw engine output, in the Actions cache of your repository,
+for the later runs of that pull request.

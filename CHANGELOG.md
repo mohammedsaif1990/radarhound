@@ -89,6 +89,11 @@ change behaviour.
   `gitlab_project` (#10).
 - `rh learn --from-gitlab` leaves out replies to the note that `--post`
   writes: such a reply names no finding (#10).
+- A GitHub Action reviews every pull request on your own runner, with your
+  own model account, and posts the review as a comment. It runs the new
+  command `rh ci`, which finds the pull request of the job, creates
+  `.radarhound/` and checks the engines when needed, and leaves out pull
+  requests from a fork; docs/CI.md has the workflow to copy (#7).
 
 ## [0.1.21] - 2026-12-23
 

@@ -437,7 +437,13 @@ def _no_mentions(text):
 
 def _viewer(client):
     """The login ``gh`` is signed in as."""
-    data = client.api("user")
+    try:
+        data = client.api("user")
+    except GhError:
+        # The token of a workflow job may not read /user.
+        data = client.api("graphql", method="POST",
+                          fields={"query": "{viewer{login}}"})
+        data = ((data or {}).get("data") or {}).get("viewer")
     login = (data or {}).get("login") if isinstance(data, dict) else None
     if not login:
         raise GhError("could not read the signed-in GitHub user (gh auth status)")
