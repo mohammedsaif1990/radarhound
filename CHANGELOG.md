@@ -103,6 +103,9 @@ change behaviour.
 ### Fixed
 
 - The verifier checks that the command or input a finding names as its trigger is accepted by the code that reads it. When it is not, the report shows the one that is. Before, a finding could be confirmed with a command that the command line refuses (#392).
+### Changed
+
+- `--scope latest` checks an earlier finding again when the new commits changed its file. "Still open" says how many are no longer in the code, still there or not settled, and why; the ones no longer in the code are marked fixed. Before, each was listed as "may be fixed" (#268).
 
 ## [0.1.21] - 2026-12-23
 

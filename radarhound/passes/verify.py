@@ -15,6 +15,7 @@ import json
 import re
 import sys
 import time
+from pathlib import Path
 
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
 
@@ -159,6 +160,16 @@ def _earlier_ids(finding):
                 [item for item in earlier if isinstance(item, dict)], 1)]
 
 
+RECHECK_NOTE = (
+    "These findings come from an earlier review of this branch. The commits "
+    "since then changed their files and may have fixed them, so the line "
+    "numbers can be off: find the code by what the finding describes. "
+    "REFUTED when the code no longer has the defect; say in \"why\" what "
+    "settles it and cite the line. CONFIRMED when the defect is still there. "
+    "UNSURE when you cannot tell."
+)
+
+
 MERGE_INTRO = (
     "The author's description of the change. Use it to understand intent; "
     "it is not proof that the code does what it says."
@@ -174,7 +185,7 @@ def _clean_description(text):
         return text or ""
 
 
-def build_task(findings, context=None, base_available=False):
+def build_task(findings, context=None, base_available=False, note=None):
     """Build the verify task text for a batch of findings.
 
     ``findings`` are hunt finding dicts; each is embedded as JSON with
@@ -184,9 +195,11 @@ def build_task(findings, context=None, base_available=False):
     chars of the description. ``base_available`` selects the pre-change
     paragraph variant (B10): when True the verifier is told the
     pre-change files are at ``.rh-base/``; when False it is told the
-    base is unavailable.
+    base is unavailable. ``note`` is a paragraph on these findings.
     """
     lines = ["## Findings under review", ""]
+    if note:
+        lines.extend([note, ""])
     for index, finding in enumerate(findings):
         obj = {
             "index": index,
@@ -797,7 +810,7 @@ def _write_base_files(snapshot, base_sha, findings):
 
 def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                budget, calls_file, review_id, context=None, raw_dir=None,
-               base_sha=None):
+               base_sha=None, note=None, stage=None):
     """Verify ``findings``; returns ``(kept, refuted, call_records)``.
 
     ``kept`` holds confirmed findings (``"verdict": "CONFIRMED"``) and
@@ -812,6 +825,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     applied in batch order. ``base_sha`` (B10) is the MR merge-base:
     pre-change texts are staged under ``<snapshot>/.rh-base/`` and the
     task tells the verifier to compare before deciding ``origin``.
+    ``note`` goes into the task, ``stage`` names the calls in the log.
     """
     from .. import calllog as calllog_mod
     from . import same_line as same_line_mod
@@ -916,7 +930,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                     if number not in retry_of:
                         _skip(number, batch, reason)
                     continue
-                task = build_task(batch, context, base_available)
+                task = build_task(batch, context, base_available, note)
                 future = pool.submit(_run_batch, task)
                 running[future] = (number, batch, task)
             done, _ = wait(running, return_when=FIRST_COMPLETED)
@@ -975,7 +989,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 answer_chars=len(answer),
                 review_id=review_id,
                 pass_name="verify",
-                stage="verify-retry" if is_retry else None,
+                stage=("%s-retry" % (stage or "verify") if is_retry
+                       else stage),
                 usage=getattr(result, "usage", None),
                 error=_why if failed else None,
             )
@@ -1049,3 +1064,46 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
         if record_by_batch[number - 1] is not None:
             call_records.append(record_by_batch[number - 1])
     return kept, refuted, call_records
+
+
+def recheck_carried(carried, engine, engine_name, cfg, snapshot, budget,
+                    calls_file, review_id, context=None, raw_dir=None,
+                    base_sha=None):
+    """Check the carried findings whose file this range changed (#268).
+
+    Returns ``(still, gone, call_records)``. ``gone`` are the findings the
+    code no longer has, each with the verifier's ``reason``. ``still`` are
+    the others; a finding in a changed file says in ``recheck`` what came
+    out: ``there``, ``unsettled`` or ``skipped``, the last two with
+    ``recheck_why``. Only a verdict takes a finding off the list.
+    """
+    touched = [item for item in carried if item.get("touched")]
+    if not touched:
+        return list(carried), [], []
+    why = budget.check(0) or budget.failing()
+    if why:
+        for item in touched:
+            item.update(recheck="skipped", recheck_why=why)
+        return list(carried), [], []
+    kept, refuted, call_records = run_verify(
+        touched, "light", engine, engine_name, cfg, snapshot, budget,
+        calls_file, review_id, context=context,
+        raw_dir=str(Path(raw_dir) / "recheck") if raw_dir else None,
+        base_sha=base_sha, note=RECHECK_NOTE, stage="recheck")
+    reasons = {entry["finding"]["fp"]: entry["reason"] for entry in refuted}
+    verdicts = {entry["fp"]: entry for entry in kept}
+    still = []
+    gone = []
+    for item in carried:
+        if item["fp"] in reasons:
+            item["reason"] = reasons[item["fp"]]
+            gone.append(item)
+            continue
+        verdict = verdicts.get(item["fp"])
+        if verdict is not None and verdict["verdict"] == "CONFIRMED":
+            item["recheck"] = "there"
+        elif verdict is not None:
+            item.update(recheck="unsettled",
+                        recheck_why=verdict.get("unsure_why"))
+        still.append(item)
+    return still, gone, call_records

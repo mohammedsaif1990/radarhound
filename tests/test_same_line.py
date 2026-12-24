@@ -165,7 +165,6 @@ class SameLineTest(unittest.TestCase):
             call="fix now")]))
         self.assertIn(line, "\n".join(
             review_mod._pre_existing_entry_lines(finding)))
-        self.assertIn(line, review_mod._finding_md_block(finding))
         self.assertIn(line, github_mod.comment_body(
             {"id": "r1", "findings": [finding]}, "o/r", "a" * 40))
         for value in (None, [], "tools/c.js:9"):

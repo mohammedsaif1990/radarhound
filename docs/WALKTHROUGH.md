@@ -124,7 +124,8 @@ rh review --scope latest
 
 Only what changed since the last review is hunted. Findings you fixed are
 marked fixed, unfixed ones are listed under "Still open", and declined ones
-under "Suppressed (declined before)".
+under "Suppressed (declined before)". An earlier finding in a file you changed
+is checked again, and "Still open" says what came out.
 
 ## 6. It learns
 

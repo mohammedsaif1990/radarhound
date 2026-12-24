@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound.engines.fake import FakeEngine
 
@@ -437,9 +438,10 @@ class ScopeCarryTest(unittest.TestCase):
                 r"\S+; not re-checked in this range\)")
         self.assertFalse(payload["carried"][0]["touched"])
 
-    def test_a_carried_finding_in_a_changed_file_may_be_fixed(self):
-        # #119: the commit edited the finding's file but the latest-range
-        # review did not raise it again; say it may be fixed.
+    def _review_after_a_fix(self, answer, engines=None):
+        """A review that raises "Leak on error" in a.py, a commit that
+        changes a.py, and a review of that commit whose verifier gives
+        ``answer``: ``(payload, report, tasks of the second review)``."""
         from radarhound.review import run_review
         _git(self.repo, "checkout", "-b", "work")
         _commit(self.repo, "a.py", "print('a')\n")
@@ -452,18 +454,102 @@ class ScopeCarryTest(unittest.TestCase):
         _commit(self.repo, "a.py", "print('a')\nprint('more')\n")
         sha_b = _git(self.repo, "rev-parse", "HEAD").strip()
         _git(self.repo, "checkout", "--detach", sha_b)
+        engines = engines or _empty_engines()
+        plain = engines["fake"].responses
+        engines["fake"].responses = lambda task, *rest: (
+            answer if task.startswith("## Findings under review")
+            else plain(task, *rest))
         info2 = run_review(repo=self.repo, base=sha_a, head="HEAD",
                            branch="feat-x", scope_choice="latest",
-                           engines=_empty_engines())
-        payload = _payload_of(info2)
-        carried = [item for item in payload["carried"]
-                   if item.get("title") == "Leak on error"]
-        if not carried:
-            self.skipTest("the anchor moved; the finding was marked fixed")
-        self.assertTrue(carried[0]["touched"])
-        md = Path(info2["md"]).read_text(encoding="utf-8")
-        self.assertIn("its file changed in this range and it was not "
-                      "raised again, so it may be fixed", md)
+                           engines=engines)
+        return (_payload_of(info2),
+                Path(info2["md"]).read_text(encoding="utf-8"),
+                [call["task"] for call in engines["fake"].calls])
+
+    def test_an_earlier_finding_that_is_gone_is_marked_fixed(self):
+        from radarhound import findings as findings_mod
+        payload, md, tasks = self._review_after_a_fix(json.dumps(
+            {"index": 0, "verdict": "REFUTED",
+             "why": "a.py:2 closes it now", "evidence": ["a.py:2"]}))
+        self.assertEqual(payload["carried"], [])
+        self.assertEqual([item["title"] for item in payload["carried_gone"]],
+                         ["Leak on error"])
+        self.assertIn("Earlier findings in files this range changed: 1. No "
+                      "longer in the code: 1, still there: 0, not settled: "
+                      "0.", md)
+        self.assertRegex(md, r"- No longer in the code: Leak on error "
+                             r"\(a\.py:\d+\): a\.py:2 closes it now")
+        record = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")[
+                payload["carried_gone"][0]["fp"]]
+        self.assertEqual(record["status"], "fixed")
+        self.assertEqual(record["history"][-1], {
+            "review": payload["id"], "event": "fixed",
+            "why": "a.py:2 closes it now"})
+        checks = [task for task in tasks
+                  if "come from an earlier review of this branch" in task]
+        self.assertEqual(len(checks), 1)
+        self.assertIn("Leak on error", checks[0])
+        self.assertIn("recheck",
+                      [row["pass"] for row in payload["time_by_pass"]])
+
+    def test_a_review_that_is_not_saved_leaves_the_finding_open(self):
+        from radarhound import findings as findings_mod
+        from radarhound import output as output_mod
+        save = output_mod.write_review
+
+        def full(*_args):
+            raise OSError("disk full")
+
+        steps = [save, full]
+        with mock.patch.object(
+                output_mod, "write_review",
+                side_effect=lambda *args: steps.pop(0)(*args)):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self._review_after_a_fix(json.dumps(
+                    {"index": 0, "verdict": "REFUTED", "why": "closed now",
+                     "evidence": ["a.py:2"]}))
+        store = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")
+        self.assertEqual([(item["title"], item["status"])
+                          for item in store.values()],
+                         [("Leak on error", "open")])
+
+    def test_the_new_findings_are_grouped_before_the_earlier_are_checked(
+            self):
+        from radarhound.passes import group as group_mod
+        engines = _finding_engines("First new defect", "a.py")
+        one = engines["fake"].responses
+        engines["fake"].responses = lambda task, *rest: (
+            one(task, *rest) + one(task, *rest).replace(
+                "First new defect", "Another thing entirely"))
+        _payload, _md, tasks = self._review_after_a_fix("", engines)
+        grouped = [index for index, task in enumerate(tasks)
+                   if task.startswith(group_mod.load_group_prefix().rstrip())]
+        checked = [index for index, task in enumerate(tasks)
+                   if "come from an earlier review of this branch" in task]
+        self.assertEqual(len(grouped), 1)
+        self.assertTrue(checked)
+        self.assertLess(grouped[0], checked[0])
+
+    def test_an_earlier_finding_that_is_still_there_stays_open(self):
+        payload, md, _tasks = self._review_after_a_fix(json.dumps(
+            {"index": 0, "verdict": "CONFIRMED", "why": "same as before",
+             "evidence": ["a.py:1"]}))
+        self.assertEqual(payload["carried"][0]["recheck"], "there")
+        self.assertEqual(payload["carried_gone"], [])
+        self.assertIn("still there: 1, not settled: 0.", md)
+        self.assertRegex(md, r"Leak on error \(a\.py:\d+\) \(carried from "
+                             r"review \S+; checked again: still there\)")
+
+    def test_an_earlier_finding_without_a_verdict_stays_open(self):
+        payload, md, _tasks = self._review_after_a_fix("")
+        self.assertEqual(payload["carried"][0]["recheck"], "unsettled")
+        self.assertIn("still there: 0, not settled: 1.", md)
+        self.assertIn("; checked again, but not settled (verify failed", md)
+        # The review of the new commits is complete all the same.
+        self.assertEqual(payload["status"], "reviewed")
+        self.assertEqual(payload["verify_failures"], [])
 
     def test_carried_note_names_a_pre_existing_finding(self):
         # Through the store, not a hand-built record: the keys and the
