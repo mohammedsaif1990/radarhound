@@ -135,6 +135,7 @@ rh review --pr 42 --post --scope latest   # after a push: a new comment, only if
 rh review --mr 123             # review GitLab merge request 123
 rh review --mr 123 --post      # ...and post the review as one note on it (the same rules as --pr)
 rh review --fail-on major      # exit 6 when it has a Major or Critical finding, for a check that blocks a merge
+rh review --again --decided facts.txt   # facts the code does not show, one per line
 rh review '!123'               # the same; '#42' or PR#42 means --pr 42 (quote them in a shell)
 rh follow --source origin --branch my-branch   # review every new push
 rh feedback <fingerprint> decline --reason "by design"
@@ -232,6 +233,16 @@ when you say so with `rh feedback <fp> fixed`. It works on a range that was
 already reviewed too, so after a verdict, run it again. A report that cannot be
 read, also an earlier one, gives 1. 6 wins over 1; the other exit codes stay as
 they are, so a check passes only on 0.
+
+Some findings are wrong only because of something the repository does not show:
+the change deletes a script, and the job that ran it is already gone from the
+server. Write such facts in a text file, one per line, and give it to the review
+with `--decided <file>`. Only the verify step reads them. A finding that one of
+them settles is listed under "Settled by a statement you gave", with the
+statement, in the report and in a posted comment, so a wrong statement cannot
+hide a defect unseen. The file must not be in git, or a change could excuse
+itself. A finding that an earlier review raised stays open until you decline it
+with `rh feedback`.
 
 ## Configuration
 

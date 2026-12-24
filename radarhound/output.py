@@ -172,6 +172,7 @@ def carried_note(finding):
     recheck = {
         "there": "checked again: still there",
         "unsettled": "checked again, but not settled",
+        "stated": "checked again: settled by a statement you gave",
         "skipped": "its file changed in this range, but it was not "
                    "checked again",
     }.get(finding.get("recheck"))
@@ -196,9 +197,24 @@ def recheck_line(payload):
     if not gone and not checked:
         return None
     there = checked.count("there")
+    stated = checked.count("stated")
     return ("Earlier findings in files this range changed: %d. No longer in "
-            "the code: %d, still there: %d, not settled: %d."
-            % (gone + len(checked), gone, there, len(checked) - there))
+            "the code: %d, still there: %d, not settled: %d%s."
+            % (gone + len(checked), gone, there,
+               len(checked) - there - stated,
+               ", settled by a statement: %d" % stated if stated else ""))
+
+
+def statement_lines(payload):
+    """One line for each finding that a statement of ``--decided`` settled,
+    with the statement (#25)."""
+    return ["- %s: %s (%s): \"%s\"; %s" % (
+                _shown_severity(entry["finding"]),
+                _one_line(entry["finding"].get("title")),
+                _where(entry["finding"]), _one_line(entry["decided"]),
+                _one_line(entry.get("reason")) or "no reason given")
+            for entry in payload.get("refuted") or []
+            if entry.get("decided")]
 
 
 def _cite_in_text(path, number, text):
@@ -1361,6 +1377,10 @@ def render_markdown(payload, chunks, scope):
     _next = next_step_line(payload)
     if _next:
         lines.append(_next)
+    _stated = statement_lines(payload)
+    if payload.get("decided"):
+        lines.append("Statements: %d given with --decided; findings they "
+                     "settled: %d" % (len(payload["decided"]), len(_stated)))
     lines.append("Reason: %s" % payload["decision"]["reason"])
     if payload.get("status") == "incomplete":
         try:
@@ -2169,10 +2189,16 @@ def render_markdown(payload, chunks, scope):
     else:
         lines.append("(none)")
     lines.append("")
+    if _stated:
+        lines += ["## Settled by a statement you gave", "",
+                  "Left out because of the statement, not because of the "
+                  "code: check that it is right.", ""] + _stated + [""]
     lines.append("## Refuted by the verifier")
     lines.append("")
-    if payload.get("refuted"):
-        for entry in payload["refuted"]:
+    _refuted = [entry for entry in payload.get("refuted") or []
+                if not entry.get("decided")]
+    if _refuted:
+        for entry in _refuted:
             finding = entry.get("finding", entry)
             reason = entry.get("reason", "")
             lines.append("- %s (%s): %s" % (

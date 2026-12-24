@@ -109,6 +109,11 @@ def build_parser():
     review.add_argument("--description-file", default=None,
                         dest="description_file", metavar="PATH",
                         help="file with MR description for local reviews")
+    review.add_argument("--decided", default=None, metavar="FILE",
+                        help="text file with facts the repository does not "
+                             "show, one per line (a job that was removed "
+                             "from the server, what is out of scope); the "
+                             "report lists each finding that one settles")
     review.add_argument("--hunt-mode", default=None, dest="hunt_mode",
                         choices=("sweep", "questions"),
                         help="hunt mode for this run (default: config)")
@@ -534,6 +539,7 @@ def _main(argv):
                 post=args.post,
                 title=getattr(args, "title", None),
                 description_file=getattr(args, "description_file", None),
+                decided=getattr(args, "decided", None),
                 hunt_mode=getattr(args, "hunt_mode", None),
                 no_fetch=getattr(args, "no_fetch", False),
                 branch=getattr(args, "branch", None),

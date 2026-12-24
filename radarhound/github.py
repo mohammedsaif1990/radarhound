@@ -373,6 +373,14 @@ def comment_body(payload, repo=None, head_sha=None, link=None,
         lines.append("")
         for note in engine_notes:
             lines.append("- Engine note: %s" % note)
+    # #25: nobody else sees what the reviewer was told.
+    stated = output_mod.statement_lines(payload)
+    if stated:
+        lines += ["", "Left out because of a statement by the person who "
+                      "started this review:", ""]
+        lines += [mask_home(line) for line in stated[:20]]
+        if len(stated) > 20:
+            lines.append("- %d more, in the full report" % (len(stated) - 20))
     blocks = []
     for finding in findings:
         location = _location(finding)

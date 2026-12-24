@@ -3593,6 +3593,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     if _engine_notes:
         merged["engine_notes"] = list(_engine_notes)
     merged["command"] = _finish_command(merged, rerun_flags)
+    merged["decided"] = list(dict.fromkeys(
+        list(source.get("decided") or []) + cfg.decided))
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, merged, chunks, scope)
     if resume_mod.should_advance_state(merged):
@@ -3737,7 +3739,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                      no_fetch=False, branch=None, scope_choice=None,
                      pre_existing=None, report_mode=None, again=False,
                      pr=None, sleep_watch=None, force=False,
-                     resume=False, engine_choice=None):
+                     resume=False, engine_choice=None, decided=None):
     """Run the review flow. Returns an info dict.
 
     ``engines`` optionally injects ``{name: engine}`` instances (tests);
@@ -3750,11 +3752,13 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     ``title``/``description_file`` supply local MR context (B4);
     ``context`` directly supplies ``{"title", "description"}``.
     ``engine_choice`` is ``{pass: engine}`` for this review (``--engine``).
+    ``decided`` is the file of statements for the verify step (#25).
     """
     from . import budget as budget_mod
     from . import canary as canary_mod
     from . import chunking as chunking_mod
     from . import config as config_mod
+    from . import decided as decided_mod
     from . import enginechoice as enginechoice_mod
     from . import findings as findings_mod
     from . import gitutil
@@ -3772,11 +3776,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         branch=branch, full=full, again=again, resume=resume,
         scope=scope_choice if scope_choice != "auto" else None,
         hunt_mode=hunt_mode, mode=report_mode, pre_existing=pre_existing,
-        title=title, description_file=description_file, post=post,
-        no_fetch=no_fetch, force=force)
+        title=title, description_file=description_file, decided=decided,
+        post=post, no_fetch=no_fetch, force=force)
     start = Path(repo) if repo is not None else Path.cwd()
     root = project_mod.find_root(start)
     cfg = config_mod.load(root)
+    cfg.decided = decided_mod.load(root, decided)
     if hunt_mode is not None:
         cfg.hunt_mode = hunt_mode
     try:
@@ -4762,6 +4767,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     if variants:
         payload["variants"] = variants
     payload["command"] = _finish_command(payload, rerun_flags)
+    payload["decided"] = list(cfg.decided)
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total
@@ -4972,7 +4978,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                context=None, hunt_mode=None, no_fetch=False,
                branch=None, scope_choice=None, pre_existing=None,
                report_mode=None, again=False, pr=None, force=False,
-               resume=False, wait_lock=False, engine_choice=None):
+               resume=False, wait_lock=False, engine_choice=None,
+               decided=None):
     """Run the review flow, one at a time per repo (B33).
 
     Takes ``.radarhound/review.lock`` unless ``dry_run`` is set;
@@ -4991,7 +4998,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
             again=again, pr=pr, force=force, resume=resume,
-            engine_choice=engine_choice)
+            engine_choice=engine_choice, decided=decided)
     _sweep_old_temp_folders()
     from . import config as config_mod
     from . import project as project_mod
@@ -5096,7 +5103,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                     branch=branch, scope_choice=scope_choice,
                     pre_existing=pre_existing, report_mode=report_mode,
                     again=again, pr=pr, force=force, resume=resume,
-                    wait_lock=True, engine_choice=engine_choice)
+                    wait_lock=True, engine_choice=engine_choice,
+                    decided=decided)
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
@@ -5131,7 +5139,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 branch=branch, scope_choice=scope_choice,
                 pre_existing=pre_existing, report_mode=report_mode,
                 again=again, pr=pr, sleep_watch=_sleep_watch, force=force,
-                resume=resume, engine_choice=engine_choice)
+                resume=resume, engine_choice=engine_choice,
+                decided=decided)
     finally:
         running_mod.unregister(running_path)
         try:
