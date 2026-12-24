@@ -1,4 +1,5 @@
-"""GitLab learning: ``rh learn --from-gitlab <mr>`` (B2).
+"""GitLab merge requests: ``rh learn --from-gitlab <mr>`` (B2), and the
+note that ``rh review --mr N --post`` writes (#10, see ``PostTarget``).
 
 Reads ``projects/<p>/merge_requests/<mr>`` (for ``source_branch``)
 and ``.../discussions`` through :class:`GlabClient` (``glab api`` with
@@ -7,8 +8,10 @@ retries; tests inject a fake client with canned JSON). Pagination:
 
 Review-bot findings are discussions whose first note has
 ``type == "DiffNote"`` and an author username in ``review_bot_users``.
-Radarhound's own notes (posted by B3's ``--post``) carry the marker
-``<!-- radarhound fp=<16 hex> -->``. Misses come from one matcher
+A thread about one Radarhound finding carries the marker
+``<!-- radarhound fp=<16 hex> -->``. The note that ``--post`` writes holds
+every finding of a review, so a reply to it names none of them and is left
+out. Misses come from one matcher
 call on ``verify_engine`` with tools off. Idempotent via
 ``memory/learned_mrs.json``. Then distill (when ``distill_every`` is
 reached).
@@ -51,19 +54,27 @@ class GlabError(Exception):
 class GlabClient:
     """Run ``glab api <path>`` (list of args) and parse the JSON.
 
-    Six tries with ``2 s x try`` backoff.
+    Six tries with ``2 s x try`` backoff; a write is sent once.
     """
 
-    def api(self, path):
-        """GET ``path``; return the parsed JSON."""
+    def api(self, path, method="GET", fields=None):
+        """Call ``path``, with ``fields`` as a JSON body; return the JSON."""
         args = ["glab", "api"] + (
             list(path) if isinstance(path, (list, tuple)) else [path]
         )
+        if method != "GET":
+            args += ["-X", method]
+        stdin = None
+        if fields is not None:
+            # glab sends --input as it is and names no type for it.
+            args += ["-H", "Content-Type: application/json", "--input", "-"]
+            stdin = json.dumps(fields)
         last_error = None
         for attempt in range(1, 7):
             try:
                 completed = subprocess.run(
                     args,
+                    input=stdin,
                     capture_output=True,
                     text=True,
                     encoding="utf-8", errors="replace",
@@ -74,11 +85,17 @@ class GlabClient:
                 try:
                     return json.loads(completed.stdout or "null")
                 except ValueError as exc:
+                    if method != "GET":
+                        # The write is done; only its answer is unreadable.
+                        return None
                     last_error = "bad JSON: %s" % exc
                 break
             last_error = (completed.stderr or "").strip() or (
                 "exit %d" % completed.returncode
             )
+            if method != "GET":
+                # The write may have arrived; a second one could post twice.
+                break
             if attempt < 6:
                 time.sleep(2 * attempt)
         raise GlabError("glab api failed: %s" % last_error)
@@ -261,6 +278,97 @@ def _paged(client, base, max_pages=50):
             break
         page += 1
     return items
+
+
+def _no_quick_actions(text):
+    """``text`` with no line that GitLab would run as a quick action.
+
+    GitLab carries out a line of a note that starts with ``/merge``,
+    ``/close`` or another command, as the user who posted it. The text of a
+    finding comes from an engine that read the change under review. A
+    backslash keeps the line as text; a path such as ``/usr/bin`` is no
+    command and stays. GitLab drops every carriage return first, so none is
+    left in front of a slash.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"(?m)^/(?=[A-Za-z_]+(?![\w/.-]))", r"\\/", text)
+
+
+def _find_own_note(client, notes_path):
+    """The signed-in user's whole-MR Radarhound note, if any.
+
+    A note by anyone else is never edited, and neither is one that only
+    quotes the marker.
+    """
+    from .github import COMMENT_MARKER
+
+    user = client.api("user")
+    login = user.get("username") if isinstance(user, dict) else None
+    if not login:
+        raise GlabError(
+            "could not read the signed-in GitLab user (glab auth status)")
+    notes = _paged(client, notes_path)
+    if not isinstance(notes, list):
+        raise GlabError("could not read the notes of the merge request")
+    for note in notes:
+        if (isinstance(note, dict) and not note.get("system")
+                and str(note.get("body") or "").startswith(COMMENT_MARKER)
+                and str((note.get("author") or {}).get("username") or "")
+                .lower() == str(login).lower()):
+            return note
+    return None
+
+
+class PostTarget:
+    """Where ``--post`` writes: one GitLab merge request.
+
+    The same rules as on GitHub: one note, edited by the next ``--post``;
+    a review of only the newest commits gets a note of its own.
+    """
+
+    error = GlabError
+
+    def __init__(self, client, project, number, web_url=""):
+        self.client = client
+        self.number = number
+        self.web_url = str(web_url or "")
+        self.notes_path = "projects/%s/merge_requests/%d/notes" % (
+            encode_project(project), number)
+        self.label = "merge request !%d" % number
+        self.key = "%s!%d" % (str(project).lower(), number)
+
+    def _link(self, head_sha):
+        """The link builder of the project, None when its address is not
+        known. GitLab writes a range as ``#L3-7``."""
+        base = re.split(r"/(?:-/)?merge_requests/", self.web_url)[0]
+        if not base or base == self.web_url or not head_sha:
+            return None
+
+        def link(path, start, end):
+            anchor = "#L%s" % start
+            if end and end != start:
+                anchor += "-%s" % end
+            return "%s/-/blob/%s/%s%s" % (base, head_sha, path, anchor)
+
+        return link
+
+    def post(self, payload, head_sha):
+        """Post ``payload`` as the review note; (url, updated)."""
+        from .github import comment_body, is_partial
+
+        body = _no_quick_actions(comment_body(
+            payload, link=self._link(head_sha), host="GitLab"))
+        own = (None if is_partial(payload)
+               else _find_own_note(self.client, self.notes_path))
+        if own and own.get("id"):
+            path, method = "%s/%s" % (self.notes_path, own["id"]), "PUT"
+        else:
+            path, method = self.notes_path, "POST"
+        note = self.client.api(path, method=method, fields={"body": body})
+        note_id = (note.get("id") if isinstance(note, dict) else None)
+        url = ("%s#note_%s" % (self.web_url, note_id)
+               if self.web_url and note_id else None)
+        return url, method == "PUT"
 
 
 def decline_regex():
@@ -553,6 +661,7 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     """
     from . import config as config_mod
     from . import feedback as feedback_mod
+    from .github import COMMENT_MARKER, LATEST_MARKER
 
     root = Path(root)
     if cfg is None:
@@ -619,8 +728,12 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
                 marker = found
                 break
         if marker is not None:
-            fp = marker.group(1)
             marker_note = notes[marker_index]
+            if str(marker_note.get("body") or "").startswith(
+                    (COMMENT_MARKER, LATEST_MARKER)):
+                # The note of --post: a reply to it names no finding.
+                continue
+            fp = marker.group(1)
             marker_author = (
                 (marker_note.get("author") or {}).get("username"))
             for note in notes[marker_index + 1:]:
@@ -918,6 +1031,7 @@ def feedback_mod_load_lessons(root, fp):
 __all__ = [
     "GlabClient",
     "GlabError",
+    "PostTarget",
     "build_matcher_task",
     "decline_regex",
     "discussion_replies",

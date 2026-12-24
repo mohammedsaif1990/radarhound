@@ -86,8 +86,6 @@ class SourceUnreadTest(unittest.TestCase):
         body = github_mod.comment_body(
             {"id": "r1", "findings": [finding]}, "o/r", "a" * 40)
         self.assertIn("could not read some source", body)
-        self.assertIn("could not read some source",
-                      review_mod._finding_md_block(finding))
 
     def test_the_line_names_what_it_could_not_read(self):
         line = output_mod.source_unread_line(_finding(

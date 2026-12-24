@@ -62,6 +62,23 @@ change behaviour.
 ### Security
 
 - The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The classifier call of `router = "b"` runs in an empty folder and no longer in your checkout. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
+### Changed
+
+- `rh review --mr N --post` now posts the review on the GitLab merge request.
+  Until now it printed the `glab` calls and posted nothing. The rules are
+  those of `--pr N --post`: one note, edited by the next `--post`; the whole
+  merge request unless `--scope latest` is given, which adds a note of its
+  own; exit 1 when the post fails (#10).
+
+### Fixed
+
+- `rh review --mr N` prints one line and exits 2 when `glab` cannot read the
+  merge request, instead of a traceback (#10).
+- `rh review --pr N --post --resume` says that nothing was posted when the
+  resumed review is still incomplete, instead of asking for
+  `gitlab_project` (#10).
+- `rh learn --from-gitlab` leaves out replies to the note that `--post`
+  writes: such a reply names no finding (#10).
 
 ## [0.1.21] - 2026-12-23
 

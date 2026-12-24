@@ -1186,7 +1186,11 @@ def _fetch_gitlab_mr(cfg, mr, client):
     if client is None:
         client = gitlab_mod.GlabClient()
     project = gitlab_mod._project_or_exit(cfg)
-    mr_data = gitlab_mod.fetch_mr(client, project, mr_number)
+    try:
+        mr_data = gitlab_mod.fetch_mr(client, project, mr_number)
+    except gitlab_mod.GlabError as exc:
+        print("radarhound: %s" % exc, file=sys.stderr)
+        raise SystemExit(2)
     diff_refs = mr_data.get("diff_refs") or {}
     base_sha = diff_refs.get("base_sha") or ""
     head_sha = diff_refs.get("head_sha") or ""
@@ -1232,8 +1236,9 @@ def _earlier_run_note(payload):
         return ""
 
 
-def _post_pr_review(client, repo, number, payload, head_sha, quiet=True):
-    """Post or update the PR comment. Returns (url, error); never raises.
+def _post_review(target, payload, head_sha, quiet=True):
+    """Post or update the review comment on ``target``, the ``PostTarget``
+    of a pull or merge request. Returns (url, error); never raises.
 
     A review of only the latest push adds its own comment and never edits
     the whole-PR one, whose findings may still apply. With no new
@@ -1248,38 +1253,30 @@ def _post_pr_review(client, repo, number, payload, head_sha, quiet=True):
         if (payload.get("status") or "reviewed") != "reviewed":
             # A docs-only or empty push: no code was reviewed to report on.
             print("radarhound: nothing in the latest commits needed a "
-                  "review; nothing was posted on pull request #%d" % number,
+                  "review; nothing was posted on %s" % target.label,
                   file=sys.stderr)
             return None, None
         if not quiet:
             # The latest commits were reviewed; what is empty is the
             # findings (#101).
             print("radarhound: the latest commits have no new findings; "
-                  "nothing was posted on pull request #%d "
-                  "(post_quiet_reviews is off)" % number, file=sys.stderr)
+                  "nothing was posted on %s "
+                  "(post_quiet_reviews is off)" % target.label,
+                  file=sys.stderr)
             return None, None
     try:
-        url, updated = github_mod.post_review(
-            client, repo, number,
-            github_mod.comment_body(payload, repo, head_sha),
-            partial=partial)
-    except github_mod.GhError as exc:
-        print("radarhound: the review is saved, but posting it to pull "
-              "request #%d failed: %s" % (number, exc), file=sys.stderr)
+        url, updated = target.post(payload, head_sha)
+    except target.error as exc:
+        print("radarhound: the review is saved, but posting it to %s "
+              "failed: %s" % (target.label, exc), file=sys.stderr)
         return None, str(exc)
-    print("radarhound: %s the review comment on pull request #%d: %s"
-          % ("updated" if updated else "posted", number, url or ""),
+    print("radarhound: %s the review comment on %s: %s"
+          % ("updated" if updated else "posted", target.label, url or ""),
           file=sys.stderr)
     return url, None
 
 
 _POST_PENDING = "post-pending.json"
-
-
-def _pending_key(repo, number):
-    # Lower case, as github.state_key: the configured and the origin
-    # spelling of the repo may differ in case.
-    return "%s#%d" % (str(repo).lower(), number)
 
 
 def _read_pending(root):
@@ -1323,33 +1320,33 @@ def _write_pending(root, data):
         return False
 
 
-def _mark_post_pending(root, repo, number, json_path):
+def _mark_post_pending(root, target, json_path):
     """Remember a latest-push review whose post failed or was held (#27).
 
     Its state already moved to the new head, so the next run finds nothing
     new and would never post it; ``_retry_pending_posts`` does."""
     data = _read_pending(root)
-    key = _pending_key(repo, number)
+    key = target.key
     names = _pending_names(data, key)
     name = Path(json_path).name
     if name not in names:
         names.append(name)
     data[key] = names
     if _write_pending(root, data):
-        print("radarhound: the next --post run for pull request #%d posts "
-              "it" % number, file=sys.stderr)
+        print("radarhound: the next --post run for %s posts it"
+              % target.label, file=sys.stderr)
     else:
         print("radarhound: a later run will not post it; the review is "
               "saved in %s" % json_path, file=sys.stderr)
 
 
-def _retry_pending_posts(root, client, repo, number, quiet=True):
+def _retry_pending_posts(root, target, quiet=True):
     """Post saved latest-push reviews whose post failed earlier (#27),
     oldest first; stop at the first that fails again. The file is
     rewritten after each post, so an interrupt does not post one twice.
     Returns the number still pending."""
     data = _read_pending(root)
-    key = _pending_key(repo, number)
+    key = target.key
     names = _pending_names(data, key)
     if names != data.get(key):
         data[key] = names
@@ -1364,9 +1361,9 @@ def _retry_pending_posts(root, client, repo, number, quiet=True):
         if isinstance(payload, dict):
             print("radarhound: posting review %s, whose post failed before"
                   % (payload.get("id") or name), file=sys.stderr)
-            _url, error = _post_pr_review(
-                client, repo, number, payload,
-                str(payload.get("head_sha") or ""), quiet=quiet)
+            _url, error = _post_review(
+                target, payload, str(payload.get("head_sha") or ""),
+                quiet=quiet)
             if error is not None:
                 break
         # Posted, or gone or unreadable: nothing left to post.
@@ -3113,8 +3110,8 @@ def mode_filter(findings, mode):
 
 def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                         scope_choice_str, scope_note, pre_existing_flag,
-                        dry_run, engines, memory_dir, mr, pr, post,
-                        client, mr_branch, mr_number, pr_number, pr_repo,
+                        dry_run, engines, memory_dir, mr, pr,
+                        post_target, mr_branch, mr_number, pr_number,
                         diff_refs, review_context, report_mode, started,
                         branch_arg, rerun_flags):
     """Finish the newest incomplete questions-mode review (``--resume``).
@@ -3589,16 +3586,15 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     if resume_mod.should_advance_state(merged):
         _remember_head(state, state_file, state_key, scope)
     posted_url, post_error = None, None
-    if post and pr_number is not None and merged.get("status") \
-            == "reviewed":
-        posted_url, post_error = _post_pr_review(
-            client, pr_repo, pr_number, merged, scope.head_sha,
+    if post_target is not None and merged.get("status") == "reviewed":
+        posted_url, post_error = _post_review(
+            post_target, merged, scope.head_sha,
             quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
         if post_error is not None and _is_partial_payload(merged):
-            _mark_post_pending(root, pr_repo, pr_number, json_path)
-    elif post:
-        _print_post_dry_run(
-            root, cfg, mr_number, diff_refs, merged, chunks, scope)
+            _mark_post_pending(root, post_target, json_path)
+    elif post_target is not None:
+        print("radarhound: the resumed review is still incomplete; nothing "
+              "was posted on %s" % post_target.label, file=sys.stderr)
     _repeat_engine_notes(_engine_notes)
     print(str(md_path))
     return {
@@ -3735,9 +3731,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     ``engines`` optionally injects ``{name: engine}`` instances (tests);
     names not injected are built from config. ``memory_dir`` is the
     global ``--memory-dir`` (lessons/feedback/learned memory). ``mr``
-    is a GitLab MR number (``--mr``); ``post`` prints the ``--post``
-    dry-run glab calls. ``pr`` is a GitHub pull request number
-    (``--pr``); with ``post`` the review is posted as one PR comment.
+    is a GitLab MR number (``--mr``), ``pr`` a GitHub pull request
+    number (``--pr``); with ``post`` the review is posted there as one
+    comment.
     ``client`` injects a GlabClient or GhClient (tests).
     ``title``/``description_file`` supply local MR context (B4);
     ``context`` directly supplies ``{"title", "description"}``.
@@ -3849,8 +3845,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     mr_branch = None
     diff_refs = None
     pr_number = None
+    # Where --post writes; stays None without --post and on --dry-run.
+    post_target = None
     _pending_left = 0
-    pr_repo = None
     if pr is not None:
         from . import github as github_mod
 
@@ -3875,9 +3872,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             raise SystemExit(2)
         mr_data = {"title": _pr_title, "description": _pr_body}
         if post and not dry_run:
-            _pending_left = _retry_pending_posts(
-                root, client, pr_repo, pr_number,
-                quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
+            post_target = github_mod.PostTarget(client, pr_repo, pr_number)
     if mr is not None or pr is not None:
         if mr is not None:
             (mr_number, mr_data, diff_refs, base_sha, head_sha,
@@ -3890,6 +3885,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 root, getattr(cfg, "gitlab_project", "") or "", mr_number,
                 base_sha, head_sha, fetch=not (no_fetch or dry_run),
                 target_branch=(mr_data or {}).get("target_branch") or "")
+            if post and not dry_run:
+                post_target = _gitlab_fetch_mod.PostTarget(
+                    client, _gitlab_fetch_mod._project_or_exit(cfg),
+                    mr_number, (mr_data or {}).get("web_url") or "")
+        if post_target is not None:
+            _pending_left = _retry_pending_posts(
+                root, post_target,
+                quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
         _check_head_present(root, head_sha)
         if _scope_choice_str == "mr":
             _mr_full = True
@@ -3916,9 +3919,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 _scope_note = _latest_whole(mr_branch, _candidate, root)
                 _mr_full = True
         else:
-            # The PR comment replaces the earlier one, so a posted review
-            # covers the whole pull request unless --scope latest is asked.
-            _mr_full = full or (pr is not None and post)
+            # The posted comment replaces the earlier one, so a posted
+            # review covers the whole pull or merge request unless --scope
+            # latest is asked.
+            _mr_full = full or post
         scope = _resolve_mr_scope(
             root, base_sha, head_sha, mr_branch, _mr_full, state)
         # A PR's key is not a ref (github:owner/name#N); use the sha.
@@ -4094,20 +4098,16 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 break
         if _dup_match is not None:
             _dup_posted, _dup_post_error = None, None
-            if post and pr_number is not None and _is_partial_payload(
-                    _dup_match):
+            if post_target is not None and _is_partial_payload(_dup_match):
                 # A latest-push review always posts a NEW comment, so
                 # posting a saved one again would add a copy of it.
                 print("radarhound: this review of the latest push was "
                       "saved before; it is not posted again",
                       file=sys.stderr)
-            elif post and pr_number is not None:
-                _dup_posted, _dup_post_error = _post_pr_review(
-                    client, pr_repo, pr_number, _dup_match, scope.head_sha,
+            elif post_target is not None:
+                _dup_posted, _dup_post_error = _post_review(
+                    post_target, _dup_match, scope.head_sha,
                     quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
-            elif post:
-                print("radarhound: --post ignored: nothing new to post",
-                      file=sys.stderr)
             try:
                 if (_scope_choice_str != "commit"
                         and state.get(_dup_state_key) != scope.head_sha):
@@ -4202,8 +4202,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             scope_choice_str=_scope_choice_str, scope_note=_scope_note,
             pre_existing_flag=pre_existing, dry_run=dry_run,
             engines=engines, memory_dir=memory_dir, mr=mr, pr=pr,
-            post=post, client=client, mr_branch=mr_branch,
-            mr_number=mr_number, pr_number=pr_number, pr_repo=pr_repo,
+            post_target=post_target, mr_branch=mr_branch,
+            mr_number=mr_number, pr_number=pr_number,
             diff_refs=diff_refs, review_context=review_context,
             report_mode=_effective_report_mode,
             started=started, branch_arg=branch, rerun_flags=rerun_flags)
@@ -4360,17 +4360,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         print(decision.reason)
         print(str(md_path))
         _skip_posted, _skip_post_error = None, None
-        if post and pr_number is not None:
+        if post_target is not None:
             # A skipped review of the whole pull request still answers on
             # it, so the author is not left waiting for a comment that
             # never comes. A skipped look at only the latest push posts
-            # nothing (see _post_pr_review).
-            _skip_posted, _skip_post_error = _post_pr_review(
-                client, pr_repo, pr_number, payload, scope.head_sha,
+            # nothing (see _post_review).
+            _skip_posted, _skip_post_error = _post_review(
+                post_target, payload, scope.head_sha,
                 quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
-        elif post:
-            print("radarhound: --post ignored: nothing was reviewed",
-                  file=sys.stderr)
         return {
             "pr": pr_number,
             "posted_url": _skip_posted,
@@ -4812,23 +4809,21 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
 
     posted_url = None
     post_error = None
-    if (post and pr_number is not None and _pending_left
+    if (post_target is not None and _pending_left
             and _is_partial_payload(payload)):
         # An older latest-push review is still not posted: this one waits
         # behind it, so the comments keep their order (#27).
-        print("radarhound: an earlier review of this pull request is still "
-              "not posted; this one is held behind it", file=sys.stderr)
+        print("radarhound: an earlier review of %s is still not posted; "
+              "this one is held behind it" % post_target.label,
+              file=sys.stderr)
         post_error = "an earlier review is still not posted"
-        _mark_post_pending(root, pr_repo, pr_number, json_path)
-    elif post and pr_number is not None:
-        posted_url, post_error = _post_pr_review(
-            client, pr_repo, pr_number, payload, scope.head_sha,
+        _mark_post_pending(root, post_target, json_path)
+    elif post_target is not None:
+        posted_url, post_error = _post_review(
+            post_target, payload, scope.head_sha,
             quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
         if post_error is not None and _is_partial_payload(payload):
-            _mark_post_pending(root, pr_repo, pr_number, json_path)
-    elif post:
-        _print_post_dry_run(
-            root, cfg, mr_number, diff_refs, payload, chunks, scope)
+            _mark_post_pending(root, post_target, json_path)
     def _call_failed(record):
         if isinstance(record, dict) and "failed" in record:
             return bool(record.get("failed"))
@@ -5113,85 +5108,6 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             pass
         except OSError:
             pass
-
-
-def _finding_md_block(finding):
-    """Render one finding as the md block used for ``--post`` bodies."""
-    lines = []
-    from . import output as _out
-    # The same notes and location wording as the report (#171 review).
-    lines.append("### %s: %s%s" % (
-        finding.get("severity", ""), finding.get("title", ""),
-        "" if _out._is_code_finding(finding) else _out._label_notes(finding)))
-    lines.append("")
-    if finding.get("file"):
-        lines.append("%s:%s-%s%s" % (
-            finding.get("file", ""),
-            finding.get("line_start", ""),
-            finding.get("line_end", ""),
-            _out.line_mark(finding),
-        ))
-    else:
-        lines.append("(no file location)")
-    lines.append("")
-    lines.append(str(finding.get("body", "")))
-    from . import output as output_mod
-
-    bad_cites = output_mod.bad_cites_line(finding)
-    if bad_cites:
-        lines.append("")
-        lines.append(bad_cites)
-    moved = output_mod.relocated_cites_line(finding)
-    if moved:
-        lines.append("")
-        lines.append(moved)
-    unread = output_mod.source_unread_line(finding)
-    if unread:
-        lines.append("")
-        lines.append(unread)
-    return "\n".join(lines)
-
-
-def _print_post_dry_run(root, cfg, mr_number, diff_refs, payload,
-                        chunks, scope):
-    """Print the ``--post`` dry-run ``glab api`` calls (no POST)."""
-    from . import gitlab as gitlab_mod
-
-    project = gitlab_mod._project_or_exit(cfg)
-    encoded = gitlab_mod.encode_project(project)
-    refs = diff_refs or {}
-    base_sha = refs.get("base_sha", "")
-    start_sha = refs.get("start_sha", "")
-    head_sha = refs.get("head_sha", "")
-    counts = "findings %d, files %d, depth %s" % (
-        len(payload.get("findings") or []),
-        len(payload.get("files") or []),
-        (payload.get("decision") or {}).get("depth", ""),
-    )
-    header = "Radarhound review %s range %s (%s)" % (
-        payload.get("id", ""), payload.get("range", ""), counts)
-    notes_argv = [
-        "glab", "api", "-X", "POST",
-        "projects/%s/merge_requests/%d/notes" % (encoded, mr_number),
-        "-f", "body=%s" % header,
-    ]
-    print("DRY-RUN: %r" % (notes_argv,))
-    for finding in payload.get("findings") or []:
-        body = _finding_md_block(finding) + "\n\n<!-- radarhound fp=%s -->" % (
-            finding.get("fp", ""))
-        argv = [
-            "glab", "api", "-X", "POST",
-            "projects/%s/merge_requests/%d/discussions" % (
-                encoded, mr_number),
-            "-f", "body=%s" % body,
-            "-f", "position[position_type]=text",
-            "-f", "position[base_sha]=%s" % base_sha,
-            "-f", "position[start_sha]=%s" % start_sha,
-            "-f", "position[head_sha]=%s" % head_sha,
-            "-f", "position[new_path]=%s" % finding.get("file", ""),
-            "-f", "position[new_line]=%s" % finding.get("line_start", ""),
-        ]
-        print("DRY-RUN: %r" % (argv,))
 
 
 def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,

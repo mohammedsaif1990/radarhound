@@ -53,15 +53,17 @@ class PostPendingTest(unittest.TestCase):
             return None
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def _retry(self, client):
+    def _retry(self, client, number=7):
         with redirect_stderr(io.StringIO()) as err:
             n = review_mod._retry_pending_posts(
-                self.root, client, "acme/widget", 7)
+                self.root,
+                github_mod.PostTarget(client, "acme/widget", number))
         return n, err.getvalue()
 
-    def _mark(self, path):
+    def _mark(self, path, repo="acme/widget"):
         with redirect_stderr(io.StringIO()):
-            review_mod._mark_post_pending(self.root, "acme/widget", 7, path)
+            review_mod._mark_post_pending(
+                self.root, github_mod.PostTarget(None, repo, 7), path)
 
     def test_nothing_pending_posts_nothing(self):
         client = _Client()
@@ -105,10 +107,7 @@ class PostPendingTest(unittest.TestCase):
 
     def test_another_pull_request_is_left_alone(self):
         self._mark(self._save("r1", "a" * 40))
-        with redirect_stderr(io.StringIO()):
-            n = review_mod._retry_pending_posts(
-                self.root, _Client(), "acme/widget", 8)
-        self.assertEqual(n, 0)
+        self.assertEqual(self._retry(_Client(), 8)[0], 0)
         self.assertEqual(self._pending(), {"acme/widget#7": ["r1.json"]})
 
     def test_bad_names_and_values_are_dropped(self):
@@ -120,18 +119,12 @@ class PostPendingTest(unittest.TestCase):
         self.assertEqual(self._retry(client)[0], 0)
         self.assertEqual(len(client.posts), 1)
         self.assertEqual(self._pending(), {"acme/widget#8": "r1.json"})
-        with redirect_stderr(io.StringIO()):
-            left = review_mod._retry_pending_posts(
-                self.root, client, "acme/widget", 8)
-        self.assertEqual(left, 0)
+        self.assertEqual(self._retry(client, 8)[0], 0)
         self.assertEqual(len(client.posts), 1)
         self.assertIsNone(self._pending())
 
     def test_the_key_ignores_the_repo_case(self):
-        self._save("r1", "a" * 40)
-        with redirect_stderr(io.StringIO()):
-            review_mod._mark_post_pending(
-                self.root, "Acme/Widget", 7, self.reviews / "r1.json")
+        self._mark(self._save("r1", "a" * 40), "Acme/Widget")
         client = _Client()
         self._retry(client)
         self.assertEqual(len(client.posts), 1)

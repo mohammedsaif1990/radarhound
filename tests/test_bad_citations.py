@@ -8,7 +8,6 @@ from pathlib import Path
 from radarhound import findings as findings_mod
 from radarhound import github as github_mod
 from radarhound import output as output_mod
-from radarhound import review as review_mod
 
 
 # src/app.py (10 lines in the tree) gained lines 2-6; old line 6 was
@@ -152,7 +151,8 @@ class FlagTest(unittest.TestCase):
                            verdict="CONFIRMED", cause="src/app.py:6")
         findings_mod.flag_bad_citations([finding], self.tmp, _DIFFS)
         self.assertIn("shown at the verifier's cause",
-                      review_mod._finding_md_block(finding))
+                      github_mod.comment_body(
+                          {"id": "r1", "findings": [finding]}))
 
     def test_bare_name_evidence_means_the_findings_own_file(self):
         # lib.py is the only file of that name, so it is checked too (#150).
@@ -301,12 +301,6 @@ class RenderTest(unittest.TestCase):
                                                      body=self.BODY)]}
         body = github_mod.comment_body(payload, "o/r", "a" * 40)
         self.assertIn("**Check the citation: `src/lib.py:769`", body)
-
-    def test_gitlab_block_carries_it(self):
-        block = review_mod._finding_md_block(_finding(bad_cites=self.BAD,
-                                                      body=self.BODY))
-        self.assertIn("Check the citation: `src/lib.py:769`", block)
-
 
     def test_a_cite_only_in_dropped_evidence_is_not_shown(self):
         # #155: the note sent readers of a correct finding to a line that

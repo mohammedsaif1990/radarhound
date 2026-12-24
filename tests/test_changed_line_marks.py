@@ -72,7 +72,6 @@ class ReportMarkTest(docs_tests.FilterOrderTest):
         texts = {
             "report": output_mod.render_markdown(payload, [], scope),
             "comment": github_mod.comment_body(payload, "o/r", "a" * 40),
-            "note": "\n".join(map(review_mod._finding_md_block, found)),
         }
         for name, text in texts.items():
             with self.subTest(name):

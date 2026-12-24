@@ -7,7 +7,8 @@ network connection of its own. It runs three kinds of program on your machine:
 |---|---|---|
 | `git` | To read your commits and build the snapshot | Nothing. It fetches the base branch from your own remote before a review (`--no-fetch` turns that off), and the followed branch in `rh follow` |
 | The engine CLI you configured (Claude Code by default) | To review the code | The prompt and the files the engine reads, to that CLI's provider, under your own account and that provider's terms |
-| `glab` (optional) | For `--mr` and `rh learn --from-gitlab` | Read requests to your own GitLab, with your own login |
+| `gh` (optional) | For `--pr` | Read requests to GitHub, with your own login; with `--post`, the review as a comment |
+| `glab` (optional) | For `--mr` and `rh learn --from-gitlab` | Read requests to your own GitLab, with your own login; with `--post`, the review as a note |
 
 ## What an engine can see
 
@@ -39,6 +40,6 @@ temporary folder. Add `.radarhound/` to your
 `.gitignore` unless you want to share reviews and lessons with your team.
 
 `rh review --pr N --post` posts the review as a comment on GitHub pull request
-N, where everyone who can see the pull request can read it. Without `--post`,
-nothing is posted. For GitLab, `--mr N --post` prints the API calls it would
-make and posts nothing.
+N, and `rh review --mr N --post` as a note on GitLab merge request N, where
+everyone who can see the pull or merge request can read it. Without `--post`,
+nothing is posted.

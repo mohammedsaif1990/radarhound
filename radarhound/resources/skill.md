@@ -31,7 +31,8 @@ Useful flags:
 - `--mode scout`: material findings only
 - `--pr N`: review GitHub pull request N. Add `--post` only when the user asks
   to post the review on the pull request.
-- `--mr N`: review GitLab merge request N
+- `--mr N`: review GitLab merge request N. Add `--post` only when the user asks
+  to post the review on the merge request.
 - `--dry-run`: show what would be reviewed, write nothing
 
 Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error,
