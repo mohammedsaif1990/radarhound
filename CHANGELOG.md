@@ -118,6 +118,7 @@ change behaviour.
 ### Changed
 
 - The verifier can remove a finding only when it names a line of code that shows the finding is wrong. A refutation without one, or with a line that does not exist, is kept as `UNSURE` with the verifier's reason. The review JSON keeps the lines of each refutation (#91).
+- A finding can have the stakes `users`: the failure reaches customers or end users at scale, such as a message to the wrong people, a broken update or an outage. It counts like `money`, `stock` and `data`: the call is `fix now`, the severity is not lowered for being rare, and scout mode shows it. Before, the verifier could only answer `none` (#99).
 
 ## [0.1.21] - 2026-12-23
 

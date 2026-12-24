@@ -41,13 +41,18 @@ def normalize_title(title):
 _SEVERITY_RANK = {"Minor": 0, "Major": 1, "Critical": 2}
 
 
+#: The stakes that make a finding material: the failure costs money or
+#: stock, damages data, or reaches users at scale (#99).
+HARM_STAKES = ("money", "stock", "data", "users")
+
+
 def propose_call(finding):
     """Return the triage call for a verified finding (B10, B35a).
 
     ``"note"`` for ``kind`` in (``"test"``, ``"doc"``), before the
     origin check (a pre-existing test or doc note is still a note);
     ``"separate task"`` when the defect predates the change;
-    ``"fix now"`` when money, stock or data is at stake; ``"lean"``
+    ``"fix now"`` for one of ``HARM_STAKES``; ``"lean"``
     for a rare, no-stakes finding whose fix is heavy (#44); ``"fix
     now"`` when the failure is silent; ``"lean"`` for a rare, visible,
     no-stakes finding. Any ``None`` input falls through to
@@ -81,7 +86,7 @@ def propose_call(finding):
         cost = None
     if origin == "pre-existing":
         return "separate task"
-    if stakes in ("money", "stock", "data"):
+    if stakes in HARM_STAKES:
         return "fix now"
     # A rare failure with nothing at stake whose fix is a redesign is not
     # worth holding this change for, silent or not (#44).

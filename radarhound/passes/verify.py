@@ -21,7 +21,7 @@ from pathlib import Path
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
 
 ORIGINS = ("introduced", "worsened", "pre-existing")
-STAKES = ("money", "stock", "data", "none")
+STAKES = ("money", "stock", "data", "users", "none")
 LIKELIHOODS = ("common", "occasional", "rare")
 COSTS = ("quick", "heavy")
 
@@ -56,7 +56,12 @@ VERDICT_INSTRUCTION = (
     "the defect, cite the old line."
     " For worsened, why_call also names what already failed before the "
     "change (the existing callers or paths),"
-    ' "stakes":"money|stock|data|none",'
+    ' "stakes":"money|stock|data|users|none"'
+    " (what the failure harms, not how the defect looks: a missing check on "
+    "a refund is money. money: also orders, payments and refunds; users: it "
+    "reaches customers or end users, not only one screen, such as a message "
+    "that is wrong, missing or sent to the wrong people, a broken update, an "
+    "outage; none: nothing of these),"
     " \"visible\":true (the user sees the failure: an error, a refusal, a "
     "wrong number on screen) or false (a silent wrong success or a silent "
     "loss),"

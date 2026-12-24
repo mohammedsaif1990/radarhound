@@ -3048,10 +3048,11 @@ def mode_filter(findings, mode):
     ``"hound"`` shows everything (today's behaviour); ``"scout"`` shows
     only material findings: Critical/Major severities, or code findings
     (a missing ``kind`` counts as code) with verdict CONFIRMED and
-    stakes ``money``/``stock``/``data`` or None (unknown stakes is never
+    stakes in ``findings.HARM_STAKES`` or None (unknown stakes is never
     taken as "no stakes"). A group goes with its head: when the head is
     hidden its members are hidden too; when it is shown so are they.
     """
+    from . import findings as findings_mod
     items = list(findings or [])
     if mode != "scout":
         return list(items), []
@@ -3080,7 +3081,7 @@ def mode_filter(findings, mode):
             stakes = None
         if stakes is None:
             return True
-        return stakes in ("money", "stock", "data")
+        return stakes in findings_mod.HARM_STAKES
     head_shown = {}
     for item in items:
         try:

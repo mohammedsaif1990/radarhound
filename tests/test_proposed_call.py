@@ -95,6 +95,19 @@ class VerifyFieldsTest(unittest.TestCase):
         self.assertEqual(verdicts[0]["cost"], "quick")
         self.assertEqual(verdicts[0]["why_call"], "Money is at stake.")
 
+    def test_parses_the_users_stake(self):
+        # #99: harm to users that is not money, stock or data.
+        verdicts = verify_mod.parse_verdicts(
+            _verdict_line(0, stakes="Users"), 1)
+        self.assertEqual(verdicts[0]["stakes"], "users")
+
+    def test_instruction_says_what_the_stakes_mean(self):
+        text = verify_mod.VERDICT_INSTRUCTION
+        self.assertIn('"stakes":"money|stock|data|users|none"', text)
+        self.assertIn("what the failure harms, not how the defect looks",
+                      text)
+        self.assertIn("users: it reaches customers or end users", text)
+
     def test_missing_fields_still_apply_verdict_with_nones(self):
         verdicts = verify_mod.parse_verdicts(_verdict_line(0), 1)
         self.assertEqual(verdicts[0]["verdict"], "CONFIRMED")
@@ -171,6 +184,13 @@ class ProposeCallTest(unittest.TestCase):
                        visible=True, likelihood="common"),
             "fix now")
 
+    def test_introduced_rare_visible_users_is_fix_now(self):
+        # #99: the same finding with stakes "none" is lean (next test).
+        self.assertEqual(
+            self._call(origin="introduced", stakes="users",
+                       visible=True, likelihood="rare"),
+            "fix now")
+
     def test_introduced_rare_visible_no_stakes_is_lean(self):
         self.assertEqual(
             self._call(origin="introduced", stakes="none",
@@ -230,6 +250,15 @@ class CappedSeverityTest(unittest.TestCase):
         finding = {"severity": "Major", "likelihood": "rare",
                    "stakes": "money", "visible": True}
         self.assertEqual(findings_mod.capped_severity(finding), "Major")
+
+    def test_users_rare_major_from_the_verifier_stays_major(self):
+        # #99: the answer as the verify parser reads it.
+        verdict = verify_mod.parse_verdicts(
+            _verdict_line(0, origin="introduced", stakes="users",
+                          visible=True, likelihood="rare"), 1)[0]
+        _kind, kept = verify_mod._split_verdict(
+            dict(_finding(), severity="Major"), verdict)
+        self.assertEqual(findings_mod.capped_severity(kept), "Major")
 
     def test_annotate_sets_call_raw_and_capped(self):
         findings = [
