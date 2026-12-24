@@ -129,6 +129,7 @@ rh review --scope latest       # only what changed since the last review (all of
 rh review --scope commit       # only the head commit, against its first parent
 rh review --mode scout         # material findings only (default: hound, everything real)
 rh review --again --engine verify=codex   # another engine for one pass, this review only
+rh review --again --profile cross         # the engines of [engine_profiles.cross] in the config, this review only
 rh review --pr 42              # review GitHub pull request 42 (fetches it if needed)
 rh review --pr 42 --post       # ...and post the review as one comment on the PR
 rh review --pr 42 --post --scope latest   # after a push: a new comment, only if it found something
@@ -255,6 +256,7 @@ comment on every key. The ones you will touch first:
 |---|---|
 | `target_branch` | Base branch for the merge-base |
 | `hunt_engines`, `verify_engine` | Which engine runs each pass (`--engine` changes it for one review) |
+| `[engine_profiles.<name>]` | Engines for several passes under one name, for example `verify = "codex"`; `rh review --profile <name>` and `rh eval --profile <name>` use them for one run |
 | `high_risk` | Globs that always get a deep review |
 | `max_calls_per_review`, `max_minutes` | Budgets for one review |
 | `max_scope_files` | A review of more files with changed lines than this is refused unless `--force`; binary files and pure renames do not count (default 500, 0 = off) |

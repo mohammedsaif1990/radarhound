@@ -17,6 +17,7 @@ from radarhound import canary as canary_mod
 from radarhound import cli
 from radarhound import config as config_mod
 from radarhound import enginechoice
+from radarhound import eval as eval_mod
 from radarhound import review as review_mod
 from radarhound.engines.fake import FakeEngine
 
@@ -53,6 +54,87 @@ class ParseTest(unittest.TestCase):
                 enginechoice.parse(items)
             self.assertEqual(end.exception.code, 2)
             self.assertIn(said, err.getvalue())
+
+
+class ProfileTest(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.mkdtemp(prefix="rh-test-profile-")
+        self.addCleanup(shutil.rmtree, root, True)
+        self.root = Path(root).resolve()
+        (self.root / ".radarhound").mkdir()
+        (self.root / ".radarhound" / "config.toml").write_text(
+            '[engine_profiles.cross]\nverify = "codex"\nhunt = "claude"\n'
+            '[engine_profiles.typo]\nverfy = "codex"\n'
+            "[engine_profiles.number]\nverify = 3\n"
+            "[engine_profiles.empty]\n", encoding="utf-8")
+        self.cfg = config_mod.load(self.root)
+
+    def test_a_profile_names_several_passes_and_engine_wins(self):
+        both = {"verify": "codex", "hunt": "claude"}
+        self.assertEqual(
+            enginechoice.with_profile(self.cfg, "cross", {}), both)
+        self.assertEqual(
+            enginechoice.with_profile(self.cfg, "cross", {"hunt": "agy"}),
+            {"verify": "codex", "hunt": "agy"})
+        self.assertEqual(
+            enginechoice.with_profile(self.cfg, None, {"hunt": "agy"}),
+            {"hunt": "agy"})
+        # The profile in the config is not changed by a run.
+        self.assertEqual(self.cfg.engine_profiles["cross"], both)
+
+    def test_a_profile_that_says_nothing_usable_ends_the_run(self):
+        shape = ("must name an engine for one or more of the passes "
+                 "hunt, verify")
+        for name, said in (
+                ("other", "no profile 'other' in the config, which has: "
+                          "cross, typo, number, empty"),
+                ("", "no profile '' in the config"),
+                ("typo", "[engine_profiles.typo] " + shape),
+                ("number", "[engine_profiles.number] " + shape),
+                ("empty", "[engine_profiles.empty] " + shape)):
+            err = io.StringIO()
+            with self.subTest(name=name), redirect_stderr(err), \
+                    self.assertRaises(SystemExit) as end:
+                enginechoice.with_profile(self.cfg, name, {})
+            self.assertEqual(end.exception.code, 2)
+            self.assertIn("radarhound: --profile: " + said, err.getvalue())
+        for value in ({}, "cross"):
+            self.cfg.engine_profiles = value
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit):
+                enginechoice.with_profile(self.cfg, "cross", {})
+            self.assertIn("no profile 'cross' in the config, which has: none",
+                          err.getvalue())
+
+    def test_review_and_eval_take_a_profile(self):
+        for args, module, name in (
+                (["review"], review_mod, "run_review"),
+                (["eval", "key.json"], eval_mod, "run_eval")):
+            seen = {}
+
+            def run(*_args, **kwargs):
+                seen.update(kwargs)
+                raise SystemExit(3)
+
+            with self.subTest(command=args[0]), \
+                    mock.patch.object(module, name, run), \
+                    mock.patch.object(cli, "_repo_root", lambda: self.root), \
+                    redirect_stderr(io.StringIO()):
+                try:
+                    cli.main(args + ["--profile", "cross",
+                                     "--engine", "hunt=agy"])
+                except SystemExit:
+                    pass
+                self.assertEqual(seen["engine_choice"],
+                                 {"verify": "codex", "hunt": "agy"})
+
+    def test_a_resumed_review_takes_no_profile(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as end:
+            cli.main(["review", "--resume", "--profile", "cross"])
+        self.assertEqual(end.exception.code, 2)
+        self.assertIn("--resume cannot be used with --profile",
+                      err.getvalue())
 
 
 class EngineChoiceTest(unittest.TestCase):
@@ -118,7 +200,8 @@ class EngineChoiceTest(unittest.TestCase):
         self.assertEqual(payload["engines"]["verify"], "one")
         self.assertEqual(payload["engine_choice"], {"hunt": "two"})
         self.assertIn(
-            "Engine note: chosen for this review with --engine: hunt=two",
+            "Engine note: chosen on the command line for this review: "
+            "hunt=two",
             Path(info["md"]).read_text(encoding="utf-8"))
         self.assertIn('hunt_engines = ["one"]',
                       (self.base / "config.toml").read_text(encoding="utf-8"))

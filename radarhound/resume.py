@@ -202,6 +202,9 @@ def validate_resume_args(args, source_pre_existing=None):
     if _get("engine_choice"):
         _fail("--resume cannot be used with --engine: a resumed review keeps "
               "the engines of its first part")
+    if _get("profile") is not None:
+        _fail("--resume cannot be used with --profile: a resumed review "
+              "keeps the engines of its first part")
     if _get("decided") is not None:
         _fail("--resume cannot be used with --decided: a resumed review keeps "
               "the statements of its first part")

@@ -125,6 +125,10 @@ def build_parser():
                         help="run one pass (hunt, verify, ask, triage or "
                              "classifier) on another engine, for this review "
                              "only; may be given once per pass")
+    review.add_argument("--profile", default=None, metavar="NAME",
+                        help="take the engines of several passes from "
+                             "[engine_profiles.NAME] in the config, for this "
+                             "review only; --engine wins over it")
     review.add_argument("--again", action="store_true",
                         help="review the range even if it was already reviewed")
     review.add_argument("--resume", action="store_true",
@@ -285,6 +289,10 @@ def build_parser():
                             help="run one pass on another engine, for this "
                                  "run only, as in rh review; the matcher "
                                  "keeps the verify engine of the config")
+    evaluation.add_argument("--profile", default=None, metavar="NAME",
+                            help="take the engines of several passes from "
+                                 "[engine_profiles.NAME] in the config, for "
+                                 "this run only; --engine wins over it")
 
     compare = sub.add_parser(
         "compare", help="check the findings of a stored review again with "
@@ -528,7 +536,7 @@ def _main(argv):
             refresh=getattr(args, "refresh", False),
         )
     if args.cmd == "review":
-        from . import enginechoice, gitutil
+        from . import gitutil
         from .review import run_review
 
         try:
@@ -562,8 +570,7 @@ def _main(argv):
                 force=getattr(args, "force", False),
                 resume=getattr(args, "resume", False),
                 wait_lock=getattr(args, "wait", False),
-                engine_choice=enginechoice.parse(
-                    getattr(args, "engine_choice", None)),
+                engine_choice=_engine_choice(args),
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)
@@ -1001,9 +1008,20 @@ def _main_learn(args, memory_dir=None):
     return 0
 
 
-def _main_eval(args, memory_dir=None):
+def _engine_choice(args):
+    """``{pass: engine}`` of ``--profile`` and ``--engine``."""
     from . import config as config_mod
     from . import enginechoice
+
+    choice = enginechoice.parse(args.engine_choice)
+    if args.profile is None:
+        return choice
+    return enginechoice.with_profile(
+        config_mod.load(_repo_root()), args.profile, choice)
+
+
+def _main_eval(args, memory_dir=None):
+    from . import config as config_mod
     from . import eval as eval_mod
 
     root = _repo_root()
@@ -1018,8 +1036,7 @@ def _main_eval(args, memory_dir=None):
             context_file=getattr(args, "context", None),
             parallel_mrs=getattr(args, "parallel_mrs", 1),
             hunt_mode=getattr(args, "hunt_mode", None),
-            engine_choice=enginechoice.parse(
-                getattr(args, "engine_choice", None)),
+            engine_choice=_engine_choice(args),
         )
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 2
