@@ -3310,6 +3310,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     folded = {"findings": [], "suppressed": [],
               "still_open": [], "carried": []}
     _branch_review_ids = set()
+    _earlier_reviews = {}
     if ranks:
         by_rank = {}
         for item in source.get("questions") or []:
@@ -3437,6 +3438,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         [item for item in folded.get("still_open", [])
          if isinstance(item, dict)], saved_ids)
     from .passes import group as group_mod
+    from .passes import variants as variants_mod
+    variants, variant_calls = None, []
     try:
         with snapshot_mod.Snapshot(root, head=scope.head_sha) as _snap2:
             snapshot_mod.strip_agent_files(_snap2, cfg)
@@ -3445,12 +3448,19 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                     new_shown, verify_engine, verify_name, cfg,
                     _snap2, budget, calls_file, review_id,
                     raw_dir=raw_dir)
+            # The saved findings lose their group numbers: the new ones
+            # are numbered from one again.
+            variants, variant_calls = variants_mod.find_variants(
+                stripped_saved + new_shown, _earlier_reviews,
+                root / ".radarhound" / "findings.jsonl", verify_engine,
+                verify_name, cfg, _snap2, budget, calls_file, review_id,
+                raw_dir=raw_dir, head_sha=scope.head_sha)
     except Exception as exc:
         print("radarhound: finding groups skipped (%s)" % exc,
               file=sys.stderr)
         _grouped, grouping, group_calls = list(new_shown), {
             "ran": False, "findings": 0, "groups": 0}, []
-    calls.extend(group_calls or [])
+    calls.extend((group_calls or []) + variant_calls)
     try:
         findings_mod.record_groups(
             root / ".radarhound" / "findings.jsonl", new_shown,
@@ -3552,6 +3562,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     # findings; saved entries keep last_review = the source id
     # because only new findings went through apply_review above.
     merged["findings"] = list(shown_findings)
+    if variants:
+        merged["variants"] = variants
     merged["mode_hidden"] = list(resume_mod._union_by_fp(
         source.get("mode_hidden"), hidden_findings))
     try:
@@ -4623,6 +4635,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             for _item in folded["findings"]:
                 if isinstance(_item, dict):
                     _item["verdict_alone"] = True
+        from .passes import variants as variants_mod
+
+        variants, variant_calls = variants_mod.find_variants(
+            folded["findings"], _earlier_reviews,
+            root / ".radarhound" / "findings.jsonl", verify_engine,
+            verify_name, cfg, snap, budget, calls_file, review_id,
+            raw_dir=raw_dir, head_sha=scope.head_sha)
+        calls.extend(variant_calls)
         # Findings of earlier reviews in files this range changed (#268).
         # Their calls are no verify calls: an answer that does not come
         # leaves them open and the review complete. Last, so that the
@@ -4726,6 +4746,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         mode_hidden=hidden_findings,
         **_budget_payload_kwargs(cfg),
     )
+    if variants:
+        payload["variants"] = variants
     payload["command"] = _finish_command(payload, rerun_flags)
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)

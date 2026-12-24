@@ -126,6 +126,8 @@ change behaviour.
 ### Fixed
 
 - A review after the base was merged into the branch no longer reports the base's own changes as new. In a file that both changed, it now reads only the lines of the branch, which `git merge-tree` tells apart (git 2.38 or newer). In a file where that merge has a conflict, it reads all lines that differ from the base, and the report names the file. With an older git it still reads the base's lines in such files, and the report says so (#201).
+- When findings of three or more review rounds of a branch are variants of one problem, the report says so under `## Variants of one problem`, names them and proposes another design instead of the next patch. That takes one small engine call, only from the third round with findings in the same file on (#63).
+
 ### Changed
 
 - The verify step sees what earlier reviews of the branch refuted in the same file, with the reason, and checks a new finding against it, so a settled point does not come back as a new Major (#355).

@@ -162,6 +162,95 @@ def finding_kind(path, cfg):
     return "code"
 
 
+def tools_off_call(task, stage, engine, engine_name, snapshot, budget,
+                   calls_file, review_id, raw_dir=None):
+    """One engine call without tools, counted and logged as ``stage``.
+
+    Returns ``(text, why, record)``; ``why`` says why there is no answer to
+    read, and is None when there is one."""
+    from . import hunt as hunt_mod
+
+    try:
+        model, effort = hunt_mod.engine_defaults(engine)
+    except Exception:
+        model, effort = None, None
+    error = None
+    call_started = time.perf_counter()
+    try:
+        result = engine.run(task, snapshot, "none", model, effort,
+                            stage + ".md")
+    except Exception as exc:
+        result = hunt_mod._failed_result(exc)
+        error = str(exc) or "error"
+    try:
+        budget.note_call()
+    except Exception:
+        pass
+    text = getattr(result, "text", "") or ""
+    try:
+        rc = int(getattr(result, "rc", 0) or 0)
+    except (TypeError, ValueError):
+        rc = 1
+    try:
+        seconds = getattr(result, "seconds", 0.0)
+    except Exception:
+        seconds = 0.0
+    try:
+        from .. import calllog as calllog_mod
+
+        try:
+            from ..engines import failure_reason as _failure_reason
+            _why = _failure_reason(result, rc, text)
+        except Exception:
+            _why = None
+        calllog_mod.record(
+            calls_file,
+            engine=engine_name,
+            model=model,
+            effort=effort,
+            tools="none",
+            seconds=seconds,
+            rc=rc,
+            task_chars=len(task),
+            answer_chars=len(text),
+            review_id=review_id,
+            pass_name="hunt",
+            stage=stage,
+            usage=getattr(result, "usage", None),
+            error=_why,
+        )
+        try:
+            budget.note_outcome(rc, len(text), error=_why,
+                                seconds=seconds, started=call_started)
+        except Exception:
+            pass
+    except Exception:
+        pass
+    record = {
+        "engine": engine_name,
+        "model": model,
+        "effort": effort,
+        "seconds": seconds,
+        "rc": rc,
+        "pass": "hunt",
+        "stage": stage,
+        "task_chars": len(task),
+        "failed": False,
+    }
+    try:
+        hunt_mod._write_raw(raw_dir, stage, 1, text)
+    except Exception:
+        pass
+    why = None
+    if error is not None:
+        why = error
+    elif rc != 0:
+        why = "rc %d" % rc
+    elif not text:
+        why = "empty"
+    return text, why, record
+
+
 def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
                    calls_file, review_id, raw_dir=None):
     """Annotate ``findings`` with kinds and duplicate groups.
@@ -208,93 +297,12 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
         info["reason"] = "budget"
         return findings, info, []
 
-    from . import hunt as hunt_mod
-
-    try:
-        model, effort = hunt_mod.engine_defaults(engine)
-    except Exception:
-        model, effort = None, None
-    task = build_group_task(items)
-    error = None
-    call_started = time.perf_counter()
-    try:
-        result = engine.run(task, snapshot, "none", model, effort,
-                            "group.md")
-    except Exception as exc:
-        result = hunt_mod._failed_result(exc)
-        error = str(exc) or "error"
-    try:
-        budget.note_call()
-    except Exception:
-        pass
-    text = getattr(result, "text", "") or ""
-    try:
-        rc = int(getattr(result, "rc", 0) or 0)
-    except (TypeError, ValueError):
-        rc = 1
-    try:
-        seconds = getattr(result, "seconds", 0.0)
-    except Exception:
-        seconds = 0.0
-    try:
-        from .. import calllog as calllog_mod
-
-        try:
-            from ..engines import failure_reason as _failure_reason
-            _why = _failure_reason(result, rc, text)
-        except Exception:
-            _why = None
-        calllog_mod.record(
-            calls_file,
-            engine=engine_name,
-            model=model,
-            effort=effort,
-            tools="none",
-            seconds=seconds,
-            rc=rc,
-            task_chars=len(task),
-            answer_chars=len(text),
-            review_id=review_id,
-            pass_name="hunt",
-            stage="group",
-            usage=getattr(result, "usage", None),
-            error=_why,
-        )
-        try:
-            budget.note_outcome(rc, len(text), error=_why,
-                                seconds=seconds, started=call_started)
-        except Exception:
-            pass
-    except Exception:
-        pass
-    record = {
-        "engine": engine_name,
-        "model": model,
-        "effort": effort,
-        "seconds": seconds,
-        "rc": rc,
-        "pass": "hunt",
-        "stage": "group",
-        "task_chars": len(task),
-        "failed": False,
-    }
-    try:
-        hunt_mod._write_raw(raw_dir, "group", 1, text)
-    except Exception:
-        pass
-    groups = None
-    if error is None and rc == 0 and text:
-        groups = parse_groups(text, total)
+    text, why, record = tools_off_call(
+        build_group_task(items), "group", engine, engine_name, snapshot,
+        budget, calls_file, review_id, raw_dir=raw_dir)
+    groups = parse_groups(text, total) if why is None else None
     if groups is None:
-        if error is not None:
-            why = error
-        elif rc != 0:
-            why = "rc %d" % rc
-        elif not text:
-            why = "empty"
-        else:
-            why = "unparsed"
-        print("radarhound: finding groups skipped (%s)" % why,
+        print("radarhound: finding groups skipped (%s)" % (why or "unparsed"),
               file=sys.stderr)
         record["failed"] = True
         return findings, info, [record]

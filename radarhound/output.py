@@ -1167,6 +1167,26 @@ def _question_outcome(question, rank, payload):
     return "not answered"
 
 
+def variants_lines(variants):
+    """The section that says that the findings of several rounds are
+    variants of one problem (#63), empty when there is none."""
+    if not (isinstance(variants, dict) and variants.get("findings")):
+        return []
+    lines = ["", "## Variants of one problem", "",
+             "%d findings in %d rounds are variants of one problem in %s: %s. "
+             "One more patch may leave the next variant. Another design that "
+             "would end it: %s." % (
+                 len(variants["findings"]), variants["rounds"],
+                 variants["where"], variants["problem"],
+                 variants["instead"]), ""]
+    for item in variants["findings"]:
+        lines.append("- %s:%s %s (%s)" % (
+            item["file"], item["line_start"], item["title"],
+            "review %s" % item["review"] if item["review"]
+            else "this review"))
+    return lines + [""]
+
+
 def render_markdown(payload, chunks, scope):
     """Render the ``reviews/<id>.md`` text for a payload."""
     lines = []
@@ -1588,6 +1608,7 @@ def render_markdown(payload, chunks, scope):
         except (TypeError, ValueError):
             _group_g = 0
         lines.append("Grouped: %d findings into %d" % (_group_n, _group_g))
+    lines += variants_lines(payload.get("variants"))
     lines.append("## Walk-through")
     lines.append("")
     lines.append("| file | + | - | chunk |")

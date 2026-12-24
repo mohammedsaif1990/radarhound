@@ -54,6 +54,9 @@ then tell the user, briefly:
   severity, title, `file:line`, and its proposed call (the `Call:` line)
 - how many findings are listed under Still open, Suppressed and Refuted by
   the verifier, when those sections exist
+- what "Variants of one problem" says, when that section exists: several rounds
+  found one problem again, so propose the other design it names before one more
+  patch
 
 Do not change code yet.
 

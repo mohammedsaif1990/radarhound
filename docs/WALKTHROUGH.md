@@ -60,6 +60,7 @@ rh review
 | Probe: check each claim in the code | `passes/questions.py`, `probe_prefix.md` | `claude-sonnet-5-5` | read-only | 20 calls, 3 at a time |
 | Verify: confirm or refute each finding | `passes/verify.py` | `claude-sonnet-5-5` | read-only | 2 calls |
 | Group: one finding per root cause | `passes/group.py`, `group_prefix.md` | `claude-sonnet-5-5` | off | 1 call |
+| Variants: say when the findings of three or more rounds are one problem | `passes/variants.py`, `variants_prefix.md` | `claude-sonnet-5-5` | off | none, a first round |
 | Store and report | `findings.py`, `output.py`, `calllog.py` | none | none | 29 calls, 7.0 minutes |
 
 Before the verify step, `passes/same_line.py` looks with `git grep` for other
