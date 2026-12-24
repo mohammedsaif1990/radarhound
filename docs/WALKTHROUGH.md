@@ -62,6 +62,11 @@ rh review
 | Group: one finding per root cause | `passes/group.py`, `group_prefix.md` | `claude-sonnet-5-5` | off | 1 call |
 | Store and report | `findings.py`, `output.py`, `calllog.py` | none | none | 29 calls, 7.0 minutes |
 
+Before the verify step, `passes/same_line.py` looks with `git grep` for other
+places where a line that a finding cites stands word for word. The verifier says
+which of them have the same defect, and the report lists those under "Same
+defect at".
+
 Read-only means the `Read`, `Grep` and `Glob` tools. Every model call is built
 by `engines/template.py` from the engine's command template in config, with
 MCP servers, user settings and slash commands switched off. The prompt is

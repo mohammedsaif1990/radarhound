@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 
+from . import same_line as same_line_mod
+
 
 def load_group_prefix():
     """Return the shipped group prompt prefix."""
@@ -394,6 +396,16 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
                         unread.append(path)
             if unread:
                 head["unread"] = unread
+        # #56: the group's places, without the ones its members are at.
+        same_at = []
+        for i in ids:
+            for place in items[i - 1].get("same_at") or []:
+                if place not in same_at:
+                    same_at.append(place)
+        same_at = same_line_mod.outside(
+            same_at, [items[i - 1] for i in ids])
+        if same_at or head.get("same_at"):
+            head["same_at"] = same_at
     info = {"findings": total, "groups": len(groups), "ran": True,
             "reason": ""}
     return findings, info, [record]

@@ -281,6 +281,16 @@ def source_unread_line(finding):
                 "tree"))
 
 
+def same_at_line(finding):
+    """The other places with the same line and the same defect (#56), or
+    None."""
+    places = finding.get("same_at") if isinstance(finding, dict) else None
+    if not isinstance(places, list) or not places:
+        return None
+    return "Same defect at: %s (the same line stands there)." % ", ".join(
+        "`%s`" % str(place).replace("`", "'") for place in places)
+
+
 def source_unread_run_note(findings, most=3):
     """The run note for checked findings whose verifier could not read
     source it wanted (#207), naming them and what it wanted (#251), or
@@ -1670,6 +1680,9 @@ def render_markdown(payload, chunks, scope):
         _moved = relocated_cites_line(finding)
         if _moved:
             lines.append(_moved)
+        _same_at = same_at_line(finding)
+        if _same_at:
+            lines.append(_same_at)
         _unread = source_unread_line(finding)
         if _unread:
             lines.append(_unread)

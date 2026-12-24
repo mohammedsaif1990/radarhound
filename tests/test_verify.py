@@ -72,6 +72,8 @@ class VerifyEvidenceTest(unittest.TestCase):
                     ("#362", "say in why_call that you did not see it"),
                     ("#318", "What a default turns on is no special case"),
                     ("#309", "comes from a search you ran"),
+                    ("#317", "check that it settles the defect by itself"),
+                    ("#317", "could not check that, say so in why_call"),
                     ("#256", "how far Y reaches is a choice of the change"),
                     ("#256", "is REFUTED; cite the line that adds Y"),
                     ("#256", "stands and its origin is introduced"),
