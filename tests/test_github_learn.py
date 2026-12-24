@@ -282,12 +282,29 @@ class GitHubLearnTest(unittest.TestCase):
                            ("Does it count as fixed, or not yet?", False),
                            ("Have we fixed it, or is it open?", False),
                            ("We do that now, fixed, can you look?", True),
+                           ("It does this now and is fixed, can you look?",
+                            True),
+                           ("They do it and it is fixed, can you check?", True),
+                           ("The loop has it fixed now, can you look?", True),
+                           ("Did that and fixed it, can you look?", True),
+                           ("Hmm is it fixed, or still open?", False),
+                           ("Fixed in 1a2b, or do you still see it?", False),
                            ("Fixed in 1a2b; does it still fire or not?", True),
                            ("Fixed, does it still fire or not?", True),
                            ("Fixed in 1a2b, or not?", False),
                            ("Still unfixed", False)):
             with self.subTest(text):
                 self.assertEqual(gitlab_mod._says_fixed(text), said)
+
+    def test_the_verb_of_a_question_starts_its_clause(self):
+        for verb in ("Is this", "Are these", "Was that", "Were they",
+                     "Has it been", "Have you got it", "Do we have it",
+                     "Does it count as", "Did I get it"):
+            for before in ("", "Thanks. ", "Thanks, ", "Thanks - ",
+                           "One is left:\n", "@ann ", "And ", "But ", "So "):
+                text = before + verb + " fixed, as I still see it?"
+                with self.subTest(text):
+                    self.assertFalse(gitlab_mod._says_fixed(text))
 
     def test_every_page_is_read(self):
         talk = [_comment(n, "hi", "ann") for n in range(100)]
