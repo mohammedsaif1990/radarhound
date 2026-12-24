@@ -11,6 +11,7 @@ change behaviour.
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).
+- A codex call that fails because the network is down is named a network error, so an offline `rh review` with codex stops after two slow calls too (#328).
 
 ## [0.1.21] - 2026-12-23
 

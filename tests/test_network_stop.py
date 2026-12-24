@@ -15,6 +15,10 @@ from radarhound.engines import EngineResult, failure_reason
 from tests import test_fail_streak as streak_tests
 
 NET = "network error: ENOTFOUND"
+# The last stderr line of a real codex call without a network (#328).
+CODEX_OFFLINE = (
+    "ERROR: stream disconnected before completion: error sending request "
+    "for url (https://chatgpt.com/backend-api/codex/responses)")
 
 
 class NetworkReasonTest(unittest.TestCase):
@@ -29,6 +33,35 @@ class NetworkReasonTest(unittest.TestCase):
         result = EngineResult(
             text="API Error: Unable to connect to API (ENOTFOUND)", rc=1)
         self.assertEqual(failure_reason(result), "network error")
+
+    def test_an_offline_codex_call_is_a_network_error(self):
+        result = EngineResult(
+            text="", rc=1,
+            stderr_tail="ERROR: Reconnecting... 5/5\n" + CODEX_OFFLINE)
+        self.assertEqual(failure_reason(result),
+                         "network error: " + CODEX_OFFLINE)
+
+    def test_the_real_offline_texts_of_other_engines(self):
+        # What claude (in its answer) and opencode (on stderr) print when
+        # the connection is refused, then when the name is not found.
+        for text, tail in (
+                ("API Error: Connection refused \u2014 a firewall or proxy "
+                 "may be blocking it (ECONNREFUSED)", ""),
+                ("API Error: Can't reach the API server \u2014 check your "
+                 "internet or DNS (ENOTFOUND)", ""),
+                ("", "Error: Cannot connect to API: ECONNREFUSED: Unable to "
+                     "connect. Is the computer able to access the url?"),
+                ("", "Error: getaddrinfo ENOTFOUND api.example.com")):
+            with self.subTest(text=text, tail=tail):
+                reason = failure_reason(
+                    EngineResult(text=text, rc=1, stderr_tail=tail))
+                self.assertEqual(reason.split(":")[0], "network error")
+
+    def test_a_codex_stream_that_ends_early_is_not_one(self):
+        line = ("ERROR: stream disconnected before completion: stream "
+                "closed before response.completed")
+        result = EngineResult(text="", rc=1, stderr_tail=line)
+        self.assertEqual(failure_reason(result), "exit 1: " + line)
 
     def test_error_answers_of_other_shapes_are_network_errors(self):
         for text in ("TypeError: fetch failed (ECONNREFUSED)",
@@ -104,6 +137,15 @@ class NetworkStreakTest(unittest.TestCase):
         reason = budget.check()
         self.assertTrue(reason.startswith("engine failing: 2 calls"))
         self.assertIn("last: network error", reason)
+
+    def test_two_offline_codex_calls_stop_the_run(self):
+        budget = self._budget()
+        error = failure_reason(
+            EngineResult(text="", rc=1, stderr_tail=CODEX_OFFLINE))
+        budget.note_outcome(1, 0, error=error, seconds=161.6)
+        self.assertIsNone(budget.check())
+        budget.note_outcome(1, 0, error=error, seconds=161.6)
+        self.assertIn("engine failing: 2 calls", budget.check() or "")
 
     def test_quick_network_failures_wait_for_the_general_limit(self):
         budget = self._budget()

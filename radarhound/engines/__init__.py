@@ -84,11 +84,14 @@ def raised_reason(exc):
         return "could not run"
 
 
+# Checked against what claude, codex and opencode print offline (#328).
+# Codex names no cause, only "error sending request for url (...)".
 _NETWORK_MARKERS = (
     "enotfound", "eai_again", "getaddrinfo", "econnrefused",
     "econnreset", "etimedout", "name or service not known",
     "temporary failure in name resolution", "could not resolve host",
     "network is unreachable", "unable to connect", "connection error",
+    "error sending request",
 )
 
 # How an answer that is an engine's own error starts (#316): "API Error:
