@@ -63,7 +63,8 @@ class OlderCopiesTest(unittest.TestCase):
                 report = _render([dict(item) for item in found], mode)
                 self.assertEqual(report.count(NEW), 1)
                 self.assertEqual(report.count(OLD), 1)
-        self.assertIn(OLD, review_mod._pre_existing_entry_lines(found[2]))
+        # That file is only added to, so a link would stay there for ever.
+        self.assertNotIn(OLD, review_mod._pre_existing_entry_lines(found[2]))
         self.assertIn(NEW, github_mod.comment_body(
             {"id": "r1", "findings": [found[0]]}, "o/r", "a" * 40))
 
@@ -76,6 +77,18 @@ class OlderCopiesTest(unittest.TestCase):
                              severity="Minor", other_age=["src/a.js:2"])])
                 self.assertIn(" (pre-existing)\n" + indent + OLD + "\n",
                               report)
+
+    def test_a_path_stays_inside_its_code_text(self):
+        path = "src/x`\n\n@someone.js"
+        finding = _finding(path, 3, "introduced", title="Cut", fp="f1",
+                           same_at=[path + ":4"], other_age=[path + ":5"])
+        for target in ((), ("o/r", "a" * 40)):
+            body = github_mod.comment_body(
+                {"id": "r1", "findings": [finding]}, *target)
+            for line in (3, 4, 5):
+                self.assertIn("`src/x' @someone.js:%d`" % line, body)
+            self.assertNotIn("\n@", body)
+        self.assertIn("/src/x%60%0A%0A%40someone.js#L3)", body)
 
     def test_a_long_list_is_cut(self):
         note = output_mod.other_age_line(

@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 COMMENT_MARKER = "<!-- radarhound review -->"
 # A different text on purpose: neither marker is part of the other.
@@ -385,11 +386,11 @@ def comment_body(payload, repo=None, head_sha=None, link=None,
     for finding in findings:
         location = _location(finding)
         if link and finding.get("file") and finding.get("line_start"):
-            location = "[`%s`](%s)" % (location, link(
-                finding.get("file"), finding.get("line_start"),
-                finding.get("line_end")))
+            path = urllib.parse.quote(str(finding["file"]), errors="replace")
+            location = "[%s](%s)" % (output_mod._code(location), link(
+                path, finding.get("line_start"), finding.get("line_end")))
         elif location:
-            location = "`%s`" % location
+            location = output_mod._code(location)
         else:
             # #171 review: no empty code span for a finding with no file.
             location = "(no file location)"

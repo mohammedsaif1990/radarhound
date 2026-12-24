@@ -73,6 +73,12 @@ def _one_line(text):
     return " ".join(str(text or "").split())
 
 
+def _code(text):
+    """``text`` as Markdown code. A file name can hold a backquote or a line
+    break, and the rest of it must not become Markdown in a comment."""
+    return "`%s`" % _one_line(text).replace("`", "'")
+
+
 def findings_breakdown(payload):
     """One line whose parts add up to every finding in the JSON (#123):
     `Proposed:` counts code findings with a heading of their own; the
@@ -328,7 +334,7 @@ def same_at_line(finding):
     if not isinstance(places, list) or not places:
         return None
     return "Same defect at: %s (the same line stands there)." % ", ".join(
-        "`%s`" % str(place).replace("`", "'") for place in places)
+        _code(place) for place in places)
 
 
 def other_age_line(finding, most=5):
@@ -337,8 +343,7 @@ def other_age_line(finding, most=5):
     places = finding.get("other_age") if isinstance(finding, dict) else None
     if not isinstance(places, list) or not places:
         return None
-    text = ", ".join("`%s`" % str(place).replace("`", "'")
-                     for place in places[:most])
+    text = ", ".join(_code(place) for place in places[:most])
     if len(places) > most:
         text += " and %d more" % (len(places) - most)
     return "%s at: %s." % (
