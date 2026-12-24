@@ -45,6 +45,23 @@ def split_by_origin(groups, items):
     return out
 
 
+def link_ages(found):
+    """Name the older copies of a new defect at its head, and the new one at
+    the head of the older ones (#56). ``found`` is one group of the model,
+    whose two ages ``split_by_origin`` has parted."""
+    from .. import output as output_mod
+
+    new, old = [], []
+    for item in found:
+        item.pop("other_age", None)
+        (old if item.get("origin") == "pre-existing" else new).append(item)
+    for part, other in ((new, old), (old, new)):
+        for item in part:
+            if other and item.get("group_head"):
+                item["other_age"] = list(dict.fromkeys(
+                    output_mod._where(copy) for copy in other))
+
+
 def build_group_task(findings):
     """Build the group task text for the shown findings."""
     lines = [load_group_prefix().rstrip(), "", "## Findings", ""]
@@ -307,8 +324,8 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
         record["failed"] = True
         return findings, info, [record]
 
-    groups = split_by_origin(
-        [[i for i in grp if 1 <= i <= total] for grp in groups], items)
+    whole = [[i for i in grp if 1 <= i <= total] for grp in groups]
+    groups = split_by_origin(whole, items)
     try:
         rank = findings_mod._SEVERITY_RANK
     except Exception:
@@ -414,6 +431,8 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
             same_at, [items[i - 1] for i in ids])
         if same_at or head.get("same_at"):
             head["same_at"] = same_at
+    for grp in whole:
+        link_ages([items[i - 1] for i in grp])
     info = {"findings": total, "groups": len(groups), "ran": True,
             "reason": ""}
     return findings, info, [record]
