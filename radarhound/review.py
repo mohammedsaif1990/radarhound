@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import shlex
 import sys
 import time
 from datetime import datetime, timezone
@@ -109,6 +110,66 @@ def _review_lock_target(base=None, head=None, pr=None, mr=None,
     if full:
         parts.append("--full")
     return " ".join(parts)
+
+
+def _quote_arg(value):
+    """``value`` as one word of a command line. Double quotes work in
+    bash, PowerShell and cmd. A text with a character that bash changes
+    inside them gets single quotes, which cmd does not read."""
+    text = re.sub(r"[\r\n]+", " ", str(value))
+    if re.fullmatch(r"[\w+=:./-][\w@+=:./-]*", text):
+        return text
+    if re.search(r'["$`!]|\\(\\|$)', text):
+        return shlex.quote(text)
+    return '"%s"' % text
+
+
+def _flag_arg(name, value):
+    """One flag of a command line. A blank value and one that starts
+    with "-" need the "=" form, or argparse reads them wrong."""
+    flag = "--" + name.replace("_", "-")
+    if value is True:
+        return flag
+    text = str(value).strip()
+    joiner = "=" if not text or text.startswith("-") else " "
+    return flag + joiner + _quote_arg(value)
+
+
+def _rerun_command(memory_dir=None, **flags):
+    """The ``rh review`` command with the flags of this run (#327).
+
+    ``flags`` maps each flag's name to its value: True for a switch that
+    was given, None or False for a flag that was not. The command line
+    always passes a ``memory_dir``; its default is not named.
+    """
+    words = ["rh"]
+    if memory_dir not in (None, ".radarhound/memory"):
+        words.append(_flag_arg("memory_dir", memory_dir))
+    words.append("review")
+    words += [_flag_arg(name, value) for name, value in flags.items()
+              if value is not None and value is not False]
+    return " ".join(words)
+
+
+def _finish_command(payload, flags):
+    """The command that finishes this review (#327): ``--resume`` when
+    only questions are open and it would pick this review up, else a new
+    review with the run's own ``flags``."""
+    from . import resume as resume_mod
+    if (payload.get("status") == "incomplete"
+            and payload.get("hunt_mode") == "questions"
+            and all(flags.get(name) is None
+                    for name in ("base", "head", "branch", "scope"))
+            and resume_mod.refusal_reason(payload) is None
+            and resume_mod.unanswered_ranks(payload.get("questions"))):
+        # The other flags --resume refuses, or takes from this review.
+        return _rerun_command(**dict(
+            flags, resume=True, full=None, again=None, pre_existing=None))
+    if flags.get("resume"):
+        # It cannot be resumed again: review the same range anew.
+        flags = dict(flags, resume=None,
+                     full=payload.get("incremental") is False)
+    return _rerun_command(**flags)
 
 
 def _review_lock_holder(data):
@@ -3048,7 +3109,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                         dry_run, engines, memory_dir, mr, pr, post,
                         client, mr_branch, mr_number, pr_number, pr_repo,
                         diff_refs, review_context, report_mode, started,
-                        branch_arg):
+                        branch_arg, rerun_flags):
     """Finish the newest incomplete questions-mode review (``--resume``).
 
     Runs under the review lock through ``run_review``: selects the
@@ -3511,6 +3572,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     _add_classifier_note(_engine_notes)
     if _engine_notes:
         merged["engine_notes"] = list(_engine_notes)
+    merged["command"] = _finish_command(merged, rerun_flags)
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, merged, chunks, scope)
     if resume_mod.should_advance_state(merged):
@@ -3561,6 +3623,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "context": review_context,
         "doc_verdicts": None,
         "status": merged.get("status"),
+        "command": merged["command"],
         "hunt_failures": list(merged.get("hunt_failures") or []),
         "verify_failures": list(merged.get("verify_failures") or []),
         "hunt_skipped": list(merged.get("hunt_skipped") or []),
@@ -3668,6 +3731,13 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     from .passes import verify as verify_mod
 
     started = time.monotonic()
+    rerun_flags = dict(
+        memory_dir=memory_dir, pr=pr, mr=mr, base=base, head=head,
+        branch=branch, full=full, again=again, resume=resume,
+        scope=scope_choice if scope_choice != "auto" else None,
+        hunt_mode=hunt_mode, mode=report_mode, pre_existing=pre_existing,
+        title=title, description_file=description_file, post=post,
+        no_fetch=no_fetch, force=force)
     start = Path(repo) if repo is not None else Path.cwd()
     root = project_mod.find_root(start)
     cfg = config_mod.load(root)
@@ -4110,7 +4180,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             mr_number=mr_number, pr_number=pr_number, pr_repo=pr_repo,
             diff_refs=diff_refs, review_context=review_context,
             report_mode=_effective_report_mode,
-            started=started, branch_arg=branch)
+            started=started, branch_arg=branch, rerun_flags=rerun_flags)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     base_id = "%s-%s" % (stamp, scope.head_sha[:7])
@@ -4641,6 +4711,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         mode_hidden=hidden_findings,
         **_budget_payload_kwargs(cfg),
     )
+    payload["command"] = _finish_command(payload, rerun_flags)
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total
@@ -4787,6 +4858,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         "doc_verdicts": doc_verdicts,
         "doc_missing_refs": doc_missing_refs,
         "status": status,
+        "command": payload["command"],
         "hunt_failures": hunt_failures,
         "verify_failures": verify_failures,
         "hunt_skipped": hunt_skipped,
