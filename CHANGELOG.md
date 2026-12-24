@@ -106,6 +106,9 @@ change behaviour.
 ### Changed
 
 - `--scope latest` checks an earlier finding again when the new commits changed its file. "Still open" says how many are no longer in the code, still there or not settled, and why; the ones no longer in the code are marked fixed. Before, each was listed as "may be fixed" (#268).
+### Fixed
+
+- A finding that asks for the opposite of what an earlier review of the branch asked for now says so in the very next review. Before, the earlier finding was only compared once it was marked fixed or declined. Its call is `your choice` instead of `fix now` (#285).
 
 ## [0.1.21] - 2026-12-23
 

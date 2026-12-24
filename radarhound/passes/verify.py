@@ -76,13 +76,15 @@ RELATIONS = ("reverses", "repeats", "unrelated")
 
 RELATION_INSTRUCTION = (
     "A finding with \"earlier\" lists findings that earlier reviews of "
-    "this branch raised near it and that were then fixed or declined. For "
+    "this branch raised near it. One with the status \"open\" may be fixed "
+    "in the code by now: look. For "
     "each, add to the finding's JSON line \"relation\":"
     "{\"E1\":\"reverses|repeats|unrelated\"}: reverses when the fix this "
-    "finding asks for would undo the earlier fix, or this finding is a "
-    "defect the earlier fix brought in; repeats when it asks for the same "
+    "finding asks for would undo what the earlier one asked for; repeats "
+    "when it asks for the same "
     "thing as the earlier one; unrelated otherwise, also when both concern "
-    "the same lines but a different problem."
+    "the same lines but a different problem, or when the earlier fix "
+    "brought this defect in and can stay when it is fixed."
 )
 
 

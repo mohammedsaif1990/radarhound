@@ -274,6 +274,112 @@ class ReversesTest(unittest.TestCase):
         self.assertEqual(len(out["findings"]), 1)
         self.assertEqual(out["suppressed"], [])
 
+    def _call_after(self, status, call="fix now"):
+        old_fp = self._fix_first()
+        store = findings_mod.load_store(self.store)
+        store[old_fp]["status"] = status
+        findings_mod.save_store(self.store, store)
+        new = _finding(title="New different ask", line=59, name="F")
+        new["call"] = call
+        new["earlier_relation"] = {old_fp: "reverses"}
+        out = findings_mod.apply_review(
+            self.store, "r2", [new], ["F"], self.tmp, earlier_reviews={"r1"})
+        finding = out["findings"][0]
+        self.assertEqual(
+            [entry["fp"] for entry in finding.get("reverses") or []],
+            [old_fp], status)
+        record = findings_mod.load_store(self.store)[finding["fp"]]
+        self.assertEqual(record["call"], finding["call"], status)
+        self.store.unlink()
+        return finding["call"]
+
+    def test_a_reversal_is_the_owners_choice(self):
+        # #285: the earlier review asked for what this one would undo.
+        for status in ("open", "accepted", "fixed"):
+            with self.subTest(status):
+                self.assertEqual(self._call_after(status), "your choice")
+
+    def test_a_reversal_keeps_the_other_calls(self):
+        # Against a declined ask nothing conflicts: the owner refused it.
+        self.assertEqual(self._call_after("declined"), "fix now")
+        self.assertEqual(self._call_after("fixed", "lean"), "lean")
+
+    def test_the_next_review_links_a_finding_that_is_still_open(self):
+        # #285: the fix is under review now, so nothing marked it yet.
+        old_fp = findings_mod.apply_review(
+            self.store, "r1", [_finding(title="Old ask", line=56, name="F")],
+            ["F"], self.tmp)["findings"][0]["fp"]
+        text = (self.tmp / "F").read_text(encoding="utf-8")
+        (self.tmp / "F").write_text(
+            text.replace("line 56\n", "fixed\n"), encoding="utf-8")
+        near = _finding(title="New different ask", line=59, name="F")
+        findings_mod.attach_earlier(self.store, [near], self.tmp, {"r1"})
+        self.assertEqual(
+            [(entry["fp"], entry["status"])
+             for entry in near.get("earlier") or []], [(old_fp, "open")])
+        out = self._second(relation={old_fp: "reverses"})
+        self.assertEqual(out["findings"][0]["reverses"][0]["fp"], old_fp)
+        self.assertEqual(
+            findings_mod.load_store(self.store)[old_fp]["status"], "fixed")
+
+    def test_a_reversal_raised_again_still_says_so(self):
+        old_fp = self._fix_first()
+        self._second(relation={old_fp: "reverses"})
+        again = _finding(title="New different ask", line=59, name="F")
+        again["call"] = "fix now"
+        again["earlier_relation"] = {old_fp: "reverses"}
+        out = findings_mod.apply_review(
+            self.store, "r3", [again], ["F"], self.tmp,
+            earlier_reviews={"r1", "r2"})
+        finding = out["still_open"][0]
+        self.assertEqual(finding["call"], "your choice")
+        self.assertEqual(finding["reverses"][0]["fp"], old_fp)
+
+    def test_a_reversal_taken_back_leaves_the_record(self):
+        old_fp = self._fix_first()
+        self._second(relation={old_fp: "reverses"})
+        again = _finding(title="New different ask", line=59, name="F")
+        again["earlier_relation"] = {old_fp: "unrelated"}
+        out = findings_mod.apply_review(
+            self.store, "r3", [again], ["F"], self.tmp,
+            earlier_reviews={"r1", "r2"})
+        record = findings_mod.load_store(self.store)[
+            out["findings"][0]["fp"]]
+        self.assertNotIn("reverses", record)
+
+    def test_the_link_does_not_depend_on_the_order_of_the_findings(self):
+        # The old finding is raised again first, 50 lines further down.
+        old = _finding(title="Old ask", line=56, name="F")
+        old_fp = findings_mod.apply_review(
+            self.store, "r1", [dict(old)], ["F"],
+            self.tmp)["findings"][0]["fp"]
+        text = (self.tmp / "F").read_text(encoding="utf-8")
+        (self.tmp / "F").write_text("new\n" * 50 + text, encoding="utf-8")
+        old["line_start"] = 106
+        new = _finding(title="New different ask", line=59, name="F")
+        new["earlier_relation"] = {old_fp: "reverses"}
+        out = findings_mod.apply_review(
+            self.store, "r2", [old, new], ["F"], self.tmp,
+            earlier_reviews={"r1"})
+        self.assertEqual(out["findings"][0]["fp"], old_fp)
+        self.assertEqual(
+            [entry["fp"] for entry in out["findings"][1].get("reverses")
+             or []], [old_fp])
+
+    def test_open_findings_do_not_push_out_a_fixed_one(self):
+        old_fp = self._fix_first()
+        findings_mod.apply_review(
+            self.store, "r2",
+            [_finding(title="Open ask %d" % line, line=line, name="F")
+             for line in range(64, 71)], ["F"], self.tmp)
+        near = _finding(title="New different ask", line=67, name="F")
+        findings_mod.attach_earlier(
+            self.store, [near], self.tmp, {"r1", "r2"})
+        self.assertEqual(near["earlier"][0]["fp"], old_fp)
+        self.assertEqual(
+            sorted(entry["line_start"] for entry in near["earlier"]),
+            [56, 65, 66, 67, 68, 69])
+
     def test_far_line_is_none(self):
         old_fp = self._fix_first()
         out = self._second(line=90, relation={old_fp: "reverses"})
@@ -376,6 +482,14 @@ class RelationVerifyTest(unittest.TestCase):
         self.assertNotIn("fpA", task)
         self.assertIn("reverses|repeats|unrelated", task)
 
+    def test_task_says_when_an_earlier_fix_can_stay(self):
+        # #285: a defect that the earlier fix brought in is a plain defect.
+        from radarhound.passes import verify as verify_mod
+        task = verify_mod.build_task([self._finding()])
+        self.assertIn("would undo what the earlier one asked for", task)
+        self.assertIn("brought this defect in and can stay", task)
+        self.assertIn("may be fixed in the code by now", task)
+
     def test_task_without_earlier_does_not_ask(self):
         from radarhound.passes import verify as verify_mod
         task = verify_mod.build_task([_finding()])
@@ -421,6 +535,22 @@ class OutputTest(unittest.TestCase):
             "Reverses: the earlier pass's finding abc123 "
             "\"Add a bound\" (review r1); the asks conflict. "
             "Root: backlog X50.", md)
+
+    def test_your_choice_is_counted_and_explained(self):
+        finding = _finding(title="No bound now")
+        finding["fp"] = "def456"
+        finding["call"] = "your choice"
+        finding["reverses"] = [
+            {"fp": "abc123", "title": "Add a bound", "review": "r1"}]
+        _payload_text, md = _payload([finding])
+        self.assertIn("Proposed: 0 fix now, 0 lean, 0 separate task, "
+                      "1 your choice\n", md)
+        self.assertIn("Call: your choice", md)
+        self.assertIn("keep one and decline the other", md)
+        finding["call"] = "fix now"
+        _payload_text, md = _payload([finding])
+        self.assertIn("Proposed: 1 fix now, 0 lean, 0 separate task\n", md)
+        self.assertNotIn("keep one and decline the other", md)
 
     def test_tracked_reverses_suffix(self):
         finding = _finding(title="Residue line")

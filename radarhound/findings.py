@@ -17,6 +17,7 @@ any stripped line of that file in the head snapshot -> ``fixed``.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -1929,12 +1930,13 @@ EARLIER_LIMIT = 5
 
 def nearby_earlier(store, file_path, line_start, earlier_reviews,
                    exclude_fp=None):
-    """Fixed or declined records of ``file_path`` within NEAR_LINES of
-    ``line_start`` that an earlier review in ``earlier_reviews`` saw,
-    nearest first: ``[(fp, record, review), ...]``, where ``review`` is
-    the latest of those earlier reviews in the record's history (not
-    ``last_review``, which a review of another branch may have set). []
-    without earlier reviews.
+    """Records of ``file_path`` within NEAR_LINES of ``line_start`` that
+    an earlier review in ``earlier_reviews`` saw, nearest first:
+    ``[(fp, record, review), ...]``, where ``review`` is the latest of
+    those earlier reviews in the record's history (not ``last_review``,
+    which a review of another branch may have set). [] without earlier
+    reviews. The status does not matter: a finding whose fix is under
+    review now is still open here (#285).
     """
     try:
         earlier = set(earlier_reviews) if earlier_reviews is not None else None
@@ -1946,8 +1948,6 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
     for old_fp, old in (store or {}).items():
         try:
             if old_fp == exclude_fp:
-                continue
-            if old.get("status") not in ("fixed", "declined"):
                 continue
             if str(old.get("file", "")) != str(file_path):
                 continue
@@ -1975,8 +1975,9 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
 def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                    limit=EARLIER_LIMIT):
     """Give each finding ``earlier``: up to ``limit`` nearby fixed or
-    declined findings of earlier reviews, for the verifier to judge
-    (#43). Findings without any get no key."""
+    declined findings of earlier reviews and up to ``limit`` others, so
+    that neither push the other out, for the verifier to judge (#43).
+    Findings without any get no key."""
     try:
         store = load_store(store_path)
     except Exception:
@@ -1996,6 +1997,9 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                 file_path, finding.get("title", ""), anchor_text)
             near = nearby_earlier(store, file_path, line_start,
                                   earlier_reviews, exclude_fp=own_fp)
+            settled = [item for item in near
+                         if item[1].get("status") in ("fixed", "declined")]
+            others = [item for item in near if item not in settled]
         except Exception:
             continue
         if near:
@@ -2005,7 +2009,35 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                 "body": old.get("body"),
                 "status": old.get("status"),
                 "line_start": old.get("line_start"),
-            } for old_fp, old, _review in near[:limit]]
+            } for old_fp, old, _review
+                in settled[:limit] + others[:limit]]
+
+
+def _earlier_links(store, relation, file_path, line_start,
+                   earlier_reviews, fp):
+    """``(reverses, repeats, undoes)``: the earlier findings that the
+    verifier's ``relation`` links to the finding ``fp``, and whether its
+    ask undoes one that was not declined (#285)."""
+    reverses = []
+    repeats = []
+    undoes = False
+    if not isinstance(relation, dict) or not relation:
+        return reverses, repeats, undoes
+    for old_fp, old, old_review in nearby_earlier(
+            store, file_path, line_start, earlier_reviews, exclude_fp=fp):
+        kind = relation.get(old_fp)
+        entry = {
+            "fp": old_fp,
+            "title": old.get("title"),
+            "review": old_review,
+        }
+        if kind == "reverses":
+            reverses.append(entry)
+            undoes = undoes or old.get("status") != "declined"
+        elif kind == "repeats":
+            entry["status"] = old.get("status")
+            repeats.append(entry)
+    return reverses, repeats, undoes
 
 
 def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, carry_from=None, earlier_reviews=None):
@@ -2018,13 +2050,17 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
     said repeats a declined one: ``repeat_of_declined``), and
     ``still_open`` the recurring
     open ones. Persists the updated store atomically. When carry_from (a set of earlier review ids) is given, also returns carried open records this run did not see.
-    A new finding carries ``reverses`` (or ``repeats``) for each fixed
-    or declined earlier record near it that the verifier said its ask
-    undoes (or makes again): ``earlier_relation`` maps the earlier fp
+    A finding carries ``reverses`` for each earlier record near it that
+    the verifier said its ask undoes, and a new one ``repeats`` for each
+    whose ask it makes again: ``earlier_relation`` maps the earlier fp
     to ``reverses|repeats|unrelated`` (B31, #43). Nearness alone links
-    nothing.
+    nothing. A ``fix now`` that undoes an ask which was not declined
+    becomes ``your choice`` (#285).
     """
     store = load_store(store_path)
+    # The earlier findings as the verifier saw them: the loop below moves
+    # and reopens records.
+    before = copy.deepcopy(store)
     scope_set = {str(path) for path in scope_paths}
     shown = []
     suppressed = []
@@ -2052,8 +2088,12 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         incoming_lessons = clean_lessons(finding.get("lessons"))
         # The verifier's word on each nearby earlier finding (#43); it
         # stays out of the report and the store.
-        _relation = finding.pop("earlier_relation", None)
+        _reverses, _repeats, _undoes = _earlier_links(
+            before, finding.pop("earlier_relation", None), file_path,
+            line_start, earlier_reviews, fp)
         finding.pop("earlier", None)
+        if _undoes and finding.get("call") == "fix now":
+            finding["call"] = "your choice"
         record = store.get(fp)
         if record is None:
             record = {
@@ -2079,23 +2119,6 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                 "why_call": finding.get("why_call"),
                 "call": finding.get("call"),
             }
-            _reverses = []
-            _repeats = []
-            if isinstance(_relation, dict) and _relation:
-                for _old_fp, _old, _old_review in nearby_earlier(
-                        store, file_path, line_start, earlier_reviews,
-                        exclude_fp=fp):
-                    _kind = _relation.get(_old_fp)
-                    _entry = {
-                        "fp": _old_fp,
-                        "title": _old.get("title"),
-                        "review": _old_review,
-                    }
-                    if _kind == "reverses":
-                        _reverses.append(_entry)
-                    elif _kind == "repeats":
-                        _entry["status"] = _old.get("status")
-                        _repeats.append(_entry)
             store[fp] = record
             reported = dict(finding)
             reported["fp"] = fp
@@ -2144,6 +2167,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         reported = dict(finding)
         reported["fp"] = fp
         reported["lessons"] = merged
+        record.pop("reverses", None)
+        if _reverses:
+            reported["reverses"] = _reverses
+            record["reverses"] = [entry["fp"] for entry in _reverses]
         _parent = record.get("repeat_of_declined")
         if status == "declined" and isinstance(_parent, dict):
             # Declined only as a repeat of another finding: the decline
