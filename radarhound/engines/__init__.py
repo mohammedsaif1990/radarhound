@@ -148,7 +148,8 @@ def _error_line(tail):
         # Only in the object that ends the output: it starts at the last
         # line that is not indented and ends with an opening bracket.
         last_object = re.split(r"(?m)^(?=\S).*[{]\s*$", tail)[-1]
-        messages = re.findall(r'"message"\s*:\s*"([^"]+)"', last_object)
+        messages = re.findall(r'"message"\s*:\s*"((?:[^"\\]|\\.)+)"',
+                              last_object)
         if messages:
             return messages[-1]
         lines = [line for line in lines if re.search(r"\w", line)]
