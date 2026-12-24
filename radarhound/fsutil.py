@@ -18,33 +18,36 @@ _WINDOWS = os.name == "nt"
 _NAMED = set()  # store files whose damaged lines were named on stderr
 
 
-def read_json_lines(path):
+def read_json_lines(path, key=None):
     """``(records, damaged)`` of a file with one JSON object per line, both
     empty when it is missing. ``damaged`` has the bytes of each line that is
-    no JSON object, such as a merge marker or a line that was cut short."""
-    path = Path(path)
-    if not path.exists():
+    no JSON object, such as a merge marker or a line that was cut short, or
+    that has no text under ``key``, the name its store knows it by."""
+    try:
+        data = _retry(Path(path).read_bytes)
+    except FileNotFoundError:
         return [], []
     records, damaged = [], []
-    for raw in path.read_bytes().removeprefix(codecs.BOM_UTF8).splitlines():
+    for raw in data.removeprefix(codecs.BOM_UTF8).splitlines():
         if not raw.strip():
             continue
         try:
             record = json.loads(raw.decode("utf-8"))
         except (ValueError, RecursionError):
             record = None
-        if isinstance(record, dict):
+        if isinstance(record, dict) and (key is None or (
+                record.get(key) and isinstance(record[key], str))):
             records.append(record)
         else:
             damaged.append(raw)
     return records, damaged
 
 
-def load_json_lines(path):
+def load_json_lines(path, key=None):
     """The records of a store file. A damaged line is skipped and named
     once on stderr: it must not end a review whose engine calls are paid
     (#415)."""
-    records, damaged = read_json_lines(path)
+    records, damaged = read_json_lines(path, key)
     if damaged and str(path) not in _NAMED:
         _NAMED.add(str(path))
         print("radarhound: %s: skipped %d damaged line(s); they stay in the "
@@ -53,12 +56,12 @@ def load_json_lines(path):
     return records
 
 
-def write_json_lines(path, records):
+def write_json_lines(path, records, key=None):
     """Rewrite a store file atomically, one record per line. The damaged
     lines of the current file are kept, at the end (#415)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    damaged = read_json_lines(path)[1]
+    damaged = read_json_lines(path, key)[1]
     tmp = path.with_name(path.name + ".tmp")
     end = os.linesep.encode("ascii")
     with open(tmp, "wb") as handle:
@@ -77,6 +80,20 @@ def is_lock_error(exc):
                 or getattr(exc, "winerror", None) in (32, 33))
 
 
+def _retry(action, attempts=5, delay=0.05):
+    """What ``action()`` returns; see :func:`replace_retry`."""
+    total = max(1, attempts)
+    for i in range(total):
+        try:
+            return action()
+        except PermissionError as exc:
+            if i == total - 1:
+                if _WINDOWS:
+                    exc.rh_locked = True
+                raise
+            time.sleep(delay)
+
+
 def replace_retry(src, dst, attempts=5, delay=0.05):
     """Move ``src`` to ``dst``, retrying briefly on a Windows file lock.
 
@@ -88,17 +105,7 @@ def replace_retry(src, dst, attempts=5, delay=0.05):
     other error propagates at once without a retry.
     ``attempts`` below 1 still makes one call.
     """
-    total = max(1, attempts)
-    for i in range(total):
-        try:
-            os.replace(src, dst)
-            return
-        except PermissionError as exc:
-            if i == total - 1:
-                if _WINDOWS:
-                    exc.rh_locked = True
-                raise
-            time.sleep(delay)
+    _retry(lambda: os.replace(src, dst), attempts, delay)
 
 
 def remove_tree(path):

@@ -892,14 +892,23 @@ def fingerprint(file_path, title, anchor_text):
 
 
 def load_store(path):
-    """Load the findings store ({} when missing). Damaged lines skipped."""
-    return {record["fp"]: record
-            for record in fsutil.load_json_lines(path) if record.get("fp")}
+    """Load the findings store ({} when missing). Damaged lines skipped.
+
+    A merge can leave two lines of one finding. The later one counts, but
+    an open one never over one that was settled: a verdict stays (#415)."""
+    store = {}
+    for record in fsutil.load_json_lines(path, "fp"):
+        known = store.get(record["fp"], record)
+        if (known.get("status", "open") == "open"
+                or record.get("status", "open") != "open"):
+            store[record["fp"]] = record
+    return store
 
 
 def save_store(path, store):
     """Rewrite the store atomically (one JSON record per line)."""
-    fsutil.write_json_lines(path, [store[fp] for fp in sorted(store)])
+    fsutil.write_json_lines(
+        path, [store[fp] for fp in sorted(store)], "fp")
 
 
 def record_groups(store_path, findings, review_id):

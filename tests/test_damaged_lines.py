@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import feedback, findings, fsutil, lessons
 from radarhound.cli import main
@@ -19,6 +20,7 @@ from tests.test_fetch_scope_timing import (_chdir_init, _commit,
 MARKER = b"<" * 7 + b" HEAD"
 CUT = b'"b2", "sta'
 NOT_UTF8 = b'{"fp": "c3", "title": "' + bytes([0xFF]) + b'"}'
+NO_NAME = b'{"fp": 5, "id": 5}'
 
 
 class DamagedStoreTest(unittest.TestCase):
@@ -30,13 +32,30 @@ class DamagedStoreTest(unittest.TestCase):
     def test_the_readable_records_are_loaded(self):
         self.path.write_bytes(b"\n".join(
             [MARKER, b'{"fp": "a1"}', CUT, NOT_UTF8, b"[1]", b"",
-             b'{"fp": "d4"}']))
+             NO_NAME, b'{"fp": "d4"}']))
         with redirect_stderr(io.StringIO()) as err:
             store = findings.load_store(self.path)
             findings.load_store(self.path)
         self.assertEqual(sorted(store), ["a1", "d4"])
         self.assertEqual(
-            err.getvalue().count("skipped 4 damaged line(s)"), 1)
+            err.getvalue().count("skipped 5 damaged line(s)"), 1)
+
+    def test_an_open_line_never_replaces_a_verdict(self):
+        verdict = b'{"fp": "a1", "status": "declined"}'
+        still_open = b'{"fp": "a1", "status": "open"}'
+        for lines in ([verdict, still_open], [still_open, verdict]):
+            with self.subTest(first=lines[0]):
+                self.path.write_bytes(b"\n".join(lines))
+                store = findings.load_store(self.path)
+                self.assertEqual(store["a1"]["status"], "declined")
+
+    def test_a_save_waits_for_a_file_that_is_locked(self):
+        busy = PermissionError(13, "in use")
+        with mock.patch.object(Path, "read_bytes",
+                               side_effect=[busy, MARKER]), \
+                mock.patch.object(fsutil.time, "sleep"):
+            findings.save_store(self.path, {})
+        self.assertEqual(self.path.read_bytes().splitlines(), [MARKER])
 
     def test_a_save_keeps_the_damaged_lines(self):
         writers = {
@@ -50,13 +69,15 @@ class DamagedStoreTest(unittest.TestCase):
         for name, save in writers.items():
             with self.subTest(store=name):
                 path = self.root / name
-                path.write_bytes(b"\n".join([MARKER, b"{}", NOT_UTF8]))
+                path.write_bytes(b"\n".join([MARKER, NO_NAME, NOT_UTF8]))
                 save(path)
                 save(path)
                 lines = path.read_bytes().splitlines()
-                self.assertEqual(len(lines), 3)
                 self.assertIsInstance(json.loads(lines[0]), dict)
-                self.assertEqual(lines[1:], [MARKER, NOT_UTF8])
+                # An item of the feedback store needs no name.
+                kept = ([MARKER, NOT_UTF8] if name == "feedback.jsonl"
+                        else [MARKER, NO_NAME, NOT_UTF8])
+                self.assertEqual(lines[1:], kept)
 
     def test_a_byte_order_mark_damages_nothing(self):
         self.path.write_bytes(codecs.BOM_UTF8 + b'{"fp": "a1"}')

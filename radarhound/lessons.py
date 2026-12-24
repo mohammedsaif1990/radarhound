@@ -91,15 +91,14 @@ def load_lessons(root_or_path, memory_dir=None):
     are skipped.
     """
     path = _lessons_file(root_or_path, memory_dir)
-    return [record for record in fsutil.load_json_lines(path)
-            if record.get("id")]
+    return fsutil.load_json_lines(path, "id")
 
 
 def save_lessons(root_or_path, lessons, memory_dir=None):
     """Rewrite the lessons store atomically (one JSON record per line)."""
     path = _lessons_file(root_or_path, memory_dir)
     fsutil.write_json_lines(
-        path, sorted(lessons, key=lambda item: item.get("id", "")))
+        path, sorted(lessons, key=lambda item: item.get("id", "")), "id")
     return path
 
 
