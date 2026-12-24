@@ -31,9 +31,9 @@ class FailureReasonTest(unittest.TestCase):
                  "  }", "}"]
         result = EngineResult(text="", rc=1, stderr_tail="\n".join(lines))
         self.assertEqual(failure_reason(result), "exit 1: no subscription")
-        lines[3:5] = ['    "x": {"message":"no subscription","ref":"err_1"}']
+        lines[3:5] = [r'    "x": {"message":"no \"pro\" plan","ref":"err_1"}']
         result.stderr_tail = "\n".join(lines)
-        self.assertEqual(failure_reason(result), "exit 1: no subscription")
+        self.assertEqual(failure_reason(result), r'exit 1: no \"pro\" plan')
         result.stderr_tail = "\n".join([
             '{"level": "warn", "message": "retrying in 2s"}', "Error: {",
             '  "code": 401', "}"])
