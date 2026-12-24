@@ -1927,10 +1927,11 @@ def render_markdown(payload, chunks, scope):
         lines.append("## Paths cited in changed docs that do not exist")
         lines.append("")
         for entry in _missing_refs:
-            lines.append("- %s:%s cites `%s`" % (
+            lines.append("- %s:%s cites `%s`%s" % (
                 _one_line(entry.get("doc", "")),
                 _one_line(entry.get("line", "")),
-                _one_line(entry.get("ref", "")).replace("`", "'")))
+                _one_line(entry.get("ref", "")).replace("`", "'"),
+                " (as an example)" if entry.get("example") else ""))
         try:
             _missing_more = (int(payload.get("doc_missing_refs_total") or 0)
                              - len(_missing_refs))

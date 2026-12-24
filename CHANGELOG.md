@@ -45,6 +45,12 @@ change behaviour.
 - A review stops at the first engine call whose process cannot start for
   lack of memory, and says so: "engine cannot start: out of memory". Before,
   it went on until `engine_fail_streak` calls in a row had failed (#21).
+### Changed
+
+- In the list of cited paths that do not exist, a path that its sentence
+  gives as an example ("for example", "such as", "e.g.") stands last and is
+  marked "(as an example)", and a path with a placeholder name such as
+  `foo` or `path/to` is not listed (#368).
 
 ## [0.1.21] - 2026-12-23
 

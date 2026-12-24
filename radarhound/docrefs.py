@@ -6,7 +6,9 @@ in the head commit's tree. A path that is not there is listed in the
 report, so a doc that names hundreds of files is not passed over silently.
 A path whose first folder is not a folder at head or at the base, and is not
 one letter or two off one, is not listed: it is most likely a runtime or
-example path a doc describes, not a repository path (#224).
+example path a doc describes, not a repository path (#224). A path that a
+sentence gives as an example is listed last and marked, and one with a
+placeholder name ("foo", "path/to") is not listed (#368).
 """
 
 from __future__ import annotations
@@ -28,6 +30,17 @@ _GLOB_CHARS = set("*?[]{}<>$")
 _DOMAIN_RE = re.compile(r"^(?:www\.)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"
                         r"\.[A-Za-z]{2,}$")
 _NUMBERS_RE = re.compile(r"^[\d./]+$")
+_PLACEHOLDER_RE = re.compile(r"(?:^|/)(?:foo|bar|baz|path/to)(?=[/.])")
+_EXAMPLE_RE = re.compile(
+    r"\b(?:for\s+(?:example|instance)|such\s+as|e\.g\.|an?\s+example"
+    r"|(?:example|sample)\s+(?:file|path)s?)(?![\w/-])", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(
+    r"(?<!e\.g)(?<!i\.e)[.!?][\"')*_`]*\s", re.IGNORECASE)
+# A line that starts a new paragraph: blank, or a list item, a heading, a
+# table row, a quote or a fence.
+_BLOCK_RE = re.compile(r"\s*(?:$|[-*+]\s|\d+[.)]\s|[#|>]|```|~~~)")
+# Of these, a line that is a block of its own: the next one starts anew.
+_ONE_LINE_RE = re.compile(r"\s*(?:[#|]|```|~~~)")
 MAX_PER_REVIEW = 50
 
 
@@ -53,12 +66,20 @@ def head_tree(root, head_sha):
 
 def cited_paths(text):
     """``[path, ...]`` cited in ``text``, in order, each once."""
-    seen = []
-    for match in _PATH_RE.finditer(str(text or "")):
+    return list(_citations(text))
+
+
+def _citations(text, before=""):
+    """``{path: whether text gives it only as an example}``, in order.
+
+    ``before`` is the part of the paragraph above ``text``."""
+    text = str(text or "")
+    seen = {}
+    for match in _PATH_RE.finditer(text):
         path = match.group(1).rstrip(".")
         if path.startswith("./"):
             path = path[2:]
-        if not path or set(path) & _GLOB_CHARS or path in seen:
+        if not path or set(path) & _GLOB_CHARS:
             continue
         first = path.split("/", 1)[0]
         if first and not first.strip("-"):
@@ -68,7 +89,12 @@ def cited_paths(text):
         if _DOMAIN_RE.match(first) or _NUMBERS_RE.match(path):
             # example.com/a.md, github.com/u/r.git, 1/2.5
             continue
-        seen.append(path)
+        if _PLACEHOLDER_RE.search(path):
+            continue
+        sentence = _SENTENCE_END_RE.split(
+            "%s %s" % (before, text[:match.start()]))[-1]
+        seen[path] = (bool(_EXAMPLE_RE.search(sentence))
+                      and seen.get(path, True))
     return seen
 
 
@@ -86,13 +112,21 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
     (a typo). ``data/cache/run.json`` with none of these is a runtime or
     example path, not a repository path (#224).
     ``ignored(paths)`` returns the ones git ignores (runtime or generated
-    files a doc may rightly name); those are not listed.
+    files a doc may rightly name); those are not listed. A path given as
+    an example has ``"example": True`` and stands after the others.
     """
     pending = []
     for doc in sorted(added_by_doc):
         doc_dir = doc.rsplit("/", 1)[0] if "/" in doc else ""
+        before = ""
         for line_no in sorted(added_by_doc[doc]):
-            for ref in cited_paths(added_by_doc[doc][line_no]):
+            text = str(added_by_doc[doc][line_no] or "")
+            if line_no - 1 not in added_by_doc[doc] or _BLOCK_RE.match(text):
+                before = ""
+            citations = _citations(text, before)
+            before = ("" if _ONE_LINE_RE.match(text)
+                      else "%s %s" % (before, text))
+            for ref, example in citations.items():
                 candidates = [ref]
                 if doc_dir:
                     candidates.append(_join(doc_dir, ref))
@@ -104,14 +138,17 @@ def missing_refs(added_by_doc, files, folders, limit=MAX_PER_REVIEW,
                 if not any(_is_repo_folder(a, folders, base_folders)
                            for a in anchors):
                     continue
-                pending.append(({"doc": doc, "line": line_no, "ref": ref},
-                                candidates))
+                entry = {"doc": doc, "line": line_no, "ref": ref}
+                if example:
+                    entry["example"] = True
+                pending.append((entry, candidates))
     if pending and ignored is not None:
         skip = set(ignored(sorted({c for _e, cands in pending
                                    for c in cands})))
         pending = [(entry, cands) for entry, cands in pending
                    if not any(c in skip for c in cands)]
-    entries = [entry for entry, _cands in pending]
+    entries = sorted((entry for entry, _cands in pending),
+                     key=lambda entry: "example" in entry)
     return entries[:limit], len(entries)
 
 
