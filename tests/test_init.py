@@ -83,14 +83,15 @@ class InitTest(unittest.TestCase):
         self.assertEqual(lines.count(".radarhound/reviews/"), 1)
         self.assertEqual(lines.count(".radarhound/calls.jsonl"), 1)
 
-    def test_init_adds_only_what_git_does_not_ignore_yet(self):
+    def test_init_adds_its_lines_when_only_this_clone_ignores_them(self):
+        # Teammates do not have the exclude file of this clone.
         exclude = self.repo / ".git" / "info" / "exclude"
         exclude.parent.mkdir(exist_ok=True)
-        exclude.write_text(".radarhound/reviews/\n", encoding="utf-8")
+        exclude.write_text(".radarhound/\n", encoding="utf-8")
         self.assertEqual(main(["init"]), 0)
         self.assertEqual(
             (self.repo / ".gitignore").read_text(encoding="utf-8"),
-            ".radarhound/calls.jsonl\n")
+            ".radarhound/reviews/\n.radarhound/calls.jsonl\n")
 
     def test_init_config_has_no_engine_overrides(self):
         from radarhound import config as config_mod

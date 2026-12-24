@@ -8,7 +8,7 @@ change behaviour.
 
 ### Fixed
 
-- `rh setup` no longer changes `.gitignore`: it keeps `.radarhound/` out of git in `.git/info/exclude` first, and `rh init` adds its two lines only when git does not ignore the files yet (#423).
+- `rh setup` no longer changes `.gitignore`: it keeps `.radarhound/` out of git in `.git/info/exclude`, as it says. Plain `rh init` still adds its two lines (#423).
 
 ## [0.1.21] - 2026-12-23
 

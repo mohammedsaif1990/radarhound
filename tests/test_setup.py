@@ -146,9 +146,14 @@ class SetupTest(unittest.TestCase):
 
         (self.root / ".gitignore").write_bytes(b"build/\n")
         git("add", ".gitignore")
-        for _ in range(2):
-            code, out = self._run(agent="none", yes=True, canary=False)
-            self.assertEqual(code, 0, out)
+        passed = {"find": True, "write_blocked": True, "shell_blocked": True}
+        # No canary.json is written, so the profile step skips its model call.
+        with mock.patch("radarhound.canary.run_canary",
+                        lambda root, names, cfg=None: dict.fromkeys(names, passed)):
+            for canary in (False, True):
+                code, out = self._run(agent="none", yes=True, canary=canary)
+                self.assertEqual(code, 0, out)
+        self.assertIn("Project profile: skipped", out)
         self.assertEqual((self.root / ".gitignore").read_bytes(), b"build/\n")
         self.assertEqual(git("ls-files", "--others", "--exclude-standard"), b"")
 

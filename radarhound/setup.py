@@ -123,7 +123,7 @@ def default_branch(root):
 
 
 def exclude_paths(root, patterns):
-    """Add ``patterns`` to ``.git/info/exclude`` unless git ignores them already.
+    """Add ``patterns`` to ``.git/info/exclude`` unless they are in it already.
 
     Returns the patterns added. The exclude file is local to this clone, so
     nothing in the repository changes.
@@ -207,8 +207,8 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     label = dict((key, lab) for key, lab, _p, _d in AGENTS).get(agent, "None")
     out.heading("Setting up Radarhound for %s" % label)
 
-    # 1. Keep machine-local files out of git, before init looks whether
-    # .gitignore needs a line for them.
+    # 1. Keep machine-local files out of git, in this clone only: init
+    # leaves the .gitignore of the project alone.
     local = [".radarhound/"]
     if agent == "claude-code":
         local.append(".claude/commands/rh-*.md")
@@ -220,7 +220,8 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
 
     # 2. The state folder and config.
     with _captured() as log:
-        code = project_mod.init(cwd=str(root), no_engine=True)
+        code = project_mod.init(cwd=str(root), no_engine=True,
+                                 gitignore_lines=False)
     if code != 0:
         out.bad("Could not create .radarhound/:")
         out.line(log.getvalue().rstrip())
@@ -298,7 +299,8 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
     if profile_ready:
         out.line("  ... writing the project profile (one model call)")
         with _captured() as log:
-            project_mod.init(cwd=str(root), refresh=True)
+            project_mod.init(cwd=str(root), refresh=True,
+                             gitignore_lines=False)
         status = [line for line in log.getvalue().splitlines() if "profile:" in line]
         detail = status[-1].split("profile:", 1)[1].strip() if status else "done"
         if detail.startswith("skipped") or "fail" in detail:
