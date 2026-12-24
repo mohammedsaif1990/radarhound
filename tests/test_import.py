@@ -1,16 +1,19 @@
 """Review-bot history import: split, filters, idempotency (B2)."""
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 from radarhound import botimport as botimport_mod
 from radarhound import feedback as feedback_mod
 from radarhound.cli import main
+from tests.test_damaged_lines import NESTED, NOT_UTF8
 
 
 def _git(repo, *args):
@@ -121,6 +124,26 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(second["added"], 0)
         self.assertEqual(
             len(feedback_mod.load_feedback(self.repo)), 2)
+
+    def test_a_damaged_line_does_not_end_the_import(self):
+        good = self.data.read_bytes()
+        for damaged, added in ((NOT_UTF8, 2), (NESTED, 0)):
+            with self.subTest(damaged=damaged[:9]), \
+                    redirect_stderr(io.StringIO()) as err:
+                self.data.write_bytes(damaged + b"\n" + good)
+                summary = botimport_mod.import_file(
+                    self.repo, str(self.data), repo="app", since=301)
+                self.assertEqual(summary["added"], added)
+                self.assertIn("history.jsonl: left out 1 line(s)",
+                              err.getvalue())
+
+    def test_an_export_that_cannot_be_read_is_named(self):
+        for name in ("missing.jsonl", "."):
+            with self.subTest(name=name), \
+                    redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main(["learn", "--import-history", name]), 2)
+                self.assertIn("radarhound: cannot read %s (" % name,
+                              err.getvalue())
 
     def test_cli_learn_import(self):
         self.assertEqual(

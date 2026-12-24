@@ -564,12 +564,17 @@ def _branch_reviews(reviews_dir, state_key):
     """``{review id: the stored review}`` for every review of
     ``state_key`` (the branch), oldest first; the ids alone name its
     earlier reviews. An id starts with its second; after that comes a
-    commit, which says nothing about the order, so the file's time does."""
+    commit, which says nothing about the order, so the file's time does. A
+    file that vanishes in the meantime is left out."""
+    def age(path):
+        try:
+            return path.name[:15], path.stat().st_mtime_ns
+        except OSError:
+            return path.name[:15], 0
+
     out = {}
     try:
-        paths = sorted(
-            Path(reviews_dir).glob("*.json"),
-            key=lambda path: (path.name[:15], path.stat().st_mtime_ns))
+        paths = sorted(Path(reviews_dir).glob("*.json"), key=age)
     except OSError:
         return out
     for path in paths:
@@ -2766,23 +2771,23 @@ def _latest_state_error(key):
     raise SystemExit(2)
 
 
-def _stage_engines(calls_file, review_id, stage):
-    """Engines with a successful ``stage`` call in this review, in order."""
+def _own_calls(calls_file, review_id):
+    """The entries of ``calls.jsonl`` that belong to this review. A line that
+    cannot be read is left out: it must not end a review, nor hide the other
+    calls (#415)."""
     try:
-        text = Path(calls_file).read_text(encoding="utf-8")
+        entries = fsutil.read_json_lines(calls_file)[0]
     except (OSError, TypeError, ValueError):
         return []
+    return [entry for entry in entries
+            if entry.get("review_id") == review_id]
+
+
+def _stage_engines(calls_file, review_id, stage):
+    """Engines with a successful ``stage`` call in this review, in order."""
     names = []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if (not isinstance(entry, dict)
-                or entry.get("review_id") != review_id
-                or entry.get("stage") != stage):
+    for entry in _own_calls(calls_file, review_id):
+        if entry.get("stage") != stage:
             continue
         try:
             failed = int(entry.get("rc", 0) or 0) != 0
@@ -2809,23 +2814,11 @@ _SIGN_IN_HINT = re.compile(
 
 def _stage_failure_text(calls_file, review_id, stage, engine):
     """How the failed ``stage`` calls of ``engine`` failed, or ""."""
-    try:
-        text = Path(calls_file).read_text(encoding="utf-8")
-    except (OSError, TypeError, ValueError):
-        return ""
     failed_count = 0
     total_seconds = 0.0
     last_error = ""
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if (not isinstance(entry, dict)
-                or entry.get("review_id") != review_id
-                or entry.get("stage") != stage
+    for entry in _own_calls(calls_file, review_id):
+        if (entry.get("stage") != stage
                 or str(entry.get("engine") or "") != engine):
             continue
         try:
@@ -2882,23 +2875,9 @@ def _time_by_pass_rows(calls_file, review_id):
     ``stage`` when set else by ``pass``. Returns rows sorted by engine
     seconds, largest first.
     """
-    try:
-        text = Path(calls_file).read_text(encoding="utf-8")
-    except (OSError, TypeError, ValueError):
-        return []
     groups = {}
     order = []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("review_id") != review_id:
-            continue
+    for entry in _own_calls(calls_file, review_id):
         key = entry.get("stage") or entry.get("pass") or "?"
         try:
             secs = float(entry.get("seconds", 0.0) or 0.0)
@@ -2948,10 +2927,6 @@ def _token_totals(calls_file, review_id):
     ``in_tokens`` only (cache is NOT part of it) and ``cost_usd``
     sums over calls that have it (None when none do).
     """
-    try:
-        text = Path(calls_file).read_text(encoding="utf-8")
-    except (OSError, TypeError, ValueError):
-        return None
     fields = ("in_tokens", "out_tokens", "cache_read_tokens",
               "cache_write_tokens", "cost_usd")
     in_n = 0
@@ -2962,17 +2937,7 @@ def _token_totals(calls_file, review_id):
     cost_seen = False
     with_usage = 0
     calls = 0
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("review_id") != review_id:
-            continue
+    for entry in _own_calls(calls_file, review_id):
         calls += 1
         if not any(field in entry for field in fields):
             continue

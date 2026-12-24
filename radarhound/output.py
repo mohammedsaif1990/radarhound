@@ -211,15 +211,23 @@ def recheck_line(payload):
                ", settled by a statement: %d" % stated if stated else ""))
 
 
+def _refuted_pairs(payload):
+    """``(entry, finding)`` of each refuted claim that can be shown. A stored
+    review that a resumed one continues may hold something else (#355)."""
+    return [(entry, entry.get("finding", entry))
+            for entry in payload.get("refuted") or []
+            if isinstance(entry, dict)
+            and isinstance(entry.get("finding", entry), dict)]
+
+
 def statement_lines(payload):
     """One line for each finding that a statement of ``--decided`` settled,
     with the statement (#25)."""
     return ["- %s: %s (%s): \"%s\"; %s" % (
-                _shown_severity(entry["finding"]),
-                _one_line(entry["finding"].get("title")),
-                _where(entry["finding"]), _one_line(entry["decided"]),
+                _shown_severity(finding), _one_line(finding.get("title")),
+                _where(finding), _one_line(entry["decided"]),
                 _one_line(entry.get("reason")) or "no reason given")
-            for entry in payload.get("refuted") or []
+            for entry, finding in _refuted_pairs(payload)
             if entry.get("decided")]
 
 
@@ -2232,11 +2240,10 @@ def render_markdown(payload, chunks, scope):
                   "code: check that it is right.", ""] + _stated + [""]
     lines.append("## Refuted by the verifier")
     lines.append("")
-    _refuted = [entry for entry in payload.get("refuted") or []
-                if not entry.get("decided")]
+    _refuted = [pair for pair in _refuted_pairs(payload)
+                if not pair[0].get("decided")]
     if _refuted:
-        for entry in _refuted:
-            finding = entry.get("finding", entry)
+        for entry, finding in _refuted:
             reason = entry.get("reason", "")
             lines.append("- %s (%s): %s" % (
                 finding.get("title", ""),

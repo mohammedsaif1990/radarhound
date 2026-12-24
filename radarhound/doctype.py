@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import fsutil
+
 
 @dataclass
 class Verdict:
@@ -100,7 +102,7 @@ def recent_classifier_failures(calls_file, engine_name, n=3):
     if want <= 0:
         return 0
     try:
-        text = Path(calls_file).read_text(encoding="utf-8")
+        entries = fsutil.read_json_lines(calls_file)[0]
     except Exception:
         return 0
     try:
@@ -108,15 +110,7 @@ def recent_classifier_failures(calls_file, engine_name, n=3):
     except Exception:
         return 0
     matching = []
-    for raw_line in text.splitlines():
-        if not raw_line.strip():
-            continue
-        try:
-            entry = json.loads(raw_line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
+    for entry in entries:
         if entry.get("pass") != "doctype":
             continue
         if entry.get("engine") != engine_name:
