@@ -699,6 +699,19 @@ def _repo_root():
         raise SystemExit(2)
 
 
+def _active_lesson(lessons, lesson_id):
+    """The lesson to retire or to replace. None, with a message, when there
+    is none or when it is retired already: its reason must stay."""
+    from . import lessons as lessons_mod
+
+    lesson = lessons_mod.get_lesson(lessons, lesson_id)
+    if lesson is None or lesson.get("retired"):
+        print("radarhound: %s lesson: %s" % (
+            "retired" if lesson else "unknown", lesson_id), file=sys.stderr)
+        return None
+    return lesson
+
+
 def _main_lessons(args, memory_dir=None):
     from . import lessons as lessons_mod
 
@@ -746,22 +759,20 @@ def _main_lessons(args, memory_dir=None):
         print(json.dumps(lesson, indent=2))
         return 0
     if args.lessons_cmd == "retire":
-        lesson = lessons_mod.get_lesson(lessons, args.id)
+        lesson = _active_lesson(lessons, args.id)
         if lesson is None:
-            print("radarhound: unknown lesson: %s" % args.id,
-                  file=sys.stderr)
             return 2
-        reason = args.reason or ""
-        lesson["retired"] = reason
+        if not args.reason.strip():
+            print("radarhound: --reason is empty; say why the lesson is "
+                  "retired", file=sys.stderr)
+            return 2
+        lesson["retired"] = args.reason
         lessons_mod.save_and_regenerate(root, lessons, memory_dir)
         print("retired %s" % args.id)
         return 0
     if args.lessons_cmd == "replace":
-        lesson = lessons_mod.get_lesson(lessons, args.id)
-        if lesson is None or lesson.get("retired"):
-            print("radarhound: %s lesson: %s" % (
-                "retired" if lesson else "unknown", args.id),
-                file=sys.stderr)
+        lesson = _active_lesson(lessons, args.id)
+        if lesson is None:
             return 2
         try:
             record = lessons_mod.add_lesson(

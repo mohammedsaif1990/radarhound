@@ -169,6 +169,27 @@ class SetupTest(unittest.TestCase):
         self.assertIn(".radarhound/reviews/", (self.root / ".gitignore")
                       .read_text(encoding="utf-8").splitlines())
 
+    def test_a_failed_write_keeps_the_exclude_file(self):
+        exclude = self.root / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_bytes(b"notes/\n.radarhound/\n")
+        real = Path.write_text
+
+        def full_disk(path, text, **options):
+            if path.name.startswith("exclude"):
+                path.write_bytes(b"")
+                raise OSError(28, "No space left on device")
+            return real(path, text, **options)
+
+        with mock.patch.object(Path, "write_text", full_disk):
+            code, out = self._run(agent="claude-code", yes=True, canary=False)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(exclude.read_bytes(), b"notes/\n.radarhound/\n")
+        self.assertIn("Cannot write .git/info/exclude\n", out)
+        self.assertIn(".claude/commands/rh-*.md may show up in git status",
+                      out)
+        self.assertFalse((self.root / ".gitignore").exists())
+
     def test_a_config_that_cannot_be_written_is_named(self):
         # The branch name comes from the repository: it is not put into a
         # command to paste.
