@@ -26,7 +26,15 @@ class CaseError(Exception):
 
 
 def read_case(path):
-    """Parse one case file."""
+    """Parse one case file; a CaseError names the file and the mistake."""
+    try:
+        return _parse(path)
+    except (LookupError, TypeError, ValueError) as exc:
+        raise CaseError("%s: not a case file (%s: %s)" % (
+            path.name, type(exc).__name__, exc)) from exc
+
+
+def _parse(path):
     intro, key, before, after = [], [], {}, {}
     part, fenced = intro, False
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -94,8 +102,8 @@ def _git(repo, *args, data=None):
 def build(out, folder=CASES):
     """Write ``repo``, ``key.json`` and ``context.json`` into ``out``."""
     out = Path(out)
-    if out.exists() and any(out.iterdir()):
-        raise CaseError("%s is not empty" % out)
+    if out.exists() and not (out.is_dir() and not any(out.iterdir())):
+        raise CaseError("%s is not an empty folder" % out)
     cases = [read_case(path) for path in sorted(Path(folder).glob("*.md"))]
     repo = out / "repo"
     repo.mkdir(parents=True)

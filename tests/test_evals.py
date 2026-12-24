@@ -113,7 +113,10 @@ class RefusedTest(unittest.TestCase):
         (self.root / "mine.txt").write_text("mine", encoding="utf-8")
         code, _out, err = _main(self.root)
         self.assertEqual(code, 2)
-        self.assertIn("is not empty", err)
+        self.assertIn("is not an empty folder", err)
+        code, _out, err = _main(self.root / "mine.txt")
+        self.assertEqual(code, 2)
+        self.assertIn("is not an empty folder", err)
         self.assertEqual([p.name for p in self.root.iterdir()], ["mine.txt"])
 
     def test_a_case_that_cannot_be_used_is_named(self):
@@ -121,6 +124,9 @@ class RefusedTest(unittest.TestCase):
         entry = json.dumps('rows = payload.get("items", [])')
         self.assertIn(entry, good)
         for text, why in (
+                ("", "not a case file"),
+                (good.replace("## Key", "## Answer"), "not a case file"),
+                (good.replace('"sev"', '"severity"'), "not a case file"),
                 (good.replace(entry, '"rows = 1"'), "the quote is on 0 lines"),
                 (good.replace("## After: ", "## Then: "), "not a case file"),
                 (good.rstrip().removesuffix("~~~"), "not a case file")):
