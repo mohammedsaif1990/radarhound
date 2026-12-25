@@ -159,8 +159,10 @@ def _network_failure(line, answer=""):
         return False
 
 
+# No part runs over a line end or gives characters back one at a time, so a
+# long run of blank lines or spaces is read once.
 _NAMED_ERROR = re.compile(
-    r"(?m)^\s*((?:[A-Z]\w*)?(?:Error|Exception)(?: \[\w+\])?: +\S.*?)\s*$")
+    r"(?m)^[^\S\n]*((?:[A-Z]\w*)?(?:Error|Exception)(?: \[\w+\])?: +\S.*)$")
 
 
 def buried_error(stderr):
@@ -172,8 +174,8 @@ def buried_error(stderr):
     stderr = strip_ansi(stderr).rstrip()
     if not stderr.endswith("[object Object]"):
         return ""
-    found = [line for line in _NAMED_ERROR.findall(stderr)
-             if not line.endswith("[object Object]")]
+    found = [line.rstrip() for line in _NAMED_ERROR.findall(stderr)]
+    found = [line for line in found if not line.endswith("[object Object]")]
     return found[-1] if found else ""
 
 

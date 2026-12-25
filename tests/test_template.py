@@ -3,10 +3,11 @@
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from radarhound.engines import failure_reason
+from radarhound.engines import buried_error, failure_reason
 from radarhound.engines.template import (
     EngineError,
     SHIPPED_ENGINES,
@@ -227,6 +228,21 @@ class TemplateRunTest(unittest.TestCase):
         self.assertEqual(
             self._reason("ValueError: tried again", "fatal: no model"),
             "exit 1: fatal: no model")
+
+    def test_every_form_of_a_named_error_is_found(self):
+        for line in ("ValueException: broke", "Error: broke",
+                     "Exception: broke"):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    buried_error("  %s  \r\n\r\n[object Object]\r\n" % line),
+                    line)
+
+    def test_long_blank_runs_are_read_once(self):
+        cause = "Error: a" + " " * 60000 + "b"
+        stderr = cause + "\n" * 40000 + "[object Object]"
+        started = time.monotonic()
+        self.assertEqual(buried_error(stderr), cause)
+        self.assertLess(time.monotonic() - started, 3)
 
     def test_cwd_is_workdir(self):
         engine = self._engine("import os; print(os.getcwd())")
