@@ -8,10 +8,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import canary as canary_mod
 from radarhound import compare as compare_mod
 from radarhound import review as review_mod
+from radarhound import workers
 from radarhound.engines.fake import FakeEngine
 from radarhound.scope import ChangedFile, Scope
 
@@ -63,8 +65,6 @@ class WorkerEntryExportTest(unittest.TestCase):
         return repo
 
     def _found(self, repo, path, status="M"):
-        from radarhound import workers
-
         scope = Scope(
             base_sha=_git(repo, "rev-parse", "main"),
             head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
@@ -93,6 +93,67 @@ class WorkerEntryExportTest(unittest.TestCase):
         found = self._found(repo, "api/src/worker.ts", status="A")
         self.assertEqual([f["file"] for f in found], ["api/src/worker.ts"])
 
+    def test_an_export_that_is_no_code_says_nothing(self):
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": BASE},
+            {"src/index.ts": BASE + (
+                "/*\nexport const IN_COMMENT = 1;\n*/\n"
+                "const doc = `\nexport const IN_TEXT = 2;\n`;\n"
+                "export const REAL = 3 /* ms */;\n")})
+        found = self._found(repo, "src/index.ts")
+        self.assertEqual(
+            [f["title"].split(" exports ")[1].split()[0] for f in found],
+            ["REAL"])
+
+    def test_only_a_main_of_the_worker_is_an_entry(self):
+        for config, text in (
+                ("wrangler.jsonc",
+                 '{\n  // "main": "src/other.ts"\n'
+                 '  "vars": {"main": "src/other.ts"}\n}\n'),
+                ("wrangler.json", '{"main": "src/other.ts",,}\n'),
+                ("wrangler.toml", '[vars]\nmain = "src/other.ts"\n'),
+                ("wrangler.toml", "main = \n")):
+            repo = self._repo(
+                {config: text, "src/other.ts": "\n"},
+                {"src/other.ts": "export const NAME = 'x';\n"})
+            self.assertEqual(self._found(repo, "src/other.ts"), [], text)
+
+    def test_the_main_of_an_environment_is_an_entry(self):
+        for config, text in (
+                ("wrangler.toml", '[env.prod]\nmain = "src/prod.ts"\n'),
+                ("wrangler.jsonc",
+                 '{"env": {"prod": {"main": "src/prod.ts",},},}\n')):
+            repo = self._repo(
+                {config: text, "src/prod.ts": "\n"},
+                {"src/prod.ts": "export const NAME = 'x';\n"})
+            self.assertEqual(len(self._found(repo, "src/prod.ts")), 1, text)
+
+    def test_a_config_that_newly_names_a_file_reports_its_exports(self):
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n',
+             "src/index.ts": BASE,
+             "src/next.ts": "export const NAME = 'x';\n"},
+            {"wrangler.toml": 'main = "src/next.ts"\n'})
+        found = self._found(repo, "wrangler.toml")
+        self.assertEqual(
+            [(f["file"], f["line_start"]) for f in found], [("src/next.ts", 1)])
+
+    def test_a_config_edit_that_keeps_the_entry_says_nothing(self):
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": BASE},
+            {"wrangler.toml": 'name = "y"\nmain = "src/index.ts"\n'})
+        self.assertEqual(self._found(repo, "wrangler.toml"), [])
+
+    def test_a_check_that_fails_is_noted_in_the_report(self):
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": BASE},
+            {"src/index.ts": BASE + "// edit\n"})
+        with mock.patch.object(workers, "entry_export_findings",
+                               side_effect=RuntimeError("boom")):
+            payload, _ = self._review(repo)
+        self.assertIn("worker entry check failed: boom",
+                      payload["engine_notes"])
+
     def test_a_file_that_is_no_entry_says_nothing(self):
         for config in ({"wrangler.toml": 'main = "src/index.ts"\n'}, {}):
             repo = self._repo(
@@ -104,6 +165,17 @@ class WorkerEntryExportTest(unittest.TestCase):
         repo = self._repo(
             {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": BASE},
             {"src/index.ts": BASE + 'export const NAME = "x";\n'})
+        payload, report = self._review(repo)
+        self.assertIn("exports NAME as a plain value", report)
+        self.assertEqual(
+            [f["file"] for f in payload["findings"] if f.get("no_model")],
+            ["src/index.ts"])
+        self.assertEqual(
+            compare_mod.stored_findings(payload), [])
+
+    def _review(self, repo):
+        """``(payload, report)`` of a review of ``repo`` with a fake
+        engine that finds nothing."""
         state = repo / ".radarhound"
         state.mkdir()
         (state / "config.toml").write_text(
@@ -120,14 +192,7 @@ class WorkerEntryExportTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             info = review_mod.run_review(repo=repo, engines={"fake": engine})
         payload = json.loads(Path(info["json"]).read_text(encoding="utf-8"))
-        self.assertIn(
-            "exports NAME as a plain value",
-            Path(info["md"]).read_text(encoding="utf-8"))
-        self.assertEqual(
-            [f["file"] for f in payload["findings"] if f.get("no_model")],
-            ["src/index.ts"])
-        self.assertEqual(
-            compare_mod.stored_findings(payload), [])
+        return payload, Path(info["md"]).read_text(encoding="utf-8")
 
 
 if __name__ == "__main__":
