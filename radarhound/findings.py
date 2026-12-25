@@ -18,6 +18,7 @@ any stripped line of that file in the head snapshot -> ``fixed``.
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import os
 import re
@@ -919,6 +920,21 @@ def save_store(path, store):
         path, [store[fp] for fp in sorted(store)], "fp")
 
 
+def store_lock(store_path):
+    """Hold this from the read to the write of the findings store (#448)."""
+    return fsutil.file_lock(str(store_path) + ".lock")
+
+
+def _with_store_lock(function):
+    """``function(store_path, ...)`` with the store locked."""
+    @functools.wraps(function)
+    def locked(store_path, *args, **kwargs):
+        with store_lock(store_path):
+            return function(store_path, *args, **kwargs)
+    return locked
+
+
+@_with_store_lock
 def settle_carried(store_path, review_id, gone):
     """Mark the open findings fixed that the code no longer has (#268)."""
     if not gone:
@@ -936,6 +952,7 @@ def settle_carried(store_path, review_id, gone):
     save_store(store_path, store)
 
 
+@_with_store_lock
 def record_groups(store_path, findings, review_id):
     """Store each group's other members on its head.
 
@@ -2165,6 +2182,7 @@ def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
             finding["ruled_out"] = near[:limit]
 
 
+@_with_store_lock
 def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, carry_from=None, earlier_reviews=None):
     """Fold one review's findings into the store.
 

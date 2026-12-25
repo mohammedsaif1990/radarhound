@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import json
 import os
 import shutil
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +18,91 @@ from pathlib import Path
 _WINDOWS = os.name == "nt"
 
 _NAMED = set()  # store files whose damaged lines were named on stderr
+
+#: How long a command waits for one that is writing the same store.
+LOCK_WAIT_S = 30
+
+_HELD = threading.local()
+
+
+class LockTimeout(TimeoutError):
+    """Another command held a store for all of :data:`LOCK_WAIT_S`."""
+
+
+if os.name == "nt":
+    import msvcrt
+
+    def _lock_now(fd):
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+    def _release(fd, path):
+        # An open file cannot be removed here, so close first. The remove
+        # fails while a waiter has the file open, and the waiter keeps it.
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+else:
+    import fcntl
+
+    def _lock_now(fd):
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _release(fd, path):
+        # Removed while still locked: a waiter that opened this file sees
+        # after its lock that the name is gone, and starts again.
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        os.close(fd)
+
+
+def _open_locked(path):
+    """The descriptor of the locked file ``path``, or None while another
+    holder has it."""
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        return None  # Windows: the file is being removed
+    try:
+        _lock_now(fd)
+        if os.path.samestat(os.fstat(fd), os.stat(path)):
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+@contextlib.contextmanager
+def file_lock(path, wait_s=None):
+    """Hold the lock file ``path`` while the block runs, so that two
+    commands do not read, change and write one store at the same time
+    (#448). The system drops the lock when the process ends, so a killed
+    command blocks nobody. The thread that holds it may take it again."""
+    path = os.path.abspath(path)
+    held = _HELD.__dict__.setdefault("paths", set())
+    key = os.path.normcase(path)
+    if key in held:
+        yield
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    wait_s = LOCK_WAIT_S if wait_s is None else wait_s
+    deadline = time.monotonic() + wait_s
+    fd = _open_locked(path)
+    while fd is None:
+        if time.monotonic() >= deadline:
+            raise LockTimeout(
+                "radarhound: another command holds %s; run this one again "
+                "when it has ended" % path)
+        time.sleep(0.05)
+        fd = _open_locked(path)
+    held.add(key)
+    try:
+        yield
+    finally:
+        held.discard(key)
+        _release(fd, path)
 
 
 def read_json_lines(path, key=None):
@@ -62,7 +149,8 @@ def write_json_lines(path, records, key=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     damaged = read_json_lines(path, key)[1]
-    tmp = path.with_name(path.name + ".tmp")
+    # A name of its own: two writers must not share a temporary file.
+    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
     end = os.linesep.encode("ascii")
     with open(tmp, "wb") as handle:
         for record in records:

@@ -35,6 +35,12 @@ def _memory_base(root, memory_dir=None):
     return Path(root) / candidate
 
 
+def store_lock(root, memory_dir=None):
+    """Hold this from the read to the write of feedback.jsonl and
+    lessons.jsonl: two commands at once lost verdicts (#448)."""
+    return fsutil.file_lock(_memory_base(root, memory_dir) / "store.lock")
+
+
 def feedback_path(root, memory_dir=None):
     """Return the ``feedback.jsonl`` path for a repo ``root``."""
     return _memory_base(root, memory_dir) / "feedback.jsonl"
@@ -114,20 +120,22 @@ def save_distilled(root, items, memory_dir=None):
     to it."""
     done = {_item_key(item) for item in items
             if isinstance(item, dict) and item.get("distilled")}
-    fresh = load_feedback(root, memory_dir)
-    for item in fresh:
-        if isinstance(item, dict) and _item_key(item) in done:
-            item["distilled"] = True
-    return save_feedback(root, fresh, memory_dir)
+    with store_lock(root, memory_dir):
+        fresh = load_feedback(root, memory_dir)
+        for item in fresh:
+            if isinstance(item, dict) and _item_key(item) in done:
+                item["distilled"] = True
+        return save_feedback(root, fresh, memory_dir)
 
 
 def append_feedback(root, item, memory_dir=None):
     """Append one feedback item; returns the item."""
     path = feedback_path(root, memory_dir)
-    if path.parent and str(path.parent) not in ("", "."):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(item) + "\n")
+    with store_lock(root, memory_dir):
+        if path.parent and str(path.parent) not in ("", "."):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(item) + "\n")
     return item
 
 
@@ -141,6 +149,15 @@ def undistilled_count(root, memory_dir=None):
 
 def apply_verdict(root, fp, verb, reason="", source=None,
                    memory_dir=None, own=False):
+    """:func:`_apply_verdict` with the three stores locked (#448)."""
+    from . import findings as findings_mod
+
+    store_path = Path(root) / ".radarhound" / "findings.jsonl"
+    with store_lock(root, memory_dir), findings_mod.store_lock(store_path):
+        return _apply_verdict(root, fp, verb, reason, source, memory_dir, own)
+
+
+def _apply_verdict(root, fp, verb, reason, source, memory_dir, own):
     """Apply ``verb`` to finding ``fp``; returns the feedback item.
 
     Shared path for ``rh feedback`` and GitLab learning: updates the
@@ -438,17 +455,18 @@ def mark_finding(root, fp, status, review="feedback"):
     from . import findings as findings_mod
 
     store_path = Path(root) / ".radarhound" / "findings.jsonl"
-    store = findings_mod.load_store(store_path)
-    if fp not in store:
-        raise KeyError(fp)
-    record = store[fp]
-    record["status"] = status
-    history = record.get("history")
-    if not isinstance(history, list):
-        history = []
-        record["history"] = history
-    history.append({"review": review, "event": status})
-    findings_mod.save_store(store_path, store)
+    with findings_mod.store_lock(store_path):
+        store = findings_mod.load_store(store_path)
+        if fp not in store:
+            raise KeyError(fp)
+        record = store[fp]
+        record["status"] = status
+        history = record.get("history")
+        if not isinstance(history, list):
+            history = []
+            record["history"] = history
+        history.append({"review": review, "event": status})
+        findings_mod.save_store(store_path, store)
     return record
 
 

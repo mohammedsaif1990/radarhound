@@ -1,0 +1,269 @@
+"""Two commands at once must not lose a verdict (#448)."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import radarhound
+from radarhound import distill as distill_mod
+from radarhound import feedback as feedback_mod
+from radarhound import findings as findings_mod
+from radarhound import fsutil
+from radarhound import gitlab as gitlab_mod
+from radarhound import lessons as lessons_mod
+from radarhound import review as review_mod
+from radarhound.cli import main
+from radarhound.config import default_config
+from radarhound.engines.fake import FakeEngine
+from tests.test_distill import _write_passing_canary
+
+FPS = ("f1", "f2", "f3", "f4")
+
+
+@contextlib.contextmanager
+def _held(path):
+    """Another holder of the lock ``path``: a second thread."""
+    taken, done = threading.Event(), threading.Event()
+
+    def hold():
+        with fsutil.file_lock(path):
+            taken.set()
+            done.wait(30)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        if not taken.wait(10):
+            raise AssertionError("the lock was not taken")
+        with mock.patch.object(fsutil, "LOCK_WAIT_S", 0.2):
+            yield
+    finally:
+        done.set()
+        thread.join()
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="rh-test-lock-")).resolve()
+        self.addCleanup(shutil.rmtree, str(self.root), True)
+        self.store = self.root / ".radarhound" / "findings.jsonl"
+        findings_mod.save_store(self.store, {
+            fp: {"fp": fp, "file": "a.py", "title": "title " + fp,
+                 "status": "open", "lessons": ["L1"]}
+            for fp in FPS})
+        lessons_mod.save_lessons(self.root, [
+            {"id": "L1", "kind": "check", "scope": ["a.py"], "text": "x",
+             "accepted": 0, "declined": 0, "hits": 0}])
+        self.memory_lock = self.root / ".radarhound" / "memory" / "store.lock"
+        self.store_lock = self.root / ".radarhound" / "findings.jsonl.lock"
+
+    def lesson(self):
+        return lessons_mod.load_lessons(self.root)[0]
+
+    def statuses(self):
+        return {record["status"] for record
+                in findings_mod.load_store(self.store).values()}
+
+
+class FileLockTest(StoreCase):
+    def test_the_holder_may_take_it_again_and_no_file_stays(self):
+        refused = []
+
+        def other():
+            try:
+                with fsutil.file_lock(self.memory_lock, 0.2):
+                    pass
+            except fsutil.LockTimeout:
+                refused.append(True)
+
+        with fsutil.file_lock(self.memory_lock):
+            with fsutil.file_lock(self.memory_lock):
+                self.assertTrue(self.memory_lock.exists())
+            thread = threading.Thread(target=other, daemon=True)
+            thread.start()
+            thread.join(10)
+            waiting = thread.is_alive()
+        thread.join(10)
+        self.assertEqual((waiting, refused), (False, [True]))
+        self.assertFalse(self.memory_lock.exists())
+
+    def test_it_holds_against_another_process_until_that_ends(self):
+        code = ("import sys, time\n"
+                "from radarhound import fsutil\n"
+                "with fsutil.file_lock(sys.argv[1]):\n"
+                "    print('held', flush=True)\n"
+                "    time.sleep(60)\n")
+        env = dict(os.environ, PYTHONPATH=str(
+            Path(radarhound.__file__).parent.parent))
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code, str(self.memory_lock)],
+            env=env, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), "held")
+            with self.assertRaisesRegex(fsutil.LockTimeout,
+                                        "another command holds"):
+                with fsutil.file_lock(self.memory_lock, 0.2):
+                    pass
+        finally:
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
+        with fsutil.file_lock(self.memory_lock, 10):
+            pass
+
+
+class WriterTest(StoreCase):
+    def test_verdicts_given_at_the_same_time_are_all_kept(self):
+        real = lessons_mod.load_lessons
+
+        def slow(*args, **kwargs):
+            lessons = real(*args, **kwargs)
+            time.sleep(0.05)
+            return lessons
+
+        errors = []
+
+        def give(fp):
+            try:
+                feedback_mod.apply_verdict(self.root, fp, "accept")
+            except Exception as exc:
+                errors.append(exc)
+
+        with mock.patch.object(lessons_mod, "load_lessons", slow):
+            threads = [threading.Thread(target=give, args=(fp,))
+                       for fp in FPS]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            sorted(item["fp"] for item
+                   in feedback_mod.load_feedback(self.root)), list(FPS))
+        self.assertEqual(self.lesson()["accepted"], 4)
+        self.assertEqual(self.statuses(), {"accepted"})
+        self.assertEqual(list(self.root.rglob("*.lock")), [])
+
+    def test_every_writer_of_the_memory_waits(self):
+        writers = {
+            "verdict": lambda: feedback_mod.apply_verdict(
+                self.root, "f1", "accept"),
+            "append": lambda: feedback_mod.append_feedback(
+                self.root, {"kind": "miss"}),
+            "distilled": lambda: feedback_mod.save_distilled(self.root, []),
+            "learned": lambda: gitlab_mod._accept_finding(self.root, "f1"),
+            "hits": lambda: review_mod._count_lesson_hits(self.root, {"L1"}),
+            "add": lambda: lessons_mod.add_lesson(
+                self.root, "check", [], "y"),
+        }
+        with _held(self.memory_lock), mock.patch.object(
+                lessons_mod, "save_lessons",
+                wraps=lessons_mod.save_lessons) as saved:
+            for name, write in writers.items():
+                with self.subTest(writer=name), \
+                        self.assertRaises(fsutil.LockTimeout):
+                    write()
+        saved.assert_not_called()
+        self.assertEqual(self.lesson()["accepted"], 0)
+        self.assertEqual(feedback_mod.load_feedback(self.root), [])
+
+    def test_every_writer_of_the_findings_waits(self):
+        finding = {"fp": "f1", "file": "a.py", "title": "title f1"}
+        writers = {
+            "verdict": lambda: feedback_mod.apply_verdict(
+                self.root, "f1", "accept"),
+            "mark": lambda: feedback_mod.mark_finding(
+                self.root, "f1", "accepted"),
+            "carried": lambda: findings_mod.settle_carried(
+                self.store, "r1", [{"fp": "f1"}]),
+            "groups": lambda: findings_mod.record_groups(
+                self.store, [finding], "r1"),
+            "review": lambda: findings_mod.apply_review(
+                self.store, "r1", [], [], self.root),
+        }
+        with _held(self.store_lock):
+            for name, write in writers.items():
+                with self.subTest(writer=name), \
+                        self.assertRaises(fsutil.LockTimeout):
+                    write()
+            before = self.store.read_bytes()
+            gitlab_mod._record_bot_paired(self.root, "f1", "bot")
+            self.assertEqual(self.store.read_bytes(), before)
+
+    def test_a_hit_is_counted_on_the_lessons_of_now(self):
+        lessons_mod.save_lessons(
+            self.root, [dict(self.lesson(), accepted=3)])
+        review_mod._count_lesson_hits(self.root, {"L1"})
+        lesson = self.lesson()
+        self.assertEqual((lesson["accepted"], lesson["hits"]), (3, 1))
+        self.assertTrue(lesson["last_used"])
+
+    def test_distilled_lessons_are_saved_under_the_lock(self):
+        _write_passing_canary(self.root, "fake")
+        feedback_mod.save_feedback(self.root, [
+            {"ts": "2026-01-01T00:00:00+00:00", "kind": "accepted",
+             "fp": None, "file": "a.py", "title": "T", "body": "B",
+             "severity": "Major", "reason": "", "source": "manual",
+             "lessons": [], "distilled": False}])
+        real = lessons_mod.save_with
+        seen = []
+
+        def watched(*args, **kwargs):
+            seen.append(self.memory_lock.exists())
+            return real(*args, **kwargs)
+
+        answer = json.dumps({"op": "skip", "items": [0]}) + "\n" + json.dumps(
+            {"done": True})
+        with mock.patch.object(lessons_mod, "save_with", watched), \
+                redirect_stderr(io.StringIO()):
+            distill_mod.run_distillation(
+                self.root, default_config(),
+                engine=FakeEngine(responses={"*": answer}))
+        self.assertEqual(seen, [True])
+
+
+class CommandTest(StoreCase):
+    def enter(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        old = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, old)
+
+    def test_retiring_a_lesson_waits_too(self):
+        self.enter()
+        err = io.StringIO()
+        with _held(self.memory_lock), redirect_stderr(err), \
+                redirect_stdout(io.StringIO()):
+            code = main(["lessons", "retire", "L1", "--reason", "old"])
+        self.assertEqual(code, 1)
+        self.assertIn("another command holds", err.getvalue())
+        self.assertFalse(self.lesson().get("retired"))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                main(["lessons", "retire", "L1", "--reason", "old"]), 0)
+        self.assertEqual(self.lesson()["retired"], "old")
+
+    def test_the_command_says_that_another_holds_the_store(self):
+        self.enter()
+        err = io.StringIO()
+        with _held(self.memory_lock), redirect_stderr(err), \
+                redirect_stdout(io.StringIO()):
+            code = main(["feedback", "f1", "accept"])
+        self.assertEqual(code, 1)
+        self.assertIn("another command holds", err.getvalue())
+        self.assertEqual(self.statuses(), {"open"})
+
+
+if __name__ == "__main__":
+    unittest.main()

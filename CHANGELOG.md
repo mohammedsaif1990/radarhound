@@ -70,6 +70,7 @@ change behaviour.
 
 ### Fixed
 
+- Two commands at once, such as two `rh feedback` calls, no longer crash or lose a verdict: the memory and findings stores are locked from the read to the write. A command waits up to 30 seconds for another, then says which lock is held (#448).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

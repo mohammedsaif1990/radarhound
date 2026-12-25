@@ -57,6 +57,28 @@ def _state_key_for(root, mr_branch, branch, head_ref, head_sha):
     return scope_mod.state_key(root, head_ref, head_sha)
 
 
+def _count_lesson_hits(root, shown_ids, memory_dir=None):
+    """Add a hit to each shown lesson, on a fresh read: a verdict given
+    while the review ran keeps its count (#448)."""
+    from . import feedback as feedback_mod
+    from . import lessons as lessons_mod
+
+    with feedback_mod.store_lock(root, memory_dir):
+        lessons = lessons_mod.load_lessons(root, memory_dir)
+        now = datetime.now(timezone.utc).isoformat()
+        touched = False
+        for lesson in lessons:
+            if lesson.get("id") in shown_ids and not lesson.get("retired"):
+                try:
+                    lesson["hits"] = int(lesson.get("hits", 0)) + 1
+                except (TypeError, ValueError):
+                    lesson["hits"] = 1
+                lesson["last_used"] = now
+                touched = True
+        if touched:
+            lessons_mod.save_and_regenerate(root, lessons, memory_dir)
+
+
 def _review_lock_limit_s(cfg):
     """Return the stale-lock age in seconds (ceiling + 10 minutes)."""
     try:
@@ -4687,20 +4709,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                     all_lessons, list(chunk.files), per_chunk, max_chars):
                 shown_ids.add(lesson.get("id"))
         if shown_ids:
-            now = datetime.now(timezone.utc).isoformat()
-            touched = False
-            for lesson in all_lessons:
-                if lesson.get("id") in shown_ids and not lesson.get(
-                        "retired"):
-                    try:
-                        lesson["hits"] = int(lesson.get("hits", 0)) + 1
-                    except (TypeError, ValueError):
-                        lesson["hits"] = 1
-                    lesson["last_used"] = now
-                    touched = True
-            if touched:
-                lessons_mod.save_and_regenerate(
-                    root, all_lessons, memory_dir)
+            _count_lesson_hits(root, shown_ids, memory_dir)
     except Exception:
         pass
 

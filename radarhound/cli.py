@@ -481,6 +481,12 @@ def main(argv=None):
             from . import review as _review_mod
             _review_mod._preload_modules()
         return _main(argv)
+    except TimeoutError as exc:
+        from . import fsutil
+        if not isinstance(exc, fsutil.LockTimeout):
+            raise
+        print(exc, file=sys.stderr)
+        return 1
     except PermissionError as exc:
         names = [str(name) for name in (exc.filename, exc.filename2) if name]
         shown = " and ".join(names) or "a file"
@@ -770,15 +776,19 @@ def _main_lessons(args, memory_dir=None):
         print(json.dumps(lesson, indent=2))
         return 0
     if args.lessons_cmd == "retire":
-        lesson = _active_lesson(lessons, args.id)
-        if lesson is None:
-            return 2
-        if not args.reason.strip():
-            print("radarhound: --reason is empty; say why the lesson is "
-                  "retired", file=sys.stderr)
-            return 2
-        lesson["retired"] = args.reason
-        lessons_mod.save_and_regenerate(root, lessons, memory_dir)
+        from . import feedback as feedback_mod
+
+        with feedback_mod.store_lock(root, memory_dir):
+            lessons = lessons_mod.load_lessons(root, memory_dir)
+            lesson = _active_lesson(lessons, args.id)
+            if lesson is None:
+                return 2
+            if not args.reason.strip():
+                print("radarhound: --reason is empty; say why the lesson is "
+                      "retired", file=sys.stderr)
+                return 2
+            lesson["retired"] = args.reason
+            lessons_mod.save_and_regenerate(root, lessons, memory_dir)
         print("retired %s" % args.id)
         return 0
     if args.lessons_cmd == "replace":

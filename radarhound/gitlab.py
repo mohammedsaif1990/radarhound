@@ -612,10 +612,11 @@ def _accept_finding(root, fp, memory_dir=None):
     from . import feedback as feedback_mod
     from . import lessons as lessons_mod
 
-    lessons_mod.count_with(
-        root, {(lesson_id, "accepted"): 1
-               for lesson_id in feedback_mod_load_lessons(root, fp)},
-        lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
+    with feedback_mod.store_lock(root, memory_dir):
+        lessons_mod.count_with(
+            root, {(lesson_id, "accepted"): 1
+                   for lesson_id in feedback_mod_load_lessons(root, fp)},
+            lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
 
 
 def _record_bot_paired(root, fp, key, memory_dir=None):
@@ -624,16 +625,17 @@ def _record_bot_paired(root, fp, key, memory_dir=None):
 
     try:
         store_path = Path(root) / ".radarhound" / "findings.jsonl"
-        store = findings_mod.load_store(store_path)
-        record = store.get(fp)
-        if record is None:
-            return
-        history = record.get("history")
-        if not isinstance(history, list):
-            history = []
-            record["history"] = history
-        history.append({"review": key, "event": "bot_paired"})
-        findings_mod.save_store(store_path, store)
+        with findings_mod.store_lock(store_path):
+            store = findings_mod.load_store(store_path)
+            record = store.get(fp)
+            if record is None:
+                return
+            history = record.get("history")
+            if not isinstance(history, list):
+                history = []
+                record["history"] = history
+            history.append({"review": key, "event": "bot_paired"})
+            findings_mod.save_store(store_path, store)
     except Exception:
         pass
 
