@@ -19,6 +19,7 @@ reached).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -606,6 +607,20 @@ def save_learned(root, learned, memory_dir=None):
     fsutil.replace_retry(tmp, path)
 
 
+@contextlib.contextmanager
+def _stores_locked(root, memory_dir=None):
+    """The memory and the findings stores locked, in the order of
+    ``apply_verdict``, so that no verdict arrives between a check and the
+    write that follows it (#456)."""
+    from . import feedback as feedback_mod
+    from . import findings as findings_mod
+
+    store_path = Path(root) / ".radarhound" / "findings.jsonl"
+    with feedback_mod.store_lock(root, memory_dir), \
+            findings_mod.store_lock(store_path):
+        yield
+
+
 def _accept_finding(root, fp, memory_dir=None):
     """Mark finding ``fp`` accepted and credit its lessons, both or none.
     False when it got a verdict meanwhile, which stays.
@@ -613,7 +628,7 @@ def _accept_finding(root, fp, memory_dir=None):
     from . import feedback as feedback_mod
     from . import lessons as lessons_mod
 
-    with feedback_mod.store_lock(root, memory_dir):
+    with _stores_locked(root, memory_dir):
         if _has_verdict(root, fp, memory_dir):
             return False
         lessons_mod.count_with(
@@ -649,8 +664,8 @@ def _record_bot_paired(root, fp, key, memory_dir=None):
 
 def _has_verdict(root, fp, memory_dir=None):
     """True when finding ``fp`` is accepted, fixed or declined already:
-    its status in the store, or a feedback item of kind accepted that
-    nothing superseded (#74, #403)."""
+    its status in the store, or a feedback item of that kind that nothing
+    superseded (#74, #403, #456)."""
     from . import feedback as feedback_mod
     from . import findings as findings_mod
 
@@ -662,7 +677,7 @@ def _has_verdict(root, fp, memory_dir=None):
             return True
         return any(
             isinstance(item, dict) and item.get("fp") == fp
-            and item.get("kind") == "accepted"
+            and item.get("kind") in ("accepted", "declined")
             and not item.get("superseded")
             for item in feedback_mod.load_feedback(root, memory_dir))
     except Exception:
@@ -811,11 +826,18 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                         note.get("system")
                         and _is_changed_line_note(note)):
                     try:
-                        _applied = feedback_mod.apply_verdict(
-                            root, fp, "accept", note_body[:300],
-                            "%s%s#n%s" % (repo_label, name, note_id),
-                            memory_dir=memory_dir,
-                        )
+                        with _stores_locked(root, memory_dir):
+                            # #456: the host's own note is nobody's
+                            # verdict, so it never replaces one.
+                            if note.get("system") and _has_verdict(
+                                    root, fp, memory_dir):
+                                _applied = {"already": "verdict"}
+                            else:
+                                _applied = feedback_mod.apply_verdict(
+                                    root, fp, "accept", note_body[:300],
+                                    "%s%s#n%s" % (repo_label, name, note_id),
+                                    memory_dir=memory_dir,
+                                )
                     except KeyError:
                         continue
                     if not (_applied or {}).get("already"):

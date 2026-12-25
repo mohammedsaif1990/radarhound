@@ -250,6 +250,93 @@ class GitLabLearnTest(unittest.TestCase):
             self.repo, 10, load_config(self.repo), client=self.client)
         self.assertEqual(summary["accepted"], 0)
 
+    def _on_the_marker(self, *replies):
+        """Learn from the RH note on FP_MARKER with ``replies``."""
+        from radarhound.config import load as load_config
+
+        discussion = [item for item in _page2() if item["id"] == "d4"][0]
+        first = discussion["notes"][0]
+        self.client = FakeClient(
+            [{"id": "d4", "notes": [first] + list(replies)}])
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        record = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")[FP_MARKER]
+        return summary, record["status"]
+
+    def test_the_host_s_note_does_not_replace_a_decline(self):
+        # #456: the decline and the later push are read in one run.
+        summary, status = self._on_the_marker(
+            _reply(21, "Declined: not a bug in this flow."),
+            _reply(22, "changed this line in version 2 of the diff",
+                   system=True))
+        self.assertEqual(status, "declined")
+        self.assertEqual(summary["accepted"], 0)
+
+    def test_the_host_s_note_leaves_a_verdict_given_before(self):
+        # A new note id each time: a note is read once.
+        for number, verb, status in ((31, "decline", "declined"),
+                                     (32, "fixed", "fixed")):
+            feedback_mod.apply_verdict(self.repo, FP_MARKER, verb, "said")
+            summary, found = self._on_the_marker(
+                _reply(number, "changed this line in version 3 of the diff",
+                       system=True))
+            self.assertEqual(found, status)
+            self.assertEqual(summary["accepted"], 0)
+
+    def test_the_host_s_note_accepts_an_open_finding(self):
+        summary, status = self._on_the_marker(
+            _reply(22, "changed this line in version 2 of the diff",
+                   system=True))
+        self.assertEqual(status, "accepted")
+        self.assertEqual(summary["accepted"], 1)
+
+    def test_a_person_s_fixed_reply_still_replaces_a_decline(self):
+        feedback_mod.apply_verdict(self.repo, FP_MARKER, "decline", "said")
+        summary, status = self._on_the_marker(
+            _reply(41, "fixed in abc1234"))
+        self.assertEqual(status, "accepted")
+        self.assertEqual(summary["accepted"], 1)
+
+    def test_a_standing_decline_item_is_a_verdict(self):
+        # A later review opened the finding again; the decline still stands.
+        feedback_mod.append_feedback(self.repo, {
+            "ts": "2026-01-01T00:00:00+00:00", "kind": "declined",
+            "fp": FP_MARKER, "file": "app/x.py", "title": "t"})
+        summary, status = self._on_the_marker(
+            _reply(22, "changed this line in version 2 of the diff",
+                   system=True))
+        self.assertEqual(status, "open")
+        self.assertEqual(summary["accepted"], 0)
+
+    def test_a_bot_accept_holds_both_locks_from_the_check(self):
+        # #456: a review writes "fixed" under the findings lock only.
+        import threading
+
+        from radarhound import fsutil
+
+        store_path = self.repo / ".radarhound" / "findings.jsonl"
+        free = []
+        real = gitlab_mod._has_verdict
+
+        def check(*args):
+            def review():
+                try:
+                    with findings_mod.store_lock(store_path, 0):
+                        free.append(True)
+                except fsutil.LockTimeout:
+                    free.append(False)
+
+            other = threading.Thread(target=review)
+            other.start()
+            other.join()
+            return real(*args)
+
+        with mock.patch.object(gitlab_mod, "_has_verdict", check):
+            self.assertTrue(
+                gitlab_mod._accept_finding(self.repo, FP_PAIRED))
+        self.assertEqual(free, [False])
+
     def test_a_reply_to_the_posted_review_declines_no_finding(self):
         # The note of --post lists every finding; the first one is not
         # what a reply is about.
