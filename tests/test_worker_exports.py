@@ -149,10 +149,12 @@ class WorkerEntryExportTest(unittest.TestCase):
             {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": BASE},
             {"src/index.ts": BASE + "// edit\n"})
         with mock.patch.object(workers, "entry_export_findings",
-                               side_effect=RuntimeError("boom")):
+                               side_effect=RuntimeError("boom at /home/x")):
             payload, _ = self._review(repo)
-        self.assertIn("worker entry check failed: boom",
+        # The note is posted with the report, so the message stays out.
+        self.assertIn("worker entry check failed (RuntimeError)",
                       payload["engine_notes"])
+        self.assertNotIn("boom", "".join(payload["engine_notes"]))
 
     def test_a_file_that_is_no_entry_says_nothing(self):
         for config in ({"wrangler.toml": 'main = "src/index.ts"\n'}, {}):
