@@ -266,13 +266,14 @@ def _parse_base(base):
     return path, first, last
 
 
-#: Words of a line of code that say nothing about which code it is.
+#: Words of a line of code that say nothing about which code it is, in any
+#: case.
 _CODE_WORDS = frozenset(
     "and async await bool boolean break case catch class const continue def "
-    "elif else except export extends false False final finally float for "
-    "from fun function implements import int interface lambda let new None "
+    "elif else except export extends false final finally float for "
+    "from fun function implements import int interface lambda let new none "
     "not null pass private protected public raise return self static str "
-    "string super switch this throw true True try undefined val var void "
+    "string super switch this throw true try undefined val var void "
     "while with yield".split())
 
 
@@ -281,19 +282,32 @@ def _code_names(line):
     case and underscores left out, so that a change of style still matches."""
     return {name.replace("_", "").lower()
             for name in re.findall(r"[A-Za-z_]\w{2,}", line)
-            if name not in _CODE_WORDS}
+            if name.lower() not in _CODE_WORDS}
+
+
+def _code_parts(line):
+    """The words and signs of a line of code, with case and underscores left
+    out as in ``_code_names``."""
+    return {part.replace("_", "").lower()
+            for part in re.findall(r"\w+|[^\w\s]", line)}
 
 
 def _reads_alike(old, new_lines):
     """Whether the removed line ``old`` reads like one of ``new_lines``, so
     that it is the same code moved or rewritten: one of them uses two of its
-    names or more, and six of ten, or is the same line of some length."""
+    names or more, and six of ten, or is the same line of some length. One
+    name says too little, so a line with one also needs six of ten of its
+    words and signs."""
     old = old.strip()
     names = _code_names(old)
-    need = max(2, 0.6 * len(names))
+    if len(names) == 1:
+        need, parts = 1, _code_parts(old)
+    else:
+        need, parts = max(2, 0.6 * len(names)), set()
     return any(
         (len(old) >= 12 and new.strip() == old)
-        or len(names & _code_names(new)) >= need
+        or (len(names & _code_names(new)) >= need
+            and len(parts & _code_parts(new)) >= 0.6 * len(parts))
         for new in new_lines)
 
 

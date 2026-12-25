@@ -438,6 +438,14 @@ class BaseCauseTest(unittest.TestCase):
                 # The same line counts from twelve characters.
                 ("x = fn(1, 2)", "x = fn(1, 2)", True),
                 ("x = fn(1,2)", "x = fn(1,2)", False),
+                # One name counts with most of the line's words and signs.
+                ("count += 1", "count += step", True),
+                ("return total", "return total * 2", True),
+                ("return computeTotal", "return compute_total", True),
+                ("count += 1", "total = count", False),
+                # A type or keyword says nothing in any case.
+                ("fun load(a: String, b: Int): Boolean",
+                 "fun save(x: String, y: Int): Boolean", False),
                 ("}", "}", False)):
             self.assertEqual(
                 findings_mod._reads_alike(old, ["", new]), alike, (old, new))
