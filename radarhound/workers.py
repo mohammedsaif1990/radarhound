@@ -18,8 +18,9 @@ from .structure import _only_code, _show_text
 
 _CONFIGS = ("wrangler.toml", "wrangler.json", "wrangler.jsonc")
 _SOURCE = (".js", ".mjs", ".jsx", ".ts", ".mts", ".tsx")
-#: A comma before a closing bracket, which a JSONC config may hold.
-_TRAILING_COMMA = re.compile(r",(?=\s*[}\]])")
+#: A string, or a comma before a closing bracket, which a JSONC config may
+#: hold; a comma inside a string is part of it.
+_STRING_OR_COMMA = re.compile(r'''("(?:[^"\\\n]|\\.)*")|,(?=\s*[}\]])''')
 _NUMBER = r"-?\d[\d_.]*(?:e\d+)?"
 _VALUE = (
     r"""(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`"""
@@ -28,21 +29,26 @@ _VALUE = (
 _EXPORT = re.compile(
     r"^export[ \t]+(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)"
     r"(?:[ \t]*:[^=\n]+)?[ \t]*=\s*" + _VALUE +
-    r"(?:[ \t]+as[ \t]+const)?[ \t\r]*(?=;|//|$)", re.MULTILINE)
+    r"(?:[ \t]+as[ \t]+const)?[ \t\r]*(?=;|$)"
+    # An operator or a bracket on the next line carries the value on.
+    r"(?!\s*(?:!=|in\b|instanceof\b|[-+*/%&|^?.(\[<>=`]))", re.MULTILINE)
 
 
 def _mains(path, text):
     """The ``main`` of the config ``text`` of the file ``path`` and of each of
     its environments; nothing for a text that cannot be read."""
+    text = text.lstrip("\ufeff")  # the mark some Windows editors write
     try:
         if path.endswith(".toml"):
             data = tomllib.loads(text)
         else:
-            data = json.loads(_TRAILING_COMMA.sub(
-                "", _only_code(text, js=True, strings=True)))
-        tables = [data] + list((data.get("env") or {}).values())
+            data = json.loads(_STRING_OR_COMMA.sub(
+                lambda match: match.group(1) or "",
+                _only_code(text, js=True, strings=True)))
+        env = data.get("env")
     except (ValueError, AttributeError):
         return []
+    tables = [data] + (list(env.values()) if isinstance(env, dict) else [])
     return [table["main"] for table in tables
             if isinstance(table, dict) and isinstance(table.get("main"), str)]
 
@@ -63,6 +69,7 @@ def _entries(root, sha):
 
 def _plain_exports(text):
     """``{name: line}`` of the plain values that ``text`` exports."""
+    text = text.lstrip("\ufeff")
     code = _only_code(text, js=True)  # no comment and no string
     return {match.group(1): text.count("\n", 0, match.start()) + 1
             for match in _EXPORT.finditer(
@@ -81,16 +88,30 @@ def entry_export_findings(root, scope):
             posixpath.basename(item.path) in _CONFIGS for item in files):
         return []
     entries = _entries(root, scope.head_sha)
-    old_entries = _entries(root, scope.base_sha) if entries else set()
+    # What stood before is what stood at the start of this review's range,
+    # which in an incremental review is the last reviewed commit.
+    starts = getattr(scope, "starts", None) or {}
+    old_entries = _entries(root, scope.range_from) if entries else set()
+    if entries and starts:
+        # The base was merged in since: its Workers are not new either.
+        old_entries |= _entries(root, scope.base_sha)
     findings = []
     for path in sorted(entries):
         item = changed.get(path)
         old = (item.old_path if item else None) or path
-        before = {}  # a file that was no entry: every value is new to it
+        sources = []  # a file that was no entry: every value is new to it
         if old in old_entries:
             if item is None:
                 continue
-            before = _plain_exports(_show_text(root, scope.base_sha, old))
+            sources = [old]
+        elif item is not None and item.status == "A":
+            # An entry that moved and changed too much to be told as moved.
+            sources = [gone.path for gone in files
+                       if gone.status == "D" and gone.path in old_entries]
+        before = {}
+        for source in sources:
+            before.update(_plain_exports(_show_text(
+                root, starts.get(source, scope.range_from), source)))
         now = _plain_exports(_show_text(root, scope.head_sha, path))
         for name, line in now.items():
             if name in before:

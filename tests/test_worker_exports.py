@@ -128,6 +128,98 @@ class WorkerEntryExportTest(unittest.TestCase):
                 {"src/prod.ts": "export const NAME = 'x';\n"})
             self.assertEqual(len(self._found(repo, "src/prod.ts")), 1, text)
 
+    def _since(self, repo, start, files, starts=None):
+        """The names found by an incremental review from ``start``."""
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from=start,
+            files=[ChangedFile(path=path, added=1, deleted=0, status=status,
+                               old_path=None) for status, path in files],
+            incremental=True, starts=starts or {})
+        return [f["title"].split(" exports ")[1].split()[0]
+                for f in workers.entry_export_findings(repo, scope)]
+
+    def _commit(self, repo, files):
+        _write(repo, files)
+        _git(repo, "commit", "-m", "more")
+        return _git(repo, "rev-parse", "HEAD")
+
+    def test_an_incremental_review_reports_only_what_is_new(self):
+        greeting = BASE + 'export const GREETING = "hi";\n'
+        # The reviewed commit made the file an entry; the base has none.
+        repo = self._repo(
+            {"src/index.ts": BASE},
+            {"wrangler.toml": 'main = "src/index.ts"\n',
+             "src/index.ts": greeting})
+        reviewed = _git(repo, "rev-parse", "HEAD")
+        self._commit(
+            repo, {"src/index.ts": greeting + "export const OTHER = 1;\n"})
+        self.assertEqual(
+            self._since(repo, reviewed, [("M", "src/index.ts")]), ["OTHER"])
+
+    def test_what_a_merged_base_brought_is_not_new(self):
+        greeting = BASE + 'export const GREETING = "hi";\n'
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n',
+             "src/index.ts": greeting, "src/util.ts": "// one\n"},
+            {"src/util.ts": "// two\n"})
+        # The last reviewed commit has neither the Worker nor its value.
+        _git(repo, "checkout", "-b", "reviewed", "main")
+        _git(repo, "rm", "-q", "wrangler.toml")
+        reviewed = self._commit(repo, {"src/index.ts": BASE})
+        _git(repo, "checkout", "-q", "feat")
+        # The Worker came in with the base, and no file of it changed.
+        self.assertEqual(self._since(
+            repo, reviewed, [("M", "src/util.ts")],
+            starts={"src/util.ts": reviewed}), [])
+        # A file of it did change: its diff starts from the merged tree.
+        merged = _git(repo, "rev-parse", "HEAD")
+        self._commit(
+            repo, {"src/index.ts": greeting + "export const OTHER = 1;\n"})
+        self.assertEqual(self._since(
+            repo, reviewed, [("M", "src/index.ts")],
+            starts={"src/index.ts": merged}), ["OTHER"])
+
+    def test_a_moved_entry_shown_as_a_new_file_keeps_its_old_values(self):
+        old = "export const OLD = 'x';\n"
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": old},
+            {"wrangler.toml": 'main = "src/worker.ts"\n',
+             "src/worker.ts": old + "export const NEW = 1;\n"})
+        _git(repo, "rm", "-q", "src/index.ts")
+        _git(repo, "commit", "-m", "remove the old file")
+        self.assertEqual(self._since(repo, "main", [
+            ("A", "src/worker.ts"), ("D", "src/index.ts"),
+            ("M", "wrangler.toml")]), ["NEW"])
+
+    def test_a_config_with_a_mark_or_an_odd_env_is_still_read(self):
+        mark = chr(0xFEFF)
+        for path, text in (
+                ("wrangler.json", mark + '{"main": "a.ts"}'),
+                ("wrangler.toml", mark + 'main = "a.ts"\n'),
+                ("wrangler.json", '{"main": "a.ts", "env": ["prod"]}'),
+                ("wrangler.jsonc", '{"main": "a.ts",\n  // c\n}')):
+            self.assertEqual(workers._mains(path, text), ["a.ts"], text)
+        self.assertEqual(workers._mains(
+            "wrangler.jsonc", '{"main": "src/a,}.ts",}'), ["src/a,}.ts"])
+        self.assertEqual(
+            workers._plain_exports(mark + "export const A = 1;"), {"A": 1})
+
+    def test_a_value_that_goes_on_to_the_next_line_is_not_plain(self):
+        for text in (
+                "export const A = 1\n  + base;",
+                "export const A = true\n  && on;",
+                "export const A = 'a'\n\n  .concat(b)",
+                "export const A = 1 // note\n  * unit;",
+                "export const A = 1\n(run)()",
+                "export const A = 1\r\n  ? b : c",
+                "export const A = 'a'\n  in table"):
+            self.assertEqual(workers._plain_exports(text), {}, text)
+        self.assertEqual(
+            workers._plain_exports(
+                "export const A = 1\nexport const B = 'x'\n\ninit()\n"),
+            {"A": 1, "B": 2})
+
     def test_a_config_that_newly_names_a_file_reports_its_exports(self):
         repo = self._repo(
             {"wrangler.toml": 'main = "src/index.ts"\n',
