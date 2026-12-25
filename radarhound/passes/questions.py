@@ -39,7 +39,11 @@ def load_probe_group_prefix():
     return bundled.text("probe_group_prefix.md")
 
 
-_CLAIM_NUMBER = re.compile(r"\b(?:the )?claim #?(\d+)\b", re.IGNORECASE)
+# One claim or a range of them; a list only after "claims".
+_CLAIM_NUMBER = re.compile(
+    r"\b(?:the )?(?:claims #?\d+(?:(?:,? and |, | & |-| to )#?\d+)*"
+    r"|claim #?\d+(?:-#?\d+)?)\b", re.IGNORECASE)
+_CLAIM_SPAN = re.compile(r"(\d+)(?:(?:-| to )#?(\d+))?")
 
 
 def _name_claims(finding, claims):
@@ -47,13 +51,19 @@ def _name_claims(finding, claims):
     report does not show the numbers of a probe's claims (#449). ``claims``
     are the claims of that probe, in the order it numbered them."""
     def place(match):
-        number = int(match.group(1))
-        if not 1 <= number <= len(claims):
-            return match.group(0)
-        claim = claims[number - 1]
-        return "%s claim about %s:%s" % (
+        cited = []
+        for first, last in _CLAIM_SPAN.findall(match.group(0)):
+            low, high = int(first), int(last or first)
+            if not 1 <= low <= high <= len(claims):
+                return match.group(0)
+            cited.extend(claims[low - 1:high])
+        places = ["%s:%s" % (claim.get("file"), claim.get("line"))
+                  for claim in cited]
+        if len(places) > 1:
+            places = [", ".join(places[:-1]), places[-1]]
+        return "%s %s about %s" % (
             "The" if match.group(0)[0].isupper() else "the",
-            claim.get("file"), claim.get("line"))
+            "claim" if len(cited) == 1 else "claims", " and ".join(places))
 
     for key in ("title", "body", "trigger"):
         if isinstance(finding.get(key), str):

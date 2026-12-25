@@ -358,6 +358,28 @@ class GroupWiringB9hTest(unittest.TestCase):
         self.assertEqual(got[0]["trigger"],
                          "Same as the claim about a.py:1.")
 
+    def test_a_list_or_range_of_cited_claims_is_named_in_full(self):
+        group_answer = "\n".join([
+            _finding_line(
+                start=5, claim=2, title="Claim 3 skips it", extra={
+                    "body": "Claims 1 and 3 agree, as claims 1, #2, and 3 "
+                            "and claim 1-3 do.",
+                    "trigger": "See claim 0, claims 2 and 7, claims 3-1."}),
+            _no_defect_line(1, why="why one"),
+            _no_defect_line(3, why="why three"),
+            _done_line(),
+        ])
+        out = self._run(self._three_claims(), [(group_answer, 0)])
+        got = [f for f in out["findings"] if f.get("question") == 2]
+        every = "the claims about a.py:1, a.py:5 and a.py:9"
+        self.assertEqual(got[0]["title"], "The claim about a.py:9 skips it")
+        self.assertEqual(
+            got[0]["body"],
+            "The claims about a.py:1 and a.py:9 agree, as %s and %s do."
+            % (every, every))
+        self.assertEqual(got[0]["trigger"],
+                         "See claim 0, claims 2 and 7, claims 3-1.")
+
     def test_a_claim_probed_alone_keeps_its_text(self):
         ask_lines = [
             _qline(file="a.py", line=1, q="claim one text", risk=5),
