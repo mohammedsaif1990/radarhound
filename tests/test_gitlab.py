@@ -226,6 +226,19 @@ class GitLabLearnTest(unittest.TestCase):
             store_path)[FP_PAIRED]["history"]]
         self.assertIn("bot_paired", events)
 
+    def test_a_declined_finding_stays_declined(self):
+        # #403: nobody answered the bot's comment on the same problem.
+        from radarhound.config import load as load_config
+
+        feedback_mod.apply_verdict(self.repo, FP_PAIRED, "decline", "No.")
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertEqual(summary["accepted"], 0)
+        record = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")[FP_PAIRED]
+        self.assertEqual(record["status"], "declined")
+        self.assertEqual(record["history"][-1]["event"], "bot_paired")
+
     def test_an_accept_verdict_in_feedback_is_not_credited_again(self):
         from radarhound.config import load as load_config
 
@@ -235,6 +248,26 @@ class GitLabLearnTest(unittest.TestCase):
         summary = gitlab_mod.learn_from_gitlab(
             self.repo, 10, load_config(self.repo), client=self.client)
         self.assertEqual(summary["accepted"], 0)
+
+    def test_a_reply_to_the_posted_review_declines_no_finding(self):
+        # The note of --post lists every finding; the first one is not
+        # what a reply is about.
+        from radarhound import github as github_mod
+        from radarhound.config import load as load_config
+
+        posted = github_mod.comment_body({"id": "r1", "findings": [
+            {"fp": FP_MARKER, "severity": "Major", "title": "t"}]})
+        self.assertIn("<!-- radarhound fp=%s -->" % FP_MARKER, posted)
+        self.client = FakeClient([{"id": "d9", "notes": [
+            {"id": 40, "type": None, "body": posted, "system": False,
+             "author": {"username": "bot"}},
+            _reply(41, "Declined: we ship this as it is.")]}])
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertEqual(summary["declined"], 0)
+        store = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")
+        self.assertEqual(store[FP_MARKER]["status"], "open")
 
     def test_learn_splits_kinds_and_updates(self):
         from radarhound.config import load as load_config

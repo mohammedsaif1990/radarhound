@@ -17,11 +17,13 @@ any stripped line of that file in the head snapshot -> ``fixed``.
 
 from __future__ import annotations
 
+import copy
 import hashlib
-import json
 import os
 import re
 from pathlib import Path
+
+from .snapshot import read_path
 
 from . import fsutil
 
@@ -38,13 +40,18 @@ def normalize_title(title):
 _SEVERITY_RANK = {"Minor": 0, "Major": 1, "Critical": 2}
 
 
+#: The stakes that make a finding material: the failure costs money or
+#: stock, damages data, or reaches users at scale (#99).
+HARM_STAKES = ("money", "stock", "data", "users")
+
+
 def propose_call(finding):
     """Return the triage call for a verified finding (B10, B35a).
 
     ``"note"`` for ``kind`` in (``"test"``, ``"doc"``), before the
     origin check (a pre-existing test or doc note is still a note);
     ``"separate task"`` when the defect predates the change;
-    ``"fix now"`` when money, stock or data is at stake; ``"lean"``
+    ``"fix now"`` for one of ``HARM_STAKES``; ``"lean"``
     for a rare, no-stakes finding whose fix is heavy (#44); ``"fix
     now"`` when the failure is silent; ``"lean"`` for a rare, visible,
     no-stakes finding. Any ``None`` input falls through to
@@ -78,7 +85,7 @@ def propose_call(finding):
         cost = None
     if origin == "pre-existing":
         return "separate task"
-    if stakes in ("money", "stock", "data"):
+    if stakes in HARM_STAKES:
         return "fix now"
     # A rare failure with nothing at stake whose fix is a redesign is not
     # worth holding this change for, silent or not (#44).
@@ -874,7 +881,7 @@ def anchor_for(snapshot_dir, file_path, line_start):
     text = ""
     if number >= 1:
         try:
-            lines = (Path(snapshot_dir) / str(file_path)).read_text(
+            lines = read_path(snapshot_dir, file_path).read_text(
                 encoding="utf-8", errors="replace").splitlines()
         except OSError:
             lines = []
@@ -893,30 +900,40 @@ def fingerprint(file_path, title, anchor_text):
 
 
 def load_store(path):
-    """Load the findings store ({} when missing). Blank lines skipped."""
-    store_path = Path(path)
-    if not store_path.exists():
-        return {}
+    """Load the findings store ({} when missing). Damaged lines skipped.
+
+    A merge can leave two lines of one finding. The later one counts, but
+    an open one never over one that was settled: a verdict stays (#415)."""
     store = {}
-    for line in store_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        record = json.loads(line)
-        if isinstance(record, dict) and record.get("fp"):
+    for record in fsutil.load_json_lines(path, "fp"):
+        known = store.get(record["fp"], record)
+        if (known.get("status", "open") == "open"
+                or record.get("status", "open") != "open"):
             store[record["fp"]] = record
     return store
 
 
 def save_store(path, store):
     """Rewrite the store atomically (one JSON record per line)."""
-    store_path = Path(path)
-    if store_path.parent and str(store_path.parent) not in ("", "."):
-        store_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = store_path.with_name(store_path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for fp in sorted(store):
-            handle.write(json.dumps(store[fp]) + "\n")
-    fsutil.replace_retry(tmp, store_path)
+    fsutil.write_json_lines(
+        path, [store[fp] for fp in sorted(store)], "fp")
+
+
+def settle_carried(store_path, review_id, gone):
+    """Mark the open findings fixed that the code no longer has (#268)."""
+    if not gone:
+        return
+    store = load_store(store_path)
+    for item in gone:
+        record = store.get(item["fp"])
+        if record is None or record.get("status") != "open":
+            continue
+        record["status"] = "fixed"
+        record["last_review"] = review_id
+        record.setdefault("history", []).append(
+            {"review": review_id, "event": "fixed",
+             "why": item.get("reason")})
+    save_store(store_path, store)
 
 
 def record_groups(store_path, findings, review_id):
@@ -1000,6 +1017,8 @@ _COUNTED = re.compile(
     r"times|files?|records?|columns?|cells?|tokens?|elements?|calls?|"
     r"errors?|matches|hits?|results?|bugs?|lines|samples?|requests?|"
     r"users?|tests?|cases?)\b", re.IGNORECASE)
+# A cite with more lines of its file: "path:12 and 40" (#397).
+_CITE_LIST_RE = re.compile(_CITE_RE.pattern + "(" + _MORE + ")")
 _PROSE_CITE_RE = re.compile(
     r"(?:(?<![\w/.\\-])(?P<before>" + _CITE_PATH + r")`?"
     r"(?:,|:|\s+at|\s+on)?\s+)?"
@@ -1190,6 +1209,64 @@ def _cite_context(finding, text):
             str(finding.get("evidence") or "") + " " + str(text))
 
 
+def _tree_line_count(root, path):
+    """How many lines ``path`` has, a regular file inside ``root``
+    (resolved, no symlink), or None when it is no such file."""
+    try:
+        parts = path.split("/")
+        own = str(read_path(root, path))
+        target = os.path.realpath(own)
+        if (".." in parts or os.path.isabs(path)
+                or os.path.commonpath([root, target]) != root
+                or os.path.islink(own)
+                or not os.path.isfile(target)):
+            return None
+        with open(target, "rb") as handle:
+            data = handle.read()
+        return len(data.splitlines())
+    except (OSError, ValueError):
+        return None
+
+
+def opens_a_cite(evidence, snapshot_dir, read_dirs=()):
+    """Whether an entry of ``evidence`` names a line ("path:12") that a
+    file of the reviewed tree has (#91). The pre-change files under
+    ``.rh-base/`` count, so does an absolute path into the tree or one
+    from its top ("/src/a.py"), and a bare file name is any file of that
+    name. A file in one of ``read_dirs`` counts by its full path (#204)."""
+    try:
+        root = os.path.realpath(str(snapshot_dir))
+        roots = [root] + [os.path.realpath(str(item)) for item in read_dirs]
+    except (OSError, ValueError):
+        return False
+    reader = _CiteReader(root, None)
+    for item in evidence or []:
+        text = str(item).replace("\\", "/")
+        for match in re.finditer(r":(\d{1,9})(?!\d)", text):
+            head = text[:match.start()].strip("`'\" ")
+            word = re.split(r"\s", head)[-1]
+            # A name may hold brackets itself: "app/(group)/[id].tsx".
+            for path in (head, word, word.lstrip("([<`'\""),
+                         re.split(r"[(\[<`'\"]", word)[-1]):
+                tried = [(root, name) for name in (
+                    path, _cite_path(path), path.lstrip("/"))]
+                for top in roots if os.path.isabs(path) else ():
+                    try:
+                        tried.append((top, os.path.relpath(
+                            os.path.realpath(path), top).replace(
+                                os.sep, "/")))
+                    except (OSError, ValueError):
+                        pass  # another drive
+                if "/" not in path:
+                    tried += [(root, name)
+                              for name in reader.names().get(path) or []]
+                if any(1 <= int(match.group(1))
+                       <= (_tree_line_count(top, name) or 0)
+                       for top, name in tried):
+                    return True
+    return False
+
+
 def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
     """Give each finding ``bad_cites``: every line it cites (its location,
     evidence, body, reason), as ``path:line`` or in words ("lines 5-9 of
@@ -1214,20 +1291,7 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
 
     def line_count(path):
         if path not in counts:
-            try:
-                parts = path.split("/")
-                target = os.path.realpath(os.path.join(root, *parts))
-                if (".." in parts or os.path.isabs(path)
-                        or os.path.commonpath([root, target]) != root
-                        or os.path.islink(os.path.join(root, *parts))
-                        or not os.path.isfile(target)):
-                    counts[path] = None
-                else:
-                    with open(target, "rb") as handle:
-                        data = handle.read()
-                    counts[path] = len(data.splitlines())
-            except (OSError, ValueError):
-                counts[path] = None
+            counts[path] = _tree_line_count(root, path)
         return counts[path]
 
     reader = _CiteReader(root, line_count)
@@ -1365,7 +1429,7 @@ def _anchor_at_cause(finding, file_path, line_count, added=None):
 def snapshot_lines(snapshot_dir, file_path):
     """Stripped lines of a snapshot file ([] when unreadable)."""
     try:
-        text = (Path(snapshot_dir) / str(file_path)).read_text(
+        text = read_path(snapshot_dir, file_path).read_text(
             encoding="utf-8", errors="replace")
     except OSError:
         return []
@@ -1582,9 +1646,13 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
 
     A hunter that counts lines in its chunk's diff cites ``path:328`` in a
     67-line file when it means line 50. A cite past the end of its file is
-    looked up in that chunk's diff text (and in the file's own diff); it
+    looked up in the task the hunter read, whose diff starts after
+    ``diff_offset`` lines (#397; the key is removed here), then in that
+    chunk's diff text and in the file's own diff; it
     is rewritten only when every such cite of the finding lands on a line
-    of that same file there. A cite in words ("lines 574-576") moves with
+    of that same file there. Two of them that give different lines settle
+    nothing: only the code the finding quotes can then say which one is
+    meant. A cite in words ("lines 574-576") moves with
     them, or alone when it is itself past the end (#325).
     The rewrites are listed in
     ``cites_relocated``. Returns the number of findings changed."""
@@ -1599,8 +1667,9 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
     reader = _CiteReader(str(snapshot_dir), line_count)
     maps = {}
 
-    def position_maps(finding):
-        """The maps to try: the chunk's diff, then the file's own diff."""
+    def position_maps(finding, offset):
+        """The maps to try: the hunter's task, the chunk's diff, then the
+        file's own diff."""
         out = []
         files = (files_by_chunk or {}).get(finding.get("chunk"))
         if files:
@@ -1610,6 +1679,11 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                          for path in files]
                 maps[key] = _diff_positions(
                     "\n".join(part for part in parts if part))
+            if offset:
+                out.append(tuple(
+                    {position + offset: value
+                     for position, value in found.items()}
+                    for found in maps[key]))
             out.append(maps[key])
         own = _cite_path(finding.get("file"))
         if own and (diff_text_by_file or {}).get(own):
@@ -1639,6 +1713,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
     for finding in findings or []:
         if not isinstance(finding, dict):
             continue
+        offset = finding.pop("diff_offset", None)
         own = _cite_path(finding.get("file"))
         cites = set()
         for key in ("line_start", "line_end"):
@@ -1690,8 +1765,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                 tried[(path, number)] = new
             return tried
 
-        def ordered(mapping):
-            """Every cited range still runs forwards once mapped."""
+        def ranges():
+            """``(path, first, last)`` of every range the finding cites."""
             pairs = []
             try:
                 pairs.append((own, int(finding.get("line_start") or 0),
@@ -1706,9 +1781,11 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                             path = own
                         pairs.append((path, int(match.group(2)),
                                       int(match.group(3))))
-            for path, first, last in pairs:
-                if not first or not last:
-                    continue
+            return [pair for pair in pairs if pair[1] and pair[2]]
+
+        def ordered(mapping):
+            """Every cited range still runs forwards once mapped."""
+            for path, first, last in ranges():
                 first = mapping.get((path, first), first)
                 last = mapping.get((path, last), last)
                 if first > last:
@@ -1720,17 +1797,39 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         # cites together when they all land on file lines; map only the
         # past-end ones when that keeps every range forwards (#198).
         everything = sorted(cites)
+        # The hunter may have opened one file and know another only from
+        # the diff, so a range past the end can move alone, both ends
+        # together (#397).
+        whole = set(past)
+        for path, first, last in ranges():
+            if {(path, first), (path, last)} & set(past):
+                whole.update([(path, first), (path, last)])
+        candidates = position_maps(finding, offset)
         mapping = None
+        used = None
         if past:
-            for maps_pair in position_maps(finding):
-                for wanted in (sorted(cites.union(*worded)), everything,
-                               past):
+            fits = []
+            for maps_pair in candidates:
+                for rank, wanted in enumerate((
+                        sorted(cites.union(*worded)), everything,
+                        sorted(whole), past)):
                     tried = attempt(maps_pair, wanted)
                     if tried and ordered(tried):
-                        mapping = tried
+                        fits.append((rank, tried, maps_pair))
                         break
-                if mapping:
-                    break
+            # The map that fits most of the cites first.
+            fits.sort(key=lambda fit: fit[0])
+
+            def agree():
+                return all(fit[1][cite] == fits[0][1][cite]
+                           for fit in fits for cite in past)
+
+            if not agree():
+                quoted = _quoted_code(finding)
+                fits = [fit for fit in fits if _shows_quoted(
+                    snapshot_dir, finding, own, fit[1], quoted)]
+            if fits and agree():
+                _rank, mapping, used = fits[0]
         else:
             # #211: every cite is inside its file, yet it may still be a
             # diff position. Take the mapping only when the code the
@@ -1740,7 +1839,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             # Only the finding's own-file cites move: the quote speaks
             # for its own location, not for a cite of another file.
             mine = [cite for cite in everything if cite[0] == own]
-            for maps_pair in position_maps(finding):
+            for maps_pair in candidates:
                 # No one-off here: an in-file move needs an exact hit.
                 tried = {}
                 for path, number in mine:
@@ -1757,6 +1856,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                         and _shows_quoted(snapshot_dir, finding, own, tried,
                                           quoted)):
                     mapping = tried
+                    used = maps_pair
                     break
         mapping = mapping or {}
         # A cite in words past the end moves by itself: one that cannot be
@@ -1776,14 +1876,20 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
 
         agreed = dict(mapping)
         for group in strays:
-            for maps_pair in position_maps(finding):
+            fits = []
+            for maps_pair in candidates:
                 tried = attempt(maps_pair, group)
                 if tried and rising(group, tried) and all(
                         agreed.get(cite, new) == new
                         for cite, new in tried.items()):
-                    loose[tuple(group)] = tried
-                    agreed.update(tried)
-                    break
+                    if maps_pair is used:
+                        # Counted like the finding's other cites.
+                        fits = [tried]
+                        break
+                    fits.append(tried)
+            if fits and all(tried == fits[0] for tried in fits):
+                loose[tuple(group)] = fits[0]
+                agreed.update(fits[0])
         if not mapping and not loose:
             continue
         for key in ("line_start", "line_end"):
@@ -1795,6 +1901,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                 finding[key] = mapping[(own, number)]
 
         moved = dict(mapping)
+        in_words = set()
 
         def fix(text):
             # Last to first, so the spans before stay right.
@@ -1804,6 +1911,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                 if not new:
                     continue
                 moved.update(zip(group, new))
+                in_words.update(cite for cite in group
+                                if cite not in mapping)
                 for (_old, start, end), number in reversed(
                         list(zip(numbers, new))):
                     text = "%s%d%s" % (text[:start], number, text[end:])
@@ -1817,14 +1926,28 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                           if match.group(3) else None)
                 if first is None and second is None:
                     return match.group(0)
+
+                def more(number):
+                    # Only a line that the file does not have, and no
+                    # count ("app.py:12, 500 rows").
+                    old = int(number.group(0))
+                    new = None
+                    if used and old > line_count(path) and not (
+                            _COUNTED.match(text, match.start(4)
+                                           + number.end())):
+                        new = map_number(used, path, old)
+                    if new:
+                        moved[(path, old)] = new
+                    return str(new or old)
+
                 out = "%s:%d" % (match.group(1),
                                  first if first is not None
                                  else int(match.group(2)))
                 if match.group(3):
                     out += "-%d" % (second if second is not None
                                     else int(match.group(3)))
-                return out
-            return _CITE_RE.sub(repl, text)
+                return out + re.sub(r"\d+", more, match.group(4))
+            return _CITE_LIST_RE.sub(repl, text)
 
         if isinstance(evidence, list):
             finding["evidence"] = [fix(str(item)) for item in evidence]
@@ -1834,8 +1957,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             if finding.get(key):
                 finding[key] = fix(str(finding[key]))
         finding["cites_relocated"] = [
-            "%s:%d -> %d%s" % (path, number, new, "" if (path, number)
-                               in mapping else " (the cite in words)")
+            "%s:%d -> %d%s" % (path, number, new, " (the cite in words)"
+                                 if (path, number) in in_words else "")
             for (path, number), new in sorted(moved.items())
             if number != new]
         changed += 1
@@ -1846,14 +1969,28 @@ NEAR_LINES = 20
 EARLIER_LIMIT = 5
 
 
+def _line_today(old, lines):
+    """The number of the line that the record ``old`` is about in
+    ``lines``, the file as it is now: code above it may have moved it
+    (#47). The stored number when that line is gone or stands there more
+    than once."""
+    text = old.get("anchor_text")
+    if text and lines.count(text) == 1:
+        return lines.index(text) + 1
+    return int(old.get("line_start", 0))
+
+
 def nearby_earlier(store, file_path, line_start, earlier_reviews,
-                   exclude_fp=None):
-    """Fixed or declined records of ``file_path`` within NEAR_LINES of
-    ``line_start`` that an earlier review in ``earlier_reviews`` saw,
-    nearest first: ``[(fp, record, review), ...]``, where ``review`` is
-    the latest of those earlier reviews in the record's history (not
-    ``last_review``, which a review of another branch may have set). []
-    without earlier reviews.
+                   snapshot_dir, exclude_fp=None):
+    """Records of ``file_path`` within NEAR_LINES of ``line_start``, by
+    their stored line or by where that line stands in the snapshot, that
+    an earlier review in ``earlier_reviews`` saw, nearest first, each with
+    the line number of today:
+    ``[(fp, record, review), ...]``, where ``review`` is the latest of
+    those earlier reviews in the record's history (not ``last_review``,
+    which a review of another branch may have set). [] without earlier
+    reviews. The status does not matter: a finding whose fix is under
+    review now is still open here (#285).
     """
     try:
         earlier = set(earlier_reviews) if earlier_reviews is not None else None
@@ -1861,20 +1998,17 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
         earlier = None
     if not earlier:
         return []
+    lines = snapshot_lines(snapshot_dir, file_path)
     out = []
     for old_fp, old in (store or {}).items():
         try:
             if old_fp == exclude_fp:
                 continue
-            if old.get("status") not in ("fixed", "declined"):
-                continue
             if str(old.get("file", "")) != str(file_path):
                 continue
-            try:
-                old_line = int(old.get("line_start", 0))
-            except (TypeError, ValueError):
-                continue
-            distance = abs(old_line - int(line_start or 0))
+            today = _line_today(old, lines)
+            distance = min(abs(number - int(line_start or 0)) for number
+                           in (int(old.get("line_start", 0)), today))
             if distance > NEAR_LINES:
                 continue
             matched = [item.get("review")
@@ -1885,7 +2019,8 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
                 continue
         except Exception:
             continue
-        out.append((distance, old_fp, old, matched[-1]))
+        out.append((distance, old_fp, dict(old, line_start=today),
+                    matched[-1]))
     out.sort(key=lambda item: (item[0], item[1]))
     return [(old_fp, old, review)
             for _distance, old_fp, old, review in out]
@@ -1894,8 +2029,9 @@ def nearby_earlier(store, file_path, line_start, earlier_reviews,
 def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                    limit=EARLIER_LIMIT):
     """Give each finding ``earlier``: up to ``limit`` nearby fixed or
-    declined findings of earlier reviews, for the verifier to judge
-    (#43). Findings without any get no key."""
+    declined findings of earlier reviews and up to ``limit`` others, so
+    that neither push the other out, for the verifier to judge (#43).
+    Findings without any get no key."""
     try:
         store = load_store(store_path)
     except Exception:
@@ -1914,7 +2050,11 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
             own_fp = fingerprint(
                 file_path, finding.get("title", ""), anchor_text)
             near = nearby_earlier(store, file_path, line_start,
-                                  earlier_reviews, exclude_fp=own_fp)
+                                  earlier_reviews, snapshot_dir,
+                                  exclude_fp=own_fp)
+            settled = [item for item in near
+                         if item[1].get("status") in ("fixed", "declined")]
+            others = [item for item in near if item not in settled]
         except Exception:
             continue
         if near:
@@ -1924,7 +2064,90 @@ def attach_earlier(store_path, findings, snapshot_dir, earlier_reviews,
                 "body": old.get("body"),
                 "status": old.get("status"),
                 "line_start": old.get("line_start"),
-            } for old_fp, old, _review in near[:limit]]
+            } for old_fp, old, _review
+                in settled[:limit] + others[:limit]]
+
+
+def _earlier_links(store, relation, file_path, line_start,
+                   earlier_reviews, snapshot_dir, fp):
+    """``(reverses, repeats, undoes)``: the earlier findings that the
+    verifier's ``relation`` links to the finding ``fp``, and whether its
+    ask undoes one that was not declined (#285)."""
+    reverses = []
+    repeats = []
+    undoes = False
+    if not isinstance(relation, dict) or not relation:
+        return reverses, repeats, undoes
+    for old_fp, old, old_review in nearby_earlier(
+            store, file_path, line_start, earlier_reviews, snapshot_dir,
+            exclude_fp=fp):
+        kind = relation.get(old_fp)
+        entry = {
+            "fp": old_fp,
+            "title": old.get("title"),
+            "review": old_review,
+        }
+        if kind == "reverses":
+            reverses.append(entry)
+            undoes = undoes or old.get("status") != "declined"
+        elif kind == "repeats":
+            entry["status"] = old.get("status")
+            repeats.append(entry)
+    return reverses, repeats, undoes
+
+
+RULED_OUT_LIMIT = 3
+
+
+def _int_line(finding):
+    try:
+        return int(finding.get("line_start") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _claim_key(finding):
+    return (_norm_path(finding.get("file")),
+            normalize_title(finding.get("title")))
+
+
+def _stored_rows(stored, key):
+    """The list under ``key`` of a stored review, empty when it is none."""
+    rows = stored.get(key)
+    return rows if isinstance(rows, list) else []
+
+
+def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
+    """Give each finding ``ruled_out``: up to ``limit`` claims in its file
+    that earlier reviews of the branch refuted, nearest line first, each
+    with the reason, for the verifier to check against the code of today
+    (#355). ``reviews`` maps a review id to the stored review, oldest
+    first. The newest answer to a claim counts: of two reasons the later
+    one, and a claim that a later review confirmed is not ruled out.
+    Findings without any get no key."""
+    claims = {}
+    for stored in (reviews or {}).values():
+        for old in _stored_rows(stored, "findings"):
+            if isinstance(old, dict) and old.get("verdict") == "CONFIRMED":
+                claims.pop(_claim_key(old), None)
+        for entry in _stored_rows(stored, "refuted"):
+            old = entry.get("finding") if isinstance(entry, dict) else None
+            if not isinstance(old, dict) or not entry.get("reason"):
+                continue
+            claims[_claim_key(old)] = {
+                "file": _norm_path(old.get("file")),
+                "line_start": _int_line(old),
+                "title": old.get("title"),
+                "why": str(entry["reason"]),
+            }
+    for finding in findings or []:
+        line = _int_line(finding)
+        near = sorted(
+            (claim for claim in claims.values()
+             if claim["file"] == _norm_path(finding.get("file"))),
+            key=lambda claim: abs(claim["line_start"] - line))
+        if near:
+            finding["ruled_out"] = near[:limit]
 
 
 def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, carry_from=None, earlier_reviews=None):
@@ -1937,13 +2160,17 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
     said repeats a declined one: ``repeat_of_declined``), and
     ``still_open`` the recurring
     open ones. Persists the updated store atomically. When carry_from (a set of earlier review ids) is given, also returns carried open records this run did not see.
-    A new finding carries ``reverses`` (or ``repeats``) for each fixed
-    or declined earlier record near it that the verifier said its ask
-    undoes (or makes again): ``earlier_relation`` maps the earlier fp
+    A finding carries ``reverses`` for each earlier record near it that
+    the verifier said its ask undoes, and a new one ``repeats`` for each
+    whose ask it makes again: ``earlier_relation`` maps the earlier fp
     to ``reverses|repeats|unrelated`` (B31, #43). Nearness alone links
-    nothing.
+    nothing. A ``fix now`` that undoes an ask which was not declined
+    becomes ``your choice`` (#285).
     """
     store = load_store(store_path)
+    # The earlier findings as the verifier saw them: the loop below moves
+    # and reopens records.
+    before = copy.deepcopy(store)
     scope_set = {str(path) for path in scope_paths}
     shown = []
     suppressed = []
@@ -1971,8 +2198,12 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         incoming_lessons = clean_lessons(finding.get("lessons"))
         # The verifier's word on each nearby earlier finding (#43); it
         # stays out of the report and the store.
-        _relation = finding.pop("earlier_relation", None)
+        _reverses, _repeats, _undoes = _earlier_links(
+            before, finding.pop("earlier_relation", None), file_path,
+            line_start, earlier_reviews, snapshot_dir, fp)
         finding.pop("earlier", None)
+        if _undoes and finding.get("call") == "fix now":
+            finding["call"] = "your choice"
         record = store.get(fp)
         if record is None:
             record = {
@@ -1998,23 +2229,6 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                 "why_call": finding.get("why_call"),
                 "call": finding.get("call"),
             }
-            _reverses = []
-            _repeats = []
-            if isinstance(_relation, dict) and _relation:
-                for _old_fp, _old, _old_review in nearby_earlier(
-                        store, file_path, line_start, earlier_reviews,
-                        exclude_fp=fp):
-                    _kind = _relation.get(_old_fp)
-                    _entry = {
-                        "fp": _old_fp,
-                        "title": _old.get("title"),
-                        "review": _old_review,
-                    }
-                    if _kind == "reverses":
-                        _reverses.append(_entry)
-                    elif _kind == "repeats":
-                        _entry["status"] = _old.get("status")
-                        _repeats.append(_entry)
             store[fp] = record
             reported = dict(finding)
             reported["fp"] = fp
@@ -2063,6 +2277,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         reported = dict(finding)
         reported["fp"] = fp
         reported["lessons"] = merged
+        record.pop("reverses", None)
+        if _reverses:
+            reported["reverses"] = _reverses
+            record["reverses"] = [entry["fp"] for entry in _reverses]
         _parent = record.get("repeat_of_declined")
         if status == "declined" and isinstance(_parent, dict):
             # Declined only as a repeat of another finding: the decline
@@ -2092,10 +2310,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
             reported["regression"] = True
             shown.append(reported)
 
-    # Fixed detection: an open finding in a file changed by this review
-    # that did not recur and whose anchor is gone from that file.
+    # Fixed detection: an open or accepted finding in a file changed by
+    # this review that did not recur and whose anchor is gone from it.
     for fp, record in store.items():
-        if fp in seen or record.get("status") != "open":
+        if fp in seen or record.get("status") not in ("open", "accepted"):
             continue
         if str(record.get("file")) not in scope_set:
             continue
@@ -2112,7 +2330,8 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
     if carry_from is not None:
         want = set(carry_from)
         for fp, record in store.items():
-            if fp in seen or record.get("status") != "open":
+            if fp in seen or record.get("status") not in (
+                    "open", "accepted"):
                 continue
             hist = record.get("history") or []
             for item in hist:

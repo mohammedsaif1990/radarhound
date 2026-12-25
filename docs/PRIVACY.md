@@ -7,7 +7,8 @@ network connection of its own. It runs three kinds of program on your machine:
 |---|---|---|
 | `git` | To read your commits and build the snapshot | Nothing. It fetches the base branch from your own remote before a review (`--no-fetch` turns that off), and the followed branch in `rh follow` |
 | The engine CLI you configured (Claude Code by default) | To review the code | The prompt and the files the engine reads, to that CLI's provider, under your own account and that provider's terms |
-| `glab` (optional) | For `--mr` and `rh learn --from-gitlab` | Read requests to your own GitLab, with your own login |
+| `gh` (optional) | For `--pr` and `rh learn --from-github` | Read requests to GitHub, with your own login; with `--post`, the review as a comment |
+| `glab` (optional) | For `--mr` and `rh learn --from-gitlab` | Read requests to your own GitLab, with your own login; with `--post`, the review as a note |
 
 ## What an engine can see
 
@@ -15,8 +16,23 @@ An engine runs in a throw-away snapshot of the commit under review, with read,
 grep and glob tools only. It can read any file in that commit. It cannot write
 files or run shell commands; `rh canary` checks this before an engine is used.
 
+The agent config in that commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
+`.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and
+the like) is moved to `.rh-agent-files/<path>.txt` in the snapshot first, so a
+change cannot configure the engine that reviews it. The engine can still read
+these files as text, and the report says how many were moved.
+`keep_agent_files = true` leaves them in place, for code you trust.
+
 If a file must never be sent to a model provider, do not commit it, or do not
 review that repository with a hosted engine.
+
+The config key `read_dirs` (empty by default) names folders outside the
+repository that the verify step may read as well. What it reads there goes to
+the same provider, and a finding may quote it in the report and in a posted
+comment. Do not name a folder that holds secrets, and think twice about private
+code when the reviews are posted in public. The key counts only in a config
+file that git does not have, so a repository cannot name folders of your
+computer.
 
 ## What is stored
 
@@ -32,6 +48,9 @@ temporary folder. Add `.radarhound/` to your
 `.gitignore` unless you want to share reviews and lessons with your team.
 
 `rh review --pr N --post` posts the review as a comment on GitHub pull request
-N, where everyone who can see the pull request can read it. Without `--post`,
-nothing is posted. For GitLab, `--mr N --post` prints the API calls it would
-make and posts nothing.
+N, and `rh review --mr N --post` as a note on GitLab merge request N, where
+everyone who can see the pull or merge request can read it. Without `--post`,
+nothing is posted. The GitHub Action runs `rh ci`, which always posts, unless
+its options hold `--dry-run`. It keeps the state and the reviews of the pull
+request, with the raw engine output, in the Actions cache of your repository,
+for the later runs of that pull request.

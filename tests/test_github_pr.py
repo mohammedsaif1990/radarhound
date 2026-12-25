@@ -499,6 +499,38 @@ class RepoAndFetchTest(unittest.TestCase):
         self.assertTrue(github_mod._has_commit(self.repo, head))
 
 
+class MentionTest(unittest.TestCase):
+    def test_an_at_word_in_a_finding_notifies_nobody(self):
+        body = github_mod.comment_body({"id": "r1", "findings": [{
+            "fp": "a" * 16, "severity": "Major", "file": "a.py",
+            "line_start": 1, "title": "@cached hides the error",
+            "body": "Ask @acme/core.", "trigger": "Call (@retry)."}]},
+            "acme/widget", "b" * 40)
+        self.assertIn("### Major: @\u200bcached hides", body)
+        self.assertIn("Ask @\u200bacme/core.", body)
+        self.assertIn("Call (@\u200bretry).", body)
+
+    def test_code_and_addresses_stay_as_they_are(self):
+        for text in ("Use `@cached` here", "``a ` @b``", "mail a@b.example",
+                     "[x](https://h.example/@types/a.ts#L1)",
+                     "see https://h.example/@types/a.ts", "a @ b",
+                     "```py\n@cached\ndef f():\n```\nend",
+                     "```\n@a\n```py\n@b\n```", "~~~\n@cached\n",
+                     "   ```\r\n@a\r\n   ```", "````\n```\n@a\n````"):
+            with self.subTest(text):
+                self.assertEqual(github_mod._no_mentions(text), text)
+
+    def test_a_backtick_that_opens_no_code_hides_no_mention(self):
+        for text in ("a ` b @ann", "a ` b\n\n@ann ` c", "\\` @ann `",
+                     "`` a ` @ann", "```x``` @ann", "```py\nx\n```\n@ann",
+                     "(https://h.example/a)@ann", "<https://h.example>@ann",
+                     "```\r\nx\r\n```\r\n@ann", "```\nx\n```` \n@ann",
+                     "    ```\n@ann"):
+            with self.subTest(text):
+                self.assertEqual(github_mod._no_mentions(text),
+                                 text.replace("@", "@\u200b"))
+
+
 class CommentBodyTest(unittest.TestCase):
     def test_incomplete_and_long_reviews(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",
@@ -565,6 +597,47 @@ class CommentBodyTest(unittest.TestCase):
         # Most severe first, so a cut drops the least severe.
         self.assertLess(body.index("### Major: Leak"),
                         body.index("### Minor: Small thing"))
+
+    def test_an_unsure_finding_says_so_and_why(self):
+        # #408: it looked like a confirmed one.
+        def finding(title, **extra):
+            return dict({"severity": "Major", "title": title,
+                         "file": "f.py", "line_start": 1, "line_end": 1,
+                         "body": "Body.", "fp": title}, **extra)
+
+        body = github_mod.comment_body({
+            "id": "r1", "range": "a..b", "findings": [
+                finding("Real", verdict="CONFIRMED"),
+                finding("Doubt", verdict="UNSURE", unsure=True,
+                        unsure_why="the caller\nis not here"),
+                finding("Weak test", verdict="UNSURE", kind="test")]})
+        self.assertIn("3 findings in `a..b`: 3 Major (2 unsure).", body)
+        self.assertIn("### Major: Real\n", body)
+        self.assertIn("### Major: Doubt (unsure)\n", body)
+        self.assertIn("**Not confirmed:** the caller is not here\n", body)
+        self.assertIn("### Major: Weak test (tests) (unsure)\n", body)
+        self.assertIn("**Not confirmed:** it needs a human look\n", body)
+        self.assertEqual(body.count("**Not confirmed:**"), 2)
+
+    def test_the_home_folder_of_the_reviewer_is_not_posted(self):
+        # #408 review: the comment is public, the report is not.
+        from unittest import mock
+
+        home = "\\".join(["C:", "Users", "me"])
+        with mock.patch.object(Path, "home", return_value=home):
+            body = github_mod.comment_body({
+                "id": "r1", "range": "a..b", "findings": [{
+                    "severity": "Major", "file": "f.py", "line_start": 1,
+                    "title": "Reads %s" % home,
+                    "body": "See `%s\\a.py`." % home,
+                    "trigger": "opens C:/Users/me/b.py",
+                    "verdict": "UNSURE",
+                    "unsure_why": "no right to read %s\\c.py" % home}]})
+        self.assertIn("### Major: Reads ~ (unsure)\n", body)
+        self.assertIn("See `~\\a.py`.", body)
+        self.assertIn("**Trigger:** opens ~/b.py\n", body)
+        self.assertIn("**Not confirmed:** no right to read ~\\c.py\n", body)
+        self.assertNotIn("Users", body)
 
     def test_an_incomplete_review_says_why_and_names_a_sleep(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from radarhound import lessons as lessons_mod
@@ -159,6 +159,11 @@ class LessonsStoreTest(unittest.TestCase):
                             "manual"]
         self.assertEqual(lessons_mod.sources_mrs(lesson), {301, 305})
 
+    def test_sources_mrs_reads_a_pull_request(self):
+        lesson = _lesson("L1")
+        lesson["source"] = ["app#12#n5", "c#app!10#1", "fp:abcdef01"]
+        self.assertEqual(lessons_mod.sources_mrs(lesson), {10, 12})
+
     def test_sources_mrs_empty_without_mrs(self):
         lesson = _lesson("L1")
         lesson["source"] = ["fp:abcdef01", "manual"]
@@ -205,6 +210,35 @@ class LessonsCliTest(unittest.TestCase):
         self.assertNotIn("L1", out)
         code, out = self._run(["lessons", "list", "--all"])
         self.assertIn("L1", out)
+
+    def test_replace_keeps_the_kind_and_the_scope(self):
+        self._run(["lessons", "add", "--kind", "fact", "--scope", "app/**",
+                   "--text", "The field is required everywhere."])
+        code, out = self._run(["lessons", "replace", "L1", "--text",
+                               "The field is optional on the web."])
+        self.assertEqual((code, out), (0, "replaced L1 by L2\n"))
+        old, new = lessons_mod.load_lessons(self.repo)
+        self.assertEqual(old["retired"], "replaced by L2")
+        self.assertEqual(
+            [new[key] for key in ("id", "kind", "scope", "text", "retired")],
+            ["L2", "fact", ["app/**"], "The field is optional on the web.",
+             False])
+
+    def test_replace_refuses_what_it_cannot_replace(self):
+        self._run(["lessons", "add", "--kind", "fact", "--text", "Old."])
+        self._run(["lessons", "add", "--kind", "fact", "--text", "Gone."])
+        self._run(["lessons", "retire", "L2", "--reason", "x"])
+        before = lessons_mod.load_lessons(self.repo)
+        for lesson_id, text, why in (("L9", "New.", "unknown lesson: L9"),
+                                     ("L2", "New.", "retired lesson: L2"),
+                                     ("L1", "", "must be 1-300 chars")):
+            err = io.StringIO()
+            with self.subTest(why), redirect_stderr(err):
+                code, _out = self._run(
+                    ["lessons", "replace", lesson_id, "--text", text])
+                self.assertEqual(code, 2)
+                self.assertIn(why, err.getvalue())
+        self.assertEqual(lessons_mod.load_lessons(self.repo), before)
 
     def test_list_cites_from(self):
         self._run(["lessons", "add", "--kind", "check",

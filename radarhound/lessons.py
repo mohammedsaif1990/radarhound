@@ -12,12 +12,11 @@ applies to ``check`` lessons only: a check lesson with ``hits >= 10`` and
 ``usefulness <= 0`` is retired (``retired = "usefulness <= 0 after N
 uses"``), checked after every distillation and every feedback.
 ``suppress`` and ``fact`` lessons never retire on usefulness; they retire
-only by ``rh lessons retire`` or by a distill ``retire`` op.
+only by ``rh lessons retire`` or ``replace``, or by a distill ``retire`` op.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +28,7 @@ LESSONS_MD = "memory/lessons.md"
 
 KINDS = ("check", "suppress", "fact")
 
-_SOURCES_MR_RE = re.compile(r"^[^!]+!(\d+)#")
+_SOURCES_MR_RE = re.compile(r"^(?:[^!]+!|[^!#]+#)(\d+)#")
 
 
 def _now():
@@ -88,35 +87,18 @@ def _lessons_file(root_or_path, memory_dir=None):
 def load_lessons(root_or_path, memory_dir=None):
     """Load lessons from a repo root or an explicit jsonl path.
 
-    Returns a list of lesson dicts (``[]`` when missing). Blank lines are
-    skipped.
+    Returns a list of lesson dicts (``[]`` when missing). Damaged lines
+    are skipped.
     """
     path = _lessons_file(root_or_path, memory_dir)
-    if not path.exists():
-        return []
-    lessons = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get("id"):
-            lessons.append(record)
-    return lessons
+    return fsutil.load_json_lines(path, "id")
 
 
 def save_lessons(root_or_path, lessons, memory_dir=None):
     """Rewrite the lessons store atomically (one JSON record per line)."""
     path = _lessons_file(root_or_path, memory_dir)
-    if path.parent and str(path.parent) not in ("", "."):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for lesson in sorted(lessons, key=lambda item: item.get("id", "")):
-            handle.write(json.dumps(lesson) + "\n")
-    fsutil.replace_retry(tmp, path)
+    fsutil.write_json_lines(
+        path, sorted(lessons, key=lambda item: item.get("id", "")), "id")
     return path
 
 
@@ -306,11 +288,12 @@ def save_and_regenerate(root, lessons, memory_dir=None):
 
 
 def add_lesson(root, kind, scope, text, source="manual",
-               memory_dir=None):
+               memory_dir=None, replaces=None):
     """Append one lesson; returns the new record.
 
     ``scope`` is a list of globs (``[]`` = whole repo). ``text`` must be
-    1-300 chars.
+    1-300 chars. ``replaces`` is the id of the lesson that the new one
+    retires, in the same write (#363).
     """
     if kind not in KINDS:
         raise ValueError("bad kind: %r" % (kind,))
@@ -332,16 +315,20 @@ def add_lesson(root, kind, scope, text, source="manual",
         "last_used": _now(),
         "retired": False,
     }
+    for lesson in lessons:
+        if replaces and lesson.get("id") == replaces:
+            lesson["retired"] = "replaced by %s" % record["id"]
     lessons.append(record)
     save_and_regenerate(root, lessons, memory_dir)
     return record
 
 
 def sources_mrs(lesson):
-    """Return the set of MR numbers cited in a lesson's ``source`` list.
+    """Return the set of MR and PR numbers in a lesson's ``source`` list.
 
-    Parses sources with ``^[^!]+!(\\d+)#`` (covers import ``#<i>`` and
-    GitLab ``#n<note id>``); ``fp:`` and ``manual`` sources carry no MR.
+    Reads ``<repo>!<mr>#...`` (import ``#<i>`` and GitLab ``#n<note id>``)
+    and GitHub's ``<repo>#<pr>#n<comment id>``; ``fp:`` and ``manual``
+    sources carry no number.
     """
     numbers = set()
     for source in (lesson or {}).get("source") or []:

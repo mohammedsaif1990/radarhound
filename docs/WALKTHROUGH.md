@@ -24,12 +24,12 @@ in order, one line each:
 
 | Step | Script | What it does |
 |---|---|---|
+| Keep out of git | `setup.py` | Adds `.radarhound/` to `.git/info/exclude`, which stays on your machine. No tracked file changes |
 | Init | `project.py`, `discover.py` | Creates `.radarhound/` with a commented `config.toml`. Scans the repo for rules files such as `CLAUDE.md`, specs, CI files and a backlog file. No model call |
 | Target branch | `setup.py` | Reads the default branch from git and writes it to `target_branch` |
-| Keep out of git | `setup.py` | Adds `.radarhound/` to `.git/info/exclude`, which stays on your machine |
 | Canary | `canary.py` | Builds a throw-away repo and checks that each default engine can find a function, cannot write a file and cannot run a shell command. Writes `canary.json` |
 | Profile | `project.py`, `profile_prefix.md` | One model call that writes a short profile of the project |
-| Agent | `setup.py`, `slash.py` | Installs the `radarhound` skill for your agent, and slash commands for Claude Code |
+| Agent | `setup.py`, `slash.py`, `slashagents.py` | Installs the `radarhound` skill and the `rh-*` commands for your agent |
 
 Each step also exists on its own: `rh init`, `rh canary`, `rh init --refresh`
 and `rh slash install`.
@@ -60,7 +60,13 @@ rh review
 | Probe: check each claim in the code | `passes/questions.py`, `probe_prefix.md` | `claude-sonnet-5-5` | read-only | 20 calls, 3 at a time |
 | Verify: confirm or refute each finding | `passes/verify.py` | `claude-sonnet-5-5` | read-only | 2 calls |
 | Group: one finding per root cause | `passes/group.py`, `group_prefix.md` | `claude-sonnet-5-5` | off | 1 call |
+| Variants: say when the findings of three or more rounds are one problem | `passes/variants.py`, `variants_prefix.md` | `claude-sonnet-5-5` | off | none, a first round |
 | Store and report | `findings.py`, `output.py`, `calllog.py` | none | none | 29 calls, 7.0 minutes |
+
+Before the verify step, `passes/same_line.py` looks with `git grep` for other
+places where a line that a finding cites stands word for word. The verifier says
+which of them have the same defect, and the report lists those under "Same
+defect at".
 
 Read-only means the `Read`, `Grep` and `Glob` tools. Every model call is built
 by `engines/template.py` from the engine's command template in config, with
@@ -69,7 +75,11 @@ written to `.rh/task.md` inside the snapshot, and the snapshot is removed when
 the review ends.
 
 Which model runs which pass is config: `ask_engine`, `hunt_engines`,
-`verify_engine` and `distill_engine`.
+`verify_engine` and `distill_engine`. To try another engine without editing
+the config, run `rh review --engine verify=codex` (once per pass: `hunt`,
+`verify`, `ask`, `triage`, `classifier`); the report's header names it. The
+engine must have passed `rh canary` first, and the review stops if it has not.
+No other engine takes over when a call of the chosen one fails.
 
 ## 3. Read the report
 
@@ -119,7 +129,8 @@ rh review --scope latest
 
 Only what changed since the last review is hunted. Findings you fixed are
 marked fixed, unfixed ones are listed under "Still open", and declined ones
-under "Suppressed (declined before)".
+under "Suppressed (declined before)". An earlier finding in a file you changed
+is checked again, and "Still open" says what came out.
 
 ## 6. It learns
 
@@ -128,12 +139,21 @@ call with tools off. Accepted findings become "check" lessons and declined ones
 become "suppress" lessons in `.radarhound/memory/lessons.jsonl`. Each later
 hunt loads up to 30 relevant lessons per chunk.
 
-`rh lessons list` shows them; `rh lessons add` and `rh lessons retire` change
-one by hand.
+`rh lessons list` shows them; `rh lessons add`, `rh lessons replace` and
+`rh lessons retire` change one by hand. A finding that cites a fact shows the
+day the fact was recorded; when it no longer holds, replace it:
+`rh lessons replace L29 --text "..."`.
 
 ## 7. Keep an eye on it
 
 - `rh stats` prints reviews, findings, time and money.
+- `rh compare --verify claude,codex` runs only the verify step again, on the
+  findings of the newest review that has some (or of the review id you name),
+  once with each engine. It prints how many findings each one confirmed,
+  refuted or left unsure, how often they agree, the time and the cost, and the
+  findings where they differ. The stored review stays as it is. The engines
+  get the title of the merge request but not its description, because the
+  review does not store that.
 - `rh page` writes an HTML page of every option and the recent runs.
 
 ## The same cycle from Claude Code
@@ -145,3 +165,5 @@ one by hand.
 2. Tell Claude which findings to fix and which to decline. It records each
    verdict with `rh feedback`.
 3. `/rh-review --scope latest` reviews only the fix.
+
+The same commands work in OpenCode (`/rh-review`) and in Codex (`$rh-review`).

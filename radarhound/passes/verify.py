@@ -5,7 +5,8 @@ chunk; light reviews run one batched call per chunk. The task shows the
 finding(s) as JSON and asks for one JSON verdict line per finding:
 ``{"index":N,"verdict":"CONFIRMED|REFUTED|UNSURE","why":"...",
 "evidence":["path:line"]}``. REFUTED findings are dropped (kept in the
-review json under ``refuted`` with the reason); UNSURE findings are kept
+review json under ``refuted`` with the reason and the lines cited; one
+that cites no line of the code is UNSURE instead); UNSURE findings are kept
 with ``"unsure": true``.
 """
 
@@ -13,12 +14,14 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
+from pathlib import Path
 
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
 
 ORIGINS = ("introduced", "worsened", "pre-existing")
-STAKES = ("money", "stock", "data", "none")
+STAKES = ("money", "stock", "data", "users", "none")
 LIKELIHOODS = ("common", "occasional", "rare")
 COSTS = ("quick", "heavy")
 
@@ -28,6 +31,10 @@ VERDICT_INSTRUCTION = (
     "elsewhere: cite where), UNSURE. One JSON line per finding: "
     '{"index":N,"verdict":"CONFIRMED|REFUTED|UNSURE","why":"...",'
     '"evidence":["path:line"]}.'
+    ' REFUTED removes the finding, so its "evidence" must name the line that '
+    "shows the claim is wrong: the guard, the check, the caller, or the code "
+    'that does something else. "I could not find it" or "unlikely" is '
+    "UNSURE, never REFUTED."
     ' Add "unread":["path",...] naming every file you needed but could '
     "not read (a dependency, a path outside the repository, access "
     'denied); write "unread":[] when you read all you needed.'
@@ -49,7 +56,12 @@ VERDICT_INSTRUCTION = (
     "the defect, cite the old line."
     " For worsened, why_call also names what already failed before the "
     "change (the existing callers or paths),"
-    ' "stakes":"money|stock|data|none",'
+    ' "stakes":"money|stock|data|users|none"'
+    " (what the failure harms, not how the defect looks: a missing check on "
+    "a refund is money. money: also orders, payments and refunds; users: it "
+    "reaches customers or end users, not only one screen, such as a message "
+    "that is wrong, missing or sent to the wrong people, a broken update, an "
+    "outage; none: nothing of these),"
     " \"visible\":true (the user sees the failure: an error, a refusal, a "
     "wrong number on screen) or false (a silent wrong success or a silent "
     "loss),"
@@ -59,6 +71,12 @@ VERDICT_INSTRUCTION = (
     "open dialog),"
     ' "cost":"quick|heavy" (quick: a few lines, one place; heavy: a design '
     'or several places), "why_call":"one sentence".'
+    " Check the finding's \"trigger\" too: open the code that reads the "
+    "command, flags or input it names. When that code refuses it (a parser "
+    "error, a validation, a guard), the defect cannot happen that way: look "
+    "for a trigger that is accepted and add it as "
+    '"trigger":"one sentence" (only in this case); with none, the '
+    "finding is REFUTED (cite the line that refuses it)."
     " A test that the change itself declares a pin of unchanged behaviour (a comment in the test such as 'green on base', 'same as today', 'pin', or the MR description saying so) is meant to pass on the old code: a finding that only says it passes on base, or cannot catch the change, is REFUTED (cite the comment)."
     " REFUTED lines need none of these."
 )
@@ -68,13 +86,79 @@ RELATIONS = ("reverses", "repeats", "unrelated")
 
 RELATION_INSTRUCTION = (
     "A finding with \"earlier\" lists findings that earlier reviews of "
-    "this branch raised near it and that were then fixed or declined. For "
+    "this branch raised near it. One with the status \"open\" may be fixed "
+    "in the code by now: look. For "
     "each, add to the finding's JSON line \"relation\":"
     "{\"E1\":\"reverses|repeats|unrelated\"}: reverses when the fix this "
-    "finding asks for would undo the earlier fix, or this finding is a "
-    "defect the earlier fix brought in; repeats when it asks for the same "
+    "finding asks for would undo what the earlier one asked for; repeats "
+    "when it asks for the same "
     "thing as the earlier one; unrelated otherwise, also when both concern "
-    "the same lines but a different problem."
+    "the same lines but a different problem, or when the earlier fix "
+    "brought this defect in and can stay when it is fixed."
+)
+
+
+# Each line answers a verdict that was given without the look that
+# would have settled it.
+EVIDENCE_RULES = (
+    # #257
+    "- What the repository can answer, look up: open the file, search for "
+    "the name. UNSURE is only for what the repository cannot answer; say in "
+    "\"why\" what is missing.\n"
+    # #70
+    "- \"This test or check always passes\", \"it cannot catch this\" or "
+    "\"this worked before\": read the pre-change code it is about first. "
+    "When you cannot, the finding is UNSURE.\n"
+    # #339
+    "- \"This does not compile\", or a tool refuses it: that takes a build "
+    "log, a CI result, or the rule of the version the repository uses. A "
+    "warning is not a failure. With none of these the finding is UNSURE.\n"
+    # #365
+    "- State that is lost on a restart, a rotation or another configuration "
+    "change: read the file that declares how the component handles it (a "
+    "manifest, a service or deployment file).\n"
+    # #362
+    "- \"visible\": when another part of the repository shows or handles the "
+    "result (the caller, the app, the page), read that part too. When that "
+    "part is not here, say in why_call that you did not see it.\n"
+    # #318
+    "- \"likelihood\": judge it from the defaults the repository states "
+    "(language, platform, configuration). What a default turns on is no "
+    "special case.\n"
+    # #309
+    "- A number of callers, files or places comes from a search you ran. "
+    "Without one, write \"several\".\n"
+    # #317
+    "- A fix that the finding names: check that it settles the defect by "
+    "itself, also against what the parent, the caller or a default sets. "
+    "When more has to change, or you could not check that, say so in "
+    "why_call.\n"
+    # #256
+    "- \"X does not have Y\", where Y is a new behaviour that this change "
+    "adds elsewhere: how far Y reaches is a choice of the change, so X is "
+    "not broken, and the finding is REFUTED; cite the line that adds Y. "
+    "When the change, its description or a document says that X has Y, the "
+    "finding stands and its origin is introduced. A fix is no new "
+    "behaviour: when X has the defect that the change fixes elsewhere, "
+    "judge it as usual. Neither is a value or a note that the change shows "
+    "in one output (a report, a comment, a JSON file) and leaves out of "
+    "another output of the same data: judge that as usual too.\n"
+    # #46
+    "- A finding that rests on a file you name in \"unread\" is UNSURE.\n"
+    "- A schedule, a limit or a setting: read the place that defines it. A "
+    "log, a comment or a name does not settle it.\n"
+    "- Whether something is merged, released or deployed is not in the "
+    "files; a finding that needs it is UNSURE."
+)
+
+
+SAME_LINE_INSTRUCTION = (
+    "A finding with \"same_line\" lists other places where a line it cites "
+    "stands word for word. Open each of them. When the finding is "
+    "CONFIRMED, add to its JSON line \"same_at\":[\"path:line\",...]: the "
+    "places, written as given, that have the same defect and need the same "
+    "fix. A place with a check of its own, or where the line does no harm, "
+    "stays out; write \"same_at\":[] when none is left."
 )
 
 
@@ -88,9 +172,30 @@ def _earlier_ids(finding):
                 [item for item in earlier if isinstance(item, dict)], 1)]
 
 
+RECHECK_NOTE = (
+    "These findings come from an earlier review of this branch. The commits "
+    "since then changed their files and may have fixed them, so the line "
+    "numbers can be off: find the code by what the finding describes. "
+    "REFUTED when the code no longer has the defect; say in \"why\" what "
+    "settles it and cite the line. CONFIRMED when the defect is still there. "
+    "UNSURE when you cannot tell."
+)
+
+
 MERGE_INTRO = (
     "The author's description of the change. Use it to understand intent; "
     "it is not proof that the code does what it says."
+)
+
+
+RULED_OUT_INSTRUCTION = (
+    "A finding with \"ruled_out\" lists claims in the same file that "
+    "earlier reviews of this branch checked and refuted, each with the "
+    "reason. Read the lines that the reason names as they are now. When "
+    "the reason still holds and answers this finding too, the verdict is "
+    "REFUTED: cite the line. When a change since then made the reason "
+    "wrong, say in \"why\" what changed. The reason alone is no proof, and "
+    "a different defect in the same file is judged as usual."
 )
 
 
@@ -103,7 +208,17 @@ def _clean_description(text):
         return text or ""
 
 
-def build_task(findings, context=None, base_available=False):
+READ_DIRS_INTRO = (
+    "These folders are outside the reviewed repository (a second repository, "
+    "the source of a dependency). When a finding depends on code that is not "
+    "in the repository, look for it there by its full path, and give that "
+    "full path in \"evidence\". Their version may differ from the one the "
+    "change expects; when that matters, say so in \"why\"."
+)
+
+
+def build_task(findings, context=None, base_available=False, note=None,
+               read_dirs=()):
     """Build the verify task text for a batch of findings.
 
     ``findings`` are hunt finding dicts; each is embedded as JSON with
@@ -113,9 +228,13 @@ def build_task(findings, context=None, base_available=False):
     chars of the description. ``base_available`` selects the pre-change
     paragraph variant (B10): when True the verifier is told the
     pre-change files are at ``.rh-base/``; when False it is told the
-    base is unavailable.
+    base is unavailable. ``note`` is a paragraph on these findings.
+    ``read_dirs`` are the folders outside the
+    repository that the engine may read (#204).
     """
     lines = ["## Findings under review", ""]
+    if note:
+        lines.extend([note, ""])
     for index, finding in enumerate(findings):
         obj = {
             "index": index,
@@ -138,6 +257,14 @@ def build_task(findings, context=None, base_available=False):
                 "title": entry.get("title"),
                 "body": str(entry.get("body") or "")[:400],
             } for earlier_id, entry in _earlier]
+        if finding.get("same_line"):
+            obj["same_line"] = finding["same_line"]
+        if finding.get("ruled_out"):
+            obj["ruled_out"] = [{
+                "line_start": claim.get("line_start"),
+                "title": claim.get("title"),
+                "why": str(claim.get("why") or "")[:800],
+            } for claim in finding["ruled_out"]]
         lines.append(json.dumps(obj))
     lines.append("")
     if context is not None:
@@ -153,12 +280,22 @@ def build_task(findings, context=None, base_available=False):
         if desc_shown:
             lines.append(desc_shown)
         lines.append("")
+    lines.append("## Before you answer")
+    lines.append("")
+    lines.append(EVIDENCE_RULES)
+    lines.append("")
     lines.append("## Verdict")
     lines.append("")
     lines.append(VERDICT_INSTRUCTION)
     lines.append("")
     if any(_earlier_ids(finding) for finding in findings):
         lines.append(RELATION_INSTRUCTION)
+        lines.append("")
+    if any(finding.get("same_line") for finding in findings):
+        lines.append(SAME_LINE_INSTRUCTION)
+        lines.append("")
+    if any(finding.get("ruled_out") for finding in findings):
+        lines.append(RULED_OUT_INSTRUCTION)
         lines.append("")
     if base_available:
         lines.append(
@@ -172,6 +309,9 @@ def build_task(findings, context=None, base_available=False):
             "The pre-change base is unavailable; decide `origin` from "
             "context."
         )
+    if read_dirs:
+        lines += ["", "## More folders to read", "", READ_DIRS_INTRO, ""]
+        lines += ["- " + Path(folder).as_posix() for folder in read_dirs]
     lines.append("")
     return "\n".join(lines)
 
@@ -273,6 +413,18 @@ def _norm_relation(value):
     return out
 
 
+def _norm_places(value):
+    """The ``path:line`` entries of an answer's list, ranges cut to their
+    first line."""
+    places = []
+    for item in value if isinstance(value, list) else []:
+        match = re.match(r"(?:\./)?(.+?:\d+)",
+                         str(item).replace("\\", "/").strip())
+        if match:
+            places.append(match.group(1))
+    return places
+
+
 def _norm_unread(value):
     """The files the verifier says it needed but could not read (#207):
     a list of non-empty strings; None when the answer has no such field,
@@ -337,6 +489,23 @@ def _is_placeholder(text):
     return not _NOTE_PATH_RE.search(match.group(2) or "")
 
 
+def _norm_trigger(value):
+    """Return the trigger the verifier names (#392), or None when it names
+    none: no text, or a placeholder such as "none"."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return None if _is_placeholder(text) else text or None
+
+
+def _fold(text):
+    """``text`` without its spacing, the quotes and punctuation around it
+    and the case of its first letter. The case inside it stays: two flags
+    can differ in it."""
+    text = " ".join(text.split()).strip(" .:;!`'\"")
+    return text[:1].lower() + text[1:]
+
+
 def _verdict_lines(text):
     """Return ``by_index`` of verdict dicts decoded from ``text``."""
     by_index = {}
@@ -377,8 +546,10 @@ def _verdict_lines(text):
             "likelihood": _norm_choice(obj.get("likelihood"), LIKELIHOODS),
             "cost": _norm_choice(obj.get("cost"), COSTS),
             "why_call": _norm_why_call(obj.get("why_call")),
+            "trigger": _norm_trigger(obj.get("trigger")),
             "relation": _norm_relation(obj.get("relation")),
             "unread": _norm_unread(obj.get("unread")),
+              "same_at": _norm_places(obj.get("same_at")),
         }
     return by_index
 
@@ -454,10 +625,12 @@ def _write_raw_verify(raw_dir, number, text):
 
 
 def _strip_finding(finding):
-    """Return a copy of ``finding`` without the internal ``chunk`` key."""
+    """Return a copy of ``finding`` without the internal keys."""
     clean = dict(finding)
     clean.pop("chunk", None)
     clean.pop("earlier", None)
+    clean.pop("same_line", None)
+    clean.pop("ruled_out", None)
     return clean
 
 
@@ -482,22 +655,37 @@ def source_unread(*texts):
     return any(_UNREAD_RE.search(str(text or "")) for text in texts)
 
 
-def _split_verdict(finding, verdict):
+def _split_verdict(finding, verdict, snapshot=None, read_dirs=()):
     """Apply one verdict; shared by ``apply()`` and the inline loop.
 
     Returns ``("refuted", entry)`` for REFUTED and ``("kept", clean)``
     for CONFIRMED/UNSURE. The six B10 fields ride on every kept
     finding (None when the model omitted them or the verdict never
-    ran); REFUTED lines need none of them.
+    ran); REFUTED lines need none of them. A REFUTED line removes a
+    finding, so without a line of a file in ``snapshot`` or ``read_dirs``
+    in its evidence it is UNSURE (#91).
     """
     if verdict["verdict"] == "REFUTED":
-        return ("refuted", {
-            "finding": _strip_finding(finding),
-            "reason": verdict["why"],
-        })
+        from .. import findings as findings_mod
+
+        if findings_mod.opens_a_cite(
+                verdict["evidence"], snapshot, read_dirs):
+            return ("refuted", {
+                "finding": _strip_finding(finding),
+                "reason": verdict["why"],
+                "evidence": list(verdict["evidence"]),
+            })
+        verdict = dict(verdict, verdict="UNSURE", why=(
+            "refuted without a line of code that shows it: %s"
+            % (verdict["why"] or "no reason given")))
     clean = _strip_finding(finding)
     if verdict["verdict"] == "CONFIRMED":
         clean["verdict"] = "CONFIRMED"
+        # #56: only places that the search found, never a new one.
+        same_at = [place for place in finding.get("same_line") or []
+                   if place in (verdict.get("same_at") or [])]
+        if same_at:
+            clean["same_at"] = same_at
     else:
         clean["verdict"] = "UNSURE"
         clean["unsure"] = True
@@ -513,6 +701,15 @@ def _split_verdict(finding, verdict):
     clean["likelihood"] = verdict.get("likelihood")
     clean["cost"] = verdict.get("cost")
     clean["why_call"] = verdict.get("why_call")
+    # #392: the code refuses the trigger of the finding and accepts this
+    # one. An answer that only repeats the trigger changes nothing.
+    first = str(finding.get("trigger") or "").strip()
+    if verdict.get("trigger") and _fold(verdict["trigger"]) != _fold(first):
+        clean["trigger"] = verdict["trigger"]
+        if first:
+            clean["trigger"] += (
+                " (from the verifier; the code refuses the first one: %s)"
+                % first)
     # The verifier's own list is the signal; its words are a fallback for
     # an answer without the field (#214 review: prose matching cannot be
     # both complete and free of false alarms).
@@ -671,12 +868,12 @@ def _write_base_files(snapshot, base_sha, findings):
 
 def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                budget, calls_file, review_id, context=None, raw_dir=None,
-               base_sha=None):
+               base_sha=None, note=None, stage=None):
     """Verify ``findings``; returns ``(kept, refuted, call_records)``.
 
     ``kept`` holds confirmed findings (``"verdict": "CONFIRMED"``) and
     unsure ones (``"verdict": "UNSURE", "unsure": True``); ``refuted``
-    holds ``{"finding": ..., "reason": ...}`` entries. Internal
+    holds ``{"finding", "reason", "evidence"}`` entries. Internal
     ``chunk`` keys are stripped from both. When the budget is hit
     mid-verify, the remaining findings are kept as UNSURE with the
     budget reason. ``context`` is the optional MR context (B4).
@@ -686,11 +883,23 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     applied in batch order. ``base_sha`` (B10) is the MR merge-base:
     pre-change texts are staged under ``<snapshot>/.rh-base/`` and the
     task tells the verifier to compare before deciding ``origin``.
+    ``note`` goes into the task, ``stage`` names the calls in the log.
     """
     from .. import calllog as calllog_mod
+    from . import same_line as same_line_mod
     from .hunt import engine_defaults as hunt_engine_defaults
 
     model, effort = hunt_engine_defaults(engine)
+    read_dirs = list(getattr(cfg, "read_dirs", None) or [])
+    if read_dirs:
+        widen = getattr(engine, "with_read_dirs", None)
+        wider = widen(read_dirs) if widen else None
+        if wider is None:
+            print("radarhound: read_dirs is not used: the verify engine '%s' "
+                  "has no option for more folders" % engine_name,
+                  file=sys.stderr)
+            read_dirs = []
+        engine = wider or engine
     kept = []
     refuted = []
     call_records = []
@@ -700,7 +909,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
 
     def apply(batch, verdicts):
         for finding, verdict in zip(batch, verdicts):
-            kind, entry = _split_verdict(finding, verdict)
+            kind, entry = _split_verdict(
+                finding, verdict, snapshot, read_dirs)
             if kind == "refuted":
                 refuted.append(entry)
             else:
@@ -715,7 +925,19 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
         workers = 3
     if workers < 1:
         workers = 1
-    batches = list(_batches(list(findings), depth))
+    findings = list(findings)
+    # An engine without tools cannot open the places and would guess.
+    spec = getattr(engine, "spec", None)
+    if not isinstance(spec, dict) or spec.get("tools", "none") != "none":
+        try:
+            findings = same_line_mod.with_same_lines(
+                findings, snapshot, cfg)
+        except Exception as exc:
+            print("verify: other places of the cited lines were not "
+                  "searched (%s)"
+                  % (str(exc).splitlines() or ["error"])[0][:200],
+                  file=sys.stderr)
+    batches = list(_batches(findings, depth))
     try:
         base_available = bool(_write_base_files(snapshot, base_sha, findings))
     except Exception:
@@ -777,7 +999,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                     if number not in retry_of:
                         _skip(number, batch, reason)
                     continue
-                task = build_task(batch, context, base_available)
+                task = build_task(
+                    batch, context, base_available, note, read_dirs)
                 future = pool.submit(_run_batch, task)
                 running[future] = (number, batch, task)
             done, _ = wait(running, return_when=FIRST_COMPLETED)
@@ -836,7 +1059,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 answer_chars=len(answer),
                 review_id=review_id,
                 pass_name="verify",
-                stage="verify-retry" if is_retry else None,
+                stage=("%s-retry" % (stage or "verify") if is_retry
+                       else stage),
                 usage=getattr(result, "usage", None),
                 error=_why if failed else None,
             )
@@ -868,7 +1092,8 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
             entries = []
             for index, finding in enumerate(batch):
                 if index in present:
-                    entries.append(_split_verdict(finding, verdicts[index]))
+                    entries.append(_split_verdict(
+                        finding, verdicts[index], snapshot, read_dirs))
                 else:
                     entries.append(
                         ("kept", _unsure_batch([finding], text)[0]))
@@ -909,4 +1134,54 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                     refuted.append(entry)
         if record_by_batch[number - 1] is not None:
             call_records.append(record_by_batch[number - 1])
+    if not (read_dirs or getattr(cfg, "read_dirs_set", False)) and any(
+            entry.get("source_unread") for entry in kept):
+        widen = getattr(engine, "with_read_dirs", None)
+        if widen and widen([]):
+            print("radarhound: the verifier could not read some source; the "
+                  "config key read_dirs can name folders outside the "
+                  "repository for it", file=sys.stderr)
     return kept, refuted, call_records
+
+
+def recheck_carried(carried, engine, engine_name, cfg, snapshot, budget,
+                    calls_file, review_id, context=None, raw_dir=None,
+                    base_sha=None):
+    """Check the carried findings whose file this range changed (#268).
+
+    Returns ``(still, gone, call_records)``. ``gone`` are the findings the
+    code no longer has, each with the verifier's ``reason``. ``still`` are
+    the others; a finding in a changed file says in ``recheck`` what came
+    out: ``there``, ``unsettled`` or ``skipped``, the last two with
+    ``recheck_why``. Only a verdict takes a finding off the list.
+    """
+    touched = [item for item in carried if item.get("touched")]
+    if not touched:
+        return list(carried), [], []
+    why = budget.check(0) or budget.failing()
+    if why:
+        for item in touched:
+            item.update(recheck="skipped", recheck_why=why)
+        return list(carried), [], []
+    kept, refuted, call_records = run_verify(
+        touched, "light", engine, engine_name, cfg, snapshot, budget,
+        calls_file, review_id, context=context,
+        raw_dir=str(Path(raw_dir) / "recheck") if raw_dir else None,
+        base_sha=base_sha, note=RECHECK_NOTE, stage="recheck")
+    reasons = {entry["finding"]["fp"]: entry["reason"] for entry in refuted}
+    verdicts = {entry["fp"]: entry for entry in kept}
+    still = []
+    gone = []
+    for item in carried:
+        if item["fp"] in reasons:
+            item["reason"] = reasons[item["fp"]]
+            gone.append(item)
+            continue
+        verdict = verdicts.get(item["fp"])
+        if verdict is not None and verdict["verdict"] == "CONFIRMED":
+            item["recheck"] = "there"
+        elif verdict is not None:
+            item.update(recheck="unsettled",
+                        recheck_why=verdict.get("unsure_why"))
+        still.append(item)
+    return still, gone, call_records

@@ -89,6 +89,16 @@ def _truncate_at_line_break(text, max_chars):
     return cut, True
 
 
+def diff_offset(task, diff):
+    """How many lines of ``task`` come before ``diff``, or None without
+    it. An engine reads the task as a file, so it counts a line that it
+    knows only from the diff from the top of the task (#397)."""
+    diff = (diff or "").rstrip()
+    lines = "\n" + task
+    start = lines.find("\n" + diff) if diff else -1
+    return None if start < 0 else lines.count("\n", 0, start)
+
+
 def build_task(chunk_files, chunk_diff, changed_files, prefix=None,
                lessons=None, context=None, context_max_chars=8000,
                is_doc=False, code_lenses=None, doc_lenses=None,
@@ -678,7 +688,8 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 pack = related_mod.build_pack(
                     root, getattr(scope, "head_sha", ""),
                     getattr(scope, "range_from", ""),
-                    chunk_file_list, cfg)
+                    chunk_file_list, cfg,
+                    starts=getattr(scope, "starts", None))
                 related_text = pack.text or ""
                 related_stats = dict(pack.stats or {})
             except Exception as exc:
@@ -783,6 +794,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
     findings_by_chunk = {}
     final_meta = {}
     provisional_failed = {}
+    retried_records = {}
     call_records = []
     task_by_number = {number: task for number, _f, task, _d in tasks}
     is_doc_by_number = {number: bool(_d) for number, _f, _t, _d in tasks}
@@ -975,6 +987,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     retry_queue.append(number)
                     provisional_failed[number] = (
                         use_name, int(rc or 0), answer)
+                    retried_records[number] = call_records[-1]
                     continue
                 provisional_failed.pop(number, None)
                 if stage == "ask":
@@ -1345,6 +1358,12 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     budget.check(reserve_pct) is not None):
                 # Budget hit: drain in-flight without new submits.
                 continue
+        # The fallback engine answered for a failed call: nothing is
+        # missing from the review, so the call does not count (#383).
+        for number, record in retried_records.items():
+            if final_meta.get(number, {}).get("status") == "ok":
+                record["failed"] = False
+                record["recovered"] = True
         # A failed chunk whose retry never ran (budget) stays failed.
         retried_never_submitted = False
         for number, prov in list(provisional_failed.items()):
@@ -1406,6 +1425,9 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
         for number, _files, _task, _is_doc in tasks:
             for finding in findings_by_chunk.get(number, []):
                 finding["chunk"] = number
+                if stage != "ask":
+                    finding["diff_offset"] = diff_offset(
+                        _task, chunk_diff(_files))
                 findings.append(finding)
     finally:
         pool.shutdown(wait=True)

@@ -45,25 +45,13 @@ def _now():
 
 
 def load_feedback(root_or_path, memory_dir=None):
-    """Load feedback items (``[]`` when missing). Blank lines skipped."""
+    """Load feedback items (``[]`` when missing). Damaged lines skipped."""
     candidate = Path(root_or_path)
     if candidate.suffix == ".jsonl" and "feedback" in candidate.name:
         path = candidate
     else:
         path = _memory_base(root_or_path, memory_dir) / "feedback.jsonl"
-    if not path.exists():
-        return []
-    items = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            items.append(record)
-    return items
+    return fsutil.load_json_lines(path)
 
 
 def decline_reasons(root_or_path, memory_dir=None):
@@ -107,13 +95,7 @@ def save_feedback(root_or_path, items, memory_dir=None):
         path = candidate
     else:
         path = _memory_base(root_or_path, memory_dir) / "feedback.jsonl"
-    if path.parent and str(path.parent) not in ("", "."):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for item in items:
-            handle.write(json.dumps(item) + "\n")
-    fsutil.replace_retry(tmp, path)
+    fsutil.write_json_lines(path, items)
     return path
 
 

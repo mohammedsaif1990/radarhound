@@ -585,9 +585,10 @@ class VerifyCompleteB9b1Test(unittest.TestCase):
                 _finding(file="a.py", line=10, title="Second")]
 
     def test_rc1_full_verdicts_applied(self):
+        (self.tmp / "a.py").write_text("guard\n", encoding="utf-8")
         answer = "\n".join([
             json.dumps({"index": 0, "verdict": "REFUTED",
-                        "why": "guarded", "evidence": []}),
+                        "why": "guarded", "evidence": ["a.py:1"]}),
             json.dumps({"index": 1, "verdict": "CONFIRMED",
                         "why": "real", "evidence": []}),
         ])

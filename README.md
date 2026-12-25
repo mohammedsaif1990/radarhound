@@ -103,17 +103,19 @@ In your project:
 rh setup
 ```
 
-It asks which coding agent you work in (Claude Code, Codex or OpenCode), then
+It asks which coding agent you work in (Claude Code, Codex or OpenCode; choose
+with the arrow keys or type a number), then
 in one go: creates `.radarhound/`, finds your target branch, keeps the state
 folder out of git, checks that the review engines can read but cannot write or
-run a shell, profiles the project, and installs a skill (plus slash commands
-for Claude Code). Re-running it is safe.
+run a shell, profiles the project, and installs a skill and the `rh-*`
+commands. Re-running it is safe.
 
 Then commit your work on a branch and run `rh review`, or in your agent say
 "review my branch". The review is written to `.radarhound/reviews/`.
 
 The single steps are still there for scripts: `rh init`, `rh canary`,
-`rh init --refresh`, `rh slash install` (into `.claude/commands`), and
+`rh init --refresh`, `rh slash install` (into `.claude/commands`; `--agent
+codex` or `--agent opencode` for another agent), and
 `rh setup --yes --agent claude-code` asks nothing.
 
 [docs/WALKTHROUGH.md](https://github.com/mohammedsaif1990/radarhound/blob/main/docs/WALKTHROUGH.md) follows one change through a full
@@ -126,13 +128,17 @@ rh review --dry-run            # print the decision and the chunks, write nothin
 rh review --scope latest       # only what changed since the last review (all of it on the first, or after a rebase)
 rh review --scope commit       # only the head commit, against its first parent
 rh review --mode scout         # material findings only (default: hound, everything real)
+rh review --again --engine verify=codex   # another engine for one pass, this review only
 rh review --pr 42              # review GitHub pull request 42 (fetches it if needed)
 rh review --pr 42 --post       # ...and post the review as one comment on the PR
 rh review --pr 42 --post --scope latest   # after a push: a new comment, only if it found something
 rh review --mr 123             # review GitLab merge request 123
+rh review --mr 123 --post      # ...and post the review as one note on it (the same rules as --pr)
+rh review --fail-on major      # exit 6 when it has a Major or Critical finding, for a check that blocks a merge
 rh review '!123'               # the same; '#42' or PR#42 means --pr 42 (quote them in a shell)
 rh follow --source origin --branch my-branch   # review every new push
 rh feedback <fingerprint> decline --reason "by design"
+rh learn --from-github 42      # learn from the review bots on PR 42 and the answers to them and to the posted review
 rh page                        # an HTML page of every option and the recent runs
 rh stats                       # reviews, findings, time and money
 ```
@@ -158,6 +164,10 @@ For Claude Code it also installs slash commands into the project's
 `.claude/commands`. Each command file names one repository, so a shared folder
 such as `~/.claude/commands` can serve only one project.
 
+Codex and OpenCode get the same commands. In OpenCode type `/rh-review`
+(`.opencode/commands`). In Codex they are skills, so type `$rh-review`
+(`.agents/skills`); Codex does not start them by itself.
+
 In a Claude Code session:
 
 1. `/rh-review` runs the review in the background, reads the report and lists
@@ -171,6 +181,13 @@ The other commands are `/rh-status`, `/rh-config`, `/rh-mode`, `/rh-hunt`,
 `/rh-pre`, `/rh-depth`, `/rh-scope` and `/rh-page`. Setup itself asks
 questions, so run `rh setup` in a terminal.
 
+## Run on every pull request
+
+The GitHub Action in this repository reviews each pull request on your own
+runner, with your own model account, and posts the review as a comment:
+[docs/CI.md](https://github.com/mohammedsaif1990/radarhound/blob/main/docs/CI.md) has the workflow file to copy and
+what to know before you do.
+
 ## Commands
 
 | Command | What it does |
@@ -180,22 +197,41 @@ questions, so run `rh setup` in a terminal.
 | `rh canary [engine...]` | Check that an engine can read and cannot write or run a shell |
 | `rh review` | Review the current change scope |
 | `rh follow` | Follow a branch and review every new push |
+| `rh ci` | In a GitHub Actions job: review the pull request that started it and post the review |
 | `rh feedback` | Accept or decline a finding, or record a miss |
-| `rh learn` | Distill feedback into lessons; import past review history |
-| `rh lessons` | List, show, add or retire lessons |
-| `rh eval <key.json>` | Score reviews against an answer key |
+| `rh learn` | Distill feedback into lessons; import past review history; learn from a merge or pull request (`--from-gitlab N`, `--from-github N`) |
+| `rh lessons` | List, show, add, replace or retire lessons |
+| `rh eval <key.json>` | Score reviews against an answer key; `--engine verify=codex` scores another engine for one pass |
+| `rh compare --verify claude,codex` | Check the findings of a stored review again with other verify engines, side by side |
 | `rh stats` | Report reviews, findings, time and money |
 | `rh config` | Show, get or set a config value |
 | `rh slash install` | Install `/rh-*` slash commands for Claude Code in this repo's `.claude/commands` (`--dir <dir>` for another folder) |
+| `rh slash install --agent codex` | The same commands for Codex, in `.agents/skills`; `--agent opencode` writes them to `.opencode/commands` |
 | `rh slash install --user` | Install them once for every project: each runs in the repo it is typed in |
 | `rh --version` | Print the version and the folder it runs from |
 | `rh page` | Write a page showing every option and the recent runs; prints the changed options, the last few runs and, last, the path |
 
-Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused (a scope of more than `max_scope_files` files, unless `--force`) or git error, 3 an engine has no passing canary or another review is already running (`--wait` waits for it instead), 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again).
+Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused (a scope of more than `max_scope_files` files, unless `--force`) or git error, 3 an engine has no passing canary or another review is already running (`--wait` waits for it instead), 4 nothing new to review (no commits since the last review of the branch), 5 radarhound was upgraded or reinstalled while it ran (run it again), 6 `--fail-on` found a finding that blocks.
+
+A failed call does not count when another engine or a retry answered in its
+place. When a complete review still exits 1, the last lines it prints name the
+steps whose calls failed.
 
 When the range was already reviewed with the same scope, `rh review` runs
 nothing, says when that review ran, and exits 0; the last line it prints is
 the saved report's path. `--again` runs a new review.
+
+`rh review --fail-on critical|major|minor` exits 6 when the review has a
+finding of that severity or higher, and names each one, so a pull request
+check can block a merge. It counts every finding the report has, also the ones
+scout mode hides, but no pre-existing ones and none you declined. After a
+review of only the newest commits it also counts the findings that earlier
+reviews of the branch raised and that are neither fixed nor declined, also the
+ones you accepted. A finding is fixed when its line is gone from the file, or
+when you say so with `rh feedback <fp> fixed`. It works on a range that was
+already reviewed too, so after a verdict, run it again. A report that cannot be
+read, also an earlier one, gives 1. 6 wins over 1; the other exit codes stay as
+they are, so a check passes only on 0.
 
 ## Configuration
 
@@ -205,7 +241,7 @@ comment on every key. The ones you will touch first:
 | Key | Meaning |
 |---|---|
 | `target_branch` | Base branch for the merge-base |
-| `hunt_engines`, `verify_engine` | Which engine runs each pass |
+| `hunt_engines`, `verify_engine` | Which engine runs each pass (`--engine` changes it for one review) |
 | `high_risk` | Globs that always get a deep review |
 | `max_calls_per_review`, `max_minutes` | Budgets for one review |
 | `max_scope_files` | A review of more files with changed lines than this is refused unless `--force`; binary files and pure renames do not count (default 500, 0 = off) |
@@ -213,8 +249,9 @@ comment on every key. The ones you will touch first:
 | `github_repo` | GitHub `owner/name` for `--pr`; empty: read from the `origin` remote |
 | `post_quiet_reviews` | With `--post --scope latest`, comment "no new findings" when the new commits are clean (default on) |
 | `gitlab_project` | GitLab project path for `--mr` |
-| `review_bot_users` | Usernames of review bots on GitLab; `rh learn --from-gitlab` learns from their findings and your replies |
+| `review_bot_users` | Usernames of review bots; `rh learn --from-gitlab N` and `--from-github N` learn from their findings and your replies |
 | `rules_yaml_file` | A YAML file of per-path review instructions to load into every review |
+| `read_dirs` | Folders outside the repository that the verify step may read: the other half of a feature in a second repository, a shared plan, the source of a dependency (`~/go/pkg/mod`). Name none that holds secrets. It counts only in a config file that is not committed |
 
 ## Engines
 
@@ -228,6 +265,8 @@ can be added without code. Shipped templates:
 | `agy`, `codex` | Experimental. Tools off |
 | `gemini`, `qwen`, `kilo` | Templates only, never run |
 
+Only the `claude` engines can use `read_dirs`.
+
 Every engine call is logged to `.radarhound/calls.jsonl` with its duration
 and, when the engine reports it, token usage and cost. The review report
 totals these on a `Tokens:` line.
@@ -237,8 +276,14 @@ totals these on a `Tokens:` line.
 - Engines run in a detached git worktree of the head commit, removed after the
   review. They never run in your working tree.
 - The canary checks that an engine cannot write files or run shell commands
-  before `rh` will use it.
-- `--post` prints the API calls it would make and posts nothing.
+  before `rh` will use it. A review in a new worktree takes over a passing
+  result from another worktree of the same repository, for the same engine
+  command and for 30 days, unless git tracks the result file there.
+- Nothing is posted anywhere without `--post`. With it, `rh` writes one comment
+  on the pull or merge request as the user `gh` or `glab` is signed in as, and
+  edits only a comment that user posted with `rh` before.
+- On GitLab, a line of the posted text that starts like a quick action
+  (`/merge`, `/close`) is escaped, so a finding cannot trigger one.
 
 ## Tests
 

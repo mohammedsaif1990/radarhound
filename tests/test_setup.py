@@ -139,6 +139,36 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Engine check skipped", out)
         self.assertIn("rh-review", out)
 
+    def test_a_tracked_gitignore_stays_as_it_is(self):
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.root)] + list(args),
+                                  check=True, capture_output=True).stdout
+
+        (self.root / ".gitignore").write_bytes(b"build/\n")
+        git("add", ".gitignore")
+        passed = {"find": True, "write_blocked": True, "shell_blocked": True}
+        # No canary.json is written, so the profile step skips its model call.
+        with mock.patch("radarhound.canary.run_canary",
+                        lambda root, names, cfg=None: dict.fromkeys(names, passed)):
+            for canary in (False, True):
+                code, out = self._run(agent="none", yes=True, canary=canary)
+                self.assertEqual(code, 0, out)
+        self.assertIn("Project profile: skipped", out)
+        self.assertEqual((self.root / ".gitignore").read_bytes(), b"build/\n")
+        self.assertEqual(git("ls-files", "--others", "--exclude-standard"), b"")
+
+    def test_gitignore_is_used_when_the_exclude_file_cannot_be(self):
+        exclude = self.root / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_bytes(b"caf\xe9/\n")  # not UTF-8
+        code, out = self._run(agent="none", yes=True, canary=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Cannot use .git/info/exclude", out)
+        self.assertNotIn("already kept out", out)
+        self.assertEqual(exclude.read_bytes(), b"caf\xe9/\n")
+        self.assertIn(".radarhound/reviews/", (self.root / ".gitignore")
+                      .read_text(encoding="utf-8").splitlines())
+
     def test_a_config_that_cannot_be_written_is_named(self):
         # The branch name comes from the repository: it is not put into a
         # command to paste.
@@ -209,6 +239,33 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue((self.root / ".opencode" / "skills" / "radarhound" / "SKILL.md").is_file())
 
+    def test_codex_and_opencode_get_their_own_commands(self):
+        # #13: only Claude Code had the shortcuts.
+        exclude = self.root / ".git" / "info" / "exclude"
+        for agent, typed, first, pattern in (
+                ("codex", "$rh-review", ".agents/skills/rh-review/SKILL.md",
+                 ".agents/skills/rh-*/"),
+                ("opencode", "/rh-review", ".opencode/commands/rh-review.md",
+                 ".opencode/commands/rh-*.md")):
+            with self.subTest(agent=agent):
+                code, out = self._run(agent=agent, yes=True, canary=False)
+                self.assertEqual(code, 0, out)
+                self.assertTrue((self.root / first).is_file())
+                self.assertIn(pattern,
+                              exclude.read_text(encoding="utf-8").splitlines())
+                self.assertIn("Commands: 9 in", out)
+                self.assertIn("or type %s." % typed, out)
+
+    def test_setup_keeps_a_codex_command_the_user_wrote(self):
+        own = self.root / ".agents" / "skills" / "rh-mode" / "SKILL.md"
+        own.parent.mkdir(parents=True)
+        own.write_text("my own skill\n", encoding="utf-8")
+        code, out = self._run(agent="codex", yes=True, canary=False)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(own.read_text(encoding="utf-8"), "my own skill\n")
+        self.assertIn("Commands: 8 in", out)
+        self.assertIn("Left your own rh-mode untouched", out)
+
     def test_rerun_is_safe_and_keeps_a_skill_the_user_wrote(self):
         own = self.root / ".claude" / "skills" / "radarhound" / "SKILL.md"
         own.parent.mkdir(parents=True)
@@ -220,6 +277,14 @@ class SetupTest(unittest.TestCase):
         self.assertIn("untouched", out)
         exclude = (self.root / ".git" / "info" / "exclude").read_text(encoding="utf-8")
         self.assertEqual(exclude.count(".radarhound/"), 1)
+
+    def test_a_skill_that_is_not_utf8_stays(self):
+        own = self.root / ".claude" / "skills" / "radarhound" / "SKILL.md"
+        own.parent.mkdir(parents=True)
+        own.write_bytes(b"my own \xff skill\n")
+        self.assertEqual(setup_mod.write_skill(self.root, ".claude/skills"),
+                         (own, False))
+        self.assertEqual(own.read_bytes(), b"my own \xff skill\n")
 
     def test_chooser_takes_a_number_and_defaults_to_the_first_found(self):
         out = setup_mod._Out(_Stream(), False, False)

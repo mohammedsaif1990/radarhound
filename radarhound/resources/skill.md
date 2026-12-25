@@ -31,7 +31,8 @@ Useful flags:
 - `--mode scout`: material findings only
 - `--pr N`: review GitHub pull request N. Add `--post` only when the user asks
   to post the review on the pull request.
-- `--mr N`: review GitLab merge request N
+- `--mr N`: review GitLab merge request N. Add `--post` only when the user asks
+  to post the review on the merge request.
 - `--dry-run`: show what would be reviewed, write nothing
 
 Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error,
@@ -39,7 +40,9 @@ Exit codes: 0 reviewed, 1 incomplete or failed calls, 2 refused or git error,
 nothing new to review (no commits since the last review: say so, it is not a
 clean pass), 5 radarhound was upgraded or reinstalled while it ran (run it again once; if it
 exits 5 again, the install is broken: report that it needs reinstalling and
-stop). On any other non-zero exit, report what it printed and stop.
+stop), 6 `--fail-on` found a finding that blocks (the review can still be
+incomplete: say so when the report does). On any other non-zero exit, report
+what it printed and stop.
 
 ## 2. Present the findings
 
@@ -51,6 +54,9 @@ then tell the user, briefly:
   severity, title, `file:line`, and its proposed call (the `Call:` line)
 - how many findings are listed under Still open, Suppressed and Refuted by
   the verifier, when those sections exist
+- what "Variants of one problem" says, when that section exists: several rounds
+  found one problem again, so propose the other design it names before one more
+  patch
 
 Do not change code yet.
 
@@ -76,7 +82,8 @@ are not raised again, and the verdicts become lessons for later reviews.
 
 ## 4. Fix and review again
 
-Fix only the findings the user asked you to fix. After the fix is committed,
+Fix only the findings the user asked you to fix. A "Same defect at:" line in a
+finding names more places with the same line: fix them with it. After the fix is committed,
 run `{rh} review --scope latest` and present the result the same way.
 
 ## Other commands

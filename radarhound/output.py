@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 SEVERITY_ORDER = ("Critical", "Major", "Minor")
@@ -166,13 +167,38 @@ def carried_note(finding):
         if finding.get("first_review") else "an earlier review")]
     if finding.get("origin") == "pre-existing":
         parts.append("pre-existing, outside this change")
-    if finding.get("touched"):
+    if finding.get("status") == "accepted":
+        parts.append("accepted, not fixed yet")
+    recheck = {
+        "there": "checked again: still there",
+        "unsettled": "checked again, but not settled",
+        "skipped": "its file changed in this range, but it was not "
+                   "checked again",
+    }.get(finding.get("recheck"))
+    if recheck:
+        why = _one_line(finding.get("recheck_why"))
+        parts.append(recheck + (" (%s)" % why if why else ""))
+    elif finding.get("touched"):
         parts.append("its file changed in this range and it was not "
                      "raised again, so it may be fixed; a full review "
                      "re-checks it")
     else:
         parts.append("not re-checked in this range")
     return "; ".join(parts)
+
+
+def recheck_line(payload):
+    """What became of the earlier findings whose file this range changed
+    (#268), or None when there are none."""
+    gone = len(payload.get("carried_gone") or [])
+    checked = [item.get("recheck") for item in payload.get("carried") or []
+               if item.get("recheck")]
+    if not gone and not checked:
+        return None
+    there = checked.count("there")
+    return ("Earlier findings in files this range changed: %d. No longer in "
+            "the code: %d, still there: %d, not settled: %d."
+            % (gone + len(checked), gone, there, len(checked) - there))
 
 
 def _cite_in_text(path, number, text):
@@ -277,6 +303,16 @@ def source_unread_line(finding):
             "verdict rests partly on what it remembers of that code." % (
                 paths or "a dependency, or a path outside the reviewed "
                 "tree"))
+
+
+def same_at_line(finding):
+    """The other places with the same line and the same defect (#56), or
+    None."""
+    places = finding.get("same_at") if isinstance(finding, dict) else None
+    if not isinstance(places, list) or not places:
+        return None
+    return "Same defect at: %s (the same line stands there)." % ", ".join(
+        "`%s`" % str(place).replace("`", "'") for place in places)
 
 
 def source_unread_run_note(findings, most=3):
@@ -650,7 +686,8 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   probe_failures=None, probe_skipped=None,
                   rules_errors=None, grouping=None,
                   scope_choice="auto", time_by_pass=None,
-                  scope_note=None, carried=None, tracked=None, pre_existing=None,
+                  scope_note=None, carried=None, carried_gone=None,
+                  tracked=None, pre_existing=None,
                   pre_existing_config=None, call_budget=None,
                   minute_budget=None, call_budget_base=None,
                   calls_per_file=None, max_calls_ceiling=None,
@@ -741,6 +778,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "scope_note": str(scope_note or ""),
         "time_by_pass": list(time_by_pass or []),
         "carried": list(carried or []),
+        "carried_gone": list(carried_gone or []),
         "tracked": list(tracked or []),
         "pre_existing": pre_existing,
         "pre_existing_config": pre_existing_config,
@@ -823,6 +861,26 @@ def cited_lessons(payload, lessons):
                 text = text[:LESSON_TEXT_CHARS - 3].rstrip() + "..."
             out[lesson_id] = text
     return out
+
+
+def local_day(stamp):
+    """The day of the time ``stamp`` where the reader is, or ""."""
+    try:
+        moment = datetime.fromisoformat(str(stamp)).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return moment.date().isoformat()
+
+
+def fact_dates(ids, lessons):
+    """``{id: "2026-12-01"}``, the day each ``fact`` among the lessons
+    ``ids`` was recorded: a change can be newer than the fact (#363). A
+    retired fact is left out, because there is nothing to replace."""
+    return {str(lesson.get("id")): local_day(lesson.get("created"))
+            for lesson in lessons or []
+            if isinstance(lesson, dict) and lesson.get("kind") == "fact"
+            and not lesson.get("retired")
+            and str(lesson.get("id")) in ids}
 
 
 def _lesson_sort_key(lesson_id):
@@ -952,17 +1010,22 @@ def incomplete_warning(record):
 
     A review during which the computer slept gets one more sentence:
     the failures are then the sleep's, and running it again is the fix.
+    An engine that cannot start lacks memory, with or without a sleep.
     """
     summary = incomplete_summary(record)
     if summary is None:
         return None
     slept = _slept_minutes_text(record)
     tail = " This is not a clean result."
-    if slept:
+    n, m, unit, reason, verify_failed = summary
+    if str(reason or "").startswith("engine cannot start"):
+        tail += (" Free some memory, then run the review again. The failed "
+                 "call is in .radarhound/calls.jsonl (with the engine's last "
+                 "error line, when it printed one).")
+    elif slept:
         tail += (" The computer slept for %s during this review; run the "
                  "review again." % slept)
-    n, m, unit, reason, verify_failed = summary
-    if not slept and str(reason or "").startswith("engine failing"):
+    elif str(reason or "").startswith("engine failing"):
         if "; last: " in str(reason):
             tail += (" Each failed call is in .radarhound/calls.jsonl "
                      "(with the engine's last error line, when it printed "
@@ -995,11 +1058,38 @@ def incomplete_warning(record):
     return None
 
 
+def rerun_line(record):
+    """The report line with the command that runs an incomplete review
+    again, or None (#327): a complete review, or no command saved."""
+    command = str((record or {}).get("command") or "")
+    if not command or incomplete_summary(record) is None:
+        return None
+    runs = re.findall("`+", command)
+    fence = "`" * (1 + max(map(len, runs), default=0))
+    return "> Run it again with: %s%s%s" % (fence, command, fence)
+
+
 def _chunk_of(path, chunks):
     for number, chunk in enumerate(chunks, 1):
         if path in chunk.files:
             return number
     return ""
+
+
+def _agent_files_line(counts):
+    """The report line for the agent config files that the engines did not
+    load (#92), or "" when there were none."""
+    if not isinstance(counts, dict) or not counts:
+        return ""
+    try:
+        names = sorted(counts, key=lambda name: (-counts[name], name))
+        return ("Agent files: %d not loaded by the engines (%s); "
+                "keep_agent_files = true lets them load"
+                % (sum(counts.values()),
+                   ", ".join("%s %d" % (name, counts[name])
+                             for name in names)))
+    except TypeError:
+        return ""
 
 
 def _tokens_line(tokens):
@@ -1098,6 +1188,26 @@ def _question_outcome(question, rank, payload):
     return "not answered"
 
 
+def variants_lines(variants):
+    """The section that says that the findings of several rounds are
+    variants of one problem (#63), empty when there is none."""
+    if not (isinstance(variants, dict) and variants.get("findings")):
+        return []
+    lines = ["", "## Variants of one problem", "",
+             "%d findings in %d rounds are variants of one problem in %s: %s. "
+             "One more patch may leave the next variant. Another design that "
+             "would end it: %s." % (
+                 len(variants["findings"]), variants["rounds"],
+                 variants["where"], variants["problem"],
+                 variants["instead"]), ""]
+    for item in variants["findings"]:
+        lines.append("- %s:%s %s (%s)" % (
+            item["file"], item["line_start"], item["title"],
+            "review %s" % item["review"] if item["review"]
+            else "this review"))
+    return lines + [""]
+
+
 def render_markdown(payload, chunks, scope):
     """Render the ``reviews/<id>.md`` text for a payload."""
     lines = []
@@ -1107,6 +1217,9 @@ def render_markdown(payload, chunks, scope):
         warning = None
     if warning:
         lines.append(warning)
+        rerun = rerun_line(payload)
+        if rerun:
+            lines.extend([">", rerun])
     lines.append("# Radarhound review %s" % payload["id"])
     lines.append("")
     if payload.get("rh_version"):
@@ -1190,6 +1303,9 @@ def render_markdown(payload, chunks, scope):
     if _slept_text:
         lines.append("Slept: the computer slept for %s during this review"
                      % _slept_text)
+    _agent_files_text = _agent_files_line(payload.get("agent_files"))
+    if _agent_files_text:
+        lines.append(_agent_files_text)
     try:
         _tokens_value = payload.get("tokens")
     except Exception:
@@ -1228,14 +1344,16 @@ def render_markdown(payload, chunks, scope):
         )
     except Exception:
         _notes = 0
+    _proposed = "Proposed: %d fix now, %d lean, %d separate task" % (
+        _fix_now, _lean, _separate,
+    )
+    # #285: a finding that asks for the opposite of an earlier one.
+    _choices = sum(
+        1 for item in _code_blocks if item.get("call") == "your choice")
+    if _choices:
+        _proposed += ", %d your choice" % _choices
     if _notes:
-        _proposed = "Proposed: %d fix now, %d lean, %d separate task, %d notes" % (
-            _fix_now, _lean, _separate, _notes,
-        )
-    else:
-        _proposed = "Proposed: %d fix now, %d lean, %d separate task" % (
-            _fix_now, _lean, _separate,
-        )
+        _proposed += ", %d notes" % _notes
     lines.append(_proposed)
     _breakdown = findings_breakdown(payload)
     if _breakdown:
@@ -1511,6 +1629,7 @@ def render_markdown(payload, chunks, scope):
         except (TypeError, ValueError):
             _group_g = 0
         lines.append("Grouped: %d findings into %d" % (_group_n, _group_g))
+    lines += variants_lines(payload.get("variants"))
     lines.append("## Walk-through")
     lines.append("")
     lines.append("| file | + | - | chunk |")
@@ -1567,7 +1686,17 @@ def render_markdown(payload, chunks, scope):
         lines.append("(none)")
     lines.append("")
 
+    _lesson_texts = payload.get("lesson_texts") or {}
+    if not isinstance(_lesson_texts, dict):
+        _lesson_texts = {}
+    _facts = payload.get("lesson_facts")
+    _facts = {
+        _id: "fact of %s" % (_day or "an unknown day")
+        for _id, _day in (_facts.items() if isinstance(_facts, dict) else ())
+        if _id in _lesson_texts}
+
     def _render_block(severity_label, finding):
+        _start = len(lines)
         is_code = _is_code_finding(finding)
         # The heading carries the same notes as the verdict line (#164);
         # a code finding's section already says it is pre-existing.
@@ -1630,6 +1759,9 @@ def render_markdown(payload, chunks, scope):
         _moved = relocated_cites_line(finding)
         if _moved:
             lines.append(_moved)
+        _same_at = same_at_line(finding)
+        if _same_at:
+            lines.append(_same_at)
         _unread = source_unread_line(finding)
         if _unread:
             lines.append(_unread)
@@ -1659,6 +1791,9 @@ def render_markdown(payload, chunks, scope):
                 else:
                     _line += (" Look for the shared root (a backlog row, "
                               "or a rule two places disagree on).")
+                if finding.get("call") == "your choice":
+                    _line += (" The choice is yours: keep one and decline "
+                              "the other, so that it does not come back.")
                 lines.append(_line)
         _repeats = finding.get("repeats") if isinstance(finding, dict) else None
         if isinstance(_repeats, list):
@@ -1706,6 +1841,10 @@ def render_markdown(payload, chunks, scope):
                 except Exception:
                     pass
             lines.append(also_line)
+        _cited = lesson_ids_in("\n".join(lines[_start:]))
+        for _id in sorted(_cited.intersection(_facts), key=_lesson_sort_key):
+            lines.append("Cites: %s, a %s: %s" % (
+                _id, _facts[_id], _one_line(_lesson_texts[_id])))
         lines.append("")
 
     by_severity = {name: [] for name in SEVERITY_ORDER}
@@ -1897,7 +2036,11 @@ def render_markdown(payload, chunks, scope):
     lines.append("")
     _still = list(payload.get("still_open") or [])
     _carried = list(payload.get("carried") or [])
-    if _still or _carried:
+    _gone = list(payload.get("carried_gone") or [])
+    _recheck = recheck_line(payload)
+    if _recheck:
+        lines.extend([_recheck, ""])
+    if _still or _carried or _gone:
         for finding in _still:
             lines.append("- %s (%s)" % (
                 finding.get("title", ""),
@@ -1908,6 +2051,12 @@ def render_markdown(payload, chunks, scope):
                 finding.get("title", ""),
                 _where(finding),
                 carried_note(finding),
+            ))
+        for finding in _gone:
+            lines.append("- No longer in the code: %s (%s): %s" % (
+                finding.get("title", ""),
+                _where(finding),
+                _one_line(finding.get("reason")) or "no reason given",
             ))
     else:
         lines.append("(none)")
@@ -1920,10 +2069,11 @@ def render_markdown(payload, chunks, scope):
         lines.append("## Paths cited in changed docs that do not exist")
         lines.append("")
         for entry in _missing_refs:
-            lines.append("- %s:%s cites `%s`" % (
+            lines.append("- %s:%s cites `%s`%s" % (
                 _one_line(entry.get("doc", "")),
                 _one_line(entry.get("line", "")),
-                _one_line(entry.get("ref", "")).replace("`", "'")))
+                _one_line(entry.get("ref", "")).replace("`", "'"),
+                " (as an example)" if entry.get("example") else ""))
         try:
             _missing_more = (int(payload.get("doc_missing_refs_total") or 0)
                              - len(_missing_refs))
@@ -2103,8 +2253,7 @@ def render_markdown(payload, chunks, scope):
     else:
         lines.append("(none)")
     lines.append("")
-    _lesson_texts = payload.get("lesson_texts") or {}
-    if isinstance(_lesson_texts, dict) and _lesson_texts:
+    if _lesson_texts:
         _cited = lesson_ids_in("\n".join(lines))
         _shown_ids = sorted((i for i in _lesson_texts if i in _cited),
                             key=_lesson_sort_key)
@@ -2114,10 +2263,17 @@ def render_markdown(payload, chunks, scope):
             lines.append("Ids like L29 in this report are lessons learned "
                          "from this project's past reviews "
                          "(`rh lessons show <id>`).")
+            if any(_lesson_id in _facts for _lesson_id in _shown_ids):
+                lines.append("A fact that no longer holds: `rh lessons "
+                             "replace <id> --text \"...\"` or `rh lessons "
+                             "retire <id> --reason \"...\"`.")
             lines.append("")
             for _lesson_id in _shown_ids:
-                lines.append("- %s: %s" % (
-                    _lesson_id, _one_line(_lesson_texts[_lesson_id])))
+                lines.append("- %s%s: %s" % (
+                    _lesson_id,
+                    " (%s)" % _facts[_lesson_id]
+                    if _lesson_id in _facts else "",
+                    _one_line(_lesson_texts[_lesson_id])))
             lines.append("")
     _tbp = list(payload.get("time_by_pass") or [])
     if _tbp:

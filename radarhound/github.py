@@ -13,6 +13,11 @@ found by its marker.
 A review of only the newest commits (``--scope latest``) never touches
 that comment: its findings may still apply. It adds a comment of its own
 when it has something to say, and posts nothing otherwise.
+
+``rh learn --from-github N`` reads the review comments of the bots in
+``review_bot_users``, the replies to them, and the answers to Radarhound's
+own comment. What it learns goes into later prompts, so only replies by
+people of the repository count.
 """
 
 from __future__ import annotations
@@ -27,6 +32,16 @@ COMMENT_MARKER = "<!-- radarhound review -->"
 # A different text on purpose: neither marker is part of the other.
 LATEST_MARKER = "<!-- radarhound latest push -->"
 _MAX_COMMENT_CHARS = 60000  # GitHub's limit is 65536
+# Where the host makes no mention: a fenced block, a code span on one line,
+# an address. The last branch is the mention itself.
+_MENTION_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})"
+    r".*?(?:\n {0,3}(?P=fence)[`~]*[ \t\r]*$|\Z)"
+    r"|(?<![\\`])(?P<tick>`+)(?!`)[^\n]*?(?<!`)(?P=tick)(?!`)"
+    r"|https?://[^\s()<>]+"
+    r"|(?P<at>(?<!\w)@)(?=\w)", re.MULTILINE | re.DOTALL)
+# Anyone can comment on a public pull request; these belong to the repository.
+_INSIDERS = ("OWNER", "MEMBER", "COLLABORATOR")
 
 
 class GhError(Exception):
@@ -59,6 +74,9 @@ class GhClient:
                 try:
                     return json.loads(completed.stdout or "null")
                 except ValueError as exc:
+                    if method != "GET":
+                        # The write is done; only its answer is unreadable.
+                        return None
                     raise GhError("bad JSON from gh api %s: %s" % (path, exc))
             last_error = (completed.stderr or "").strip() or (
                 "exit %d" % completed.returncode)
@@ -240,14 +258,34 @@ def has_news(payload):
     return bool(_shown_heads(payload)[1])
 
 
-def comment_body(payload, repo=None, head_sha=None):
+def _blob_link(repo, head_sha):
+    """The link builder of a GitHub repository, None without both names."""
+    if not repo or not head_sha:
+        return None
+
+    def link(path, start, end):
+        anchor = "#L%s" % start
+        if end and end != start:
+            anchor += "-L%s" % end
+        return "https://github.com/%s/blob/%s/%s%s" % (
+            repo, head_sha, path, anchor)
+
+    return link
+
+
+def comment_body(payload, repo=None, head_sha=None, link=None,
+                 host="GitHub"):
     """The PR comment: a summary line, then one block per finding.
+
+    ``link(path, start, end)`` gives the web address of a finding's lines;
+    without it the lines link to ``repo`` on GitHub.
 
     One block per group head, most severe first. Findings that were there
     before the change are counted in one line and not listed: the comment
     is about what the pull request introduced.
     """
     from . import output as output_mod
+    from .engines import mask_home
 
     heads, findings = _shown_heads(payload)
     older = len(heads) - len(findings)
@@ -259,6 +297,7 @@ def comment_body(payload, repo=None, head_sha=None):
 
     findings.sort(key=lambda f: order.index(_severity(f))
                   if _severity(f) in order else len(order))
+    link = link or _blob_link(repo, head_sha)
     status = payload.get("status") or "reviewed"
     if partial:
         lines = [LATEST_MARKER, "## Radarhound review of the latest push", ""]
@@ -285,6 +324,9 @@ def comment_body(payload, repo=None, head_sha=None):
             "%d %s" % (counts[sev], sev)
             for sev in order + sorted(set(counts) - set(order))
             if sev in counts)
+        unsure = sum(map(output_mod._is_unsure, findings))
+        if unsure:
+            summary += " (%d unsure)" % unsure
         lines.append("%d finding%s in `%s`: %s." % (
             len(findings), "" if len(findings) == 1 else "s", rng, summary))
     if older and status != "skipped":
@@ -334,12 +376,10 @@ def comment_body(payload, repo=None, head_sha=None):
     blocks = []
     for finding in findings:
         location = _location(finding)
-        if repo and head_sha and finding.get("file") and finding.get("line_start"):
-            anchor = "#L%s" % finding.get("line_start")
-            if finding.get("line_end") and finding.get("line_end") != finding.get("line_start"):
-                anchor += "-L%s" % finding.get("line_end")
-            location = "[`%s`](https://github.com/%s/blob/%s/%s%s)" % (
-                location, repo, head_sha, finding.get("file"), anchor)
+        if link and finding.get("file") and finding.get("line_start"):
+            location = "[`%s`](%s)" % (location, link(
+                finding.get("file"), finding.get("line_start"),
+                finding.get("line_end")))
         elif location:
             location = "`%s`" % location
         else:
@@ -348,13 +388,23 @@ def comment_body(payload, repo=None, head_sha=None):
         similar = len(finding.get("also") or [])
         notes = ("" if output_mod._is_code_finding(finding)
                  else output_mod._label_notes(finding))
+        unsure = output_mod._is_unsure(finding)
+        if unsure:
+            notes += " (unsure)"
         block = ["", "### %s: %s%s" % (_severity(finding),
-                                        finding.get("title", ""), notes),
+                                        mask_home(finding.get("title", "")),
+                                        notes),
                  location + output_mod.line_mark(finding)
                  + (" (+%d similar)" % similar if similar else ""),
-                 "", str(finding.get("body", "")).strip()]
+                 "", mask_home(finding.get("body", "")).strip()]
         if finding.get("trigger"):
-            block += ["", "**Trigger:** %s" % str(finding["trigger"]).strip()]
+            block += ["", "**Trigger:** %s" % mask_home(
+                finding["trigger"]).strip()]
+        if unsure:
+            block += ["", "**Not confirmed:** %s" % (
+                output_mod._one_line(
+                    mask_home(finding.get("unsure_why") or ""))
+                or "it needs a human look")]
         from . import output as output_mod
 
         bad_cites = output_mod.bad_cites_line(finding)
@@ -363,6 +413,9 @@ def comment_body(payload, repo=None, head_sha=None):
         moved = output_mod.relocated_cites_line(finding)
         if moved:
             block += ["", "_%s_" % moved]
+        same_at = output_mod.same_at_line(finding)
+        if same_at:
+            block += ["", same_at]
         unread = output_mod.source_unread_line(finding)
         if unread:
             block += ["", "_%s_" % unread]
@@ -372,7 +425,7 @@ def comment_body(payload, repo=None, head_sha=None):
     footer = "\n".join(["", "", "---",
                         "<sub>[Radarhound](https://github.com/mohammedsaif1990/radarhound) "
                         "review %s</sub>" % payload.get("id", "")]) + "\n"
-    cut_note = ("\n\n*%d more finding%s did not fit in a GitHub comment; the "
+    cut_note = ("\n\n*%d more finding%s did not fit in a %s comment; the "
                 "full report is %s.md on the reviewer's machine.*")
     body = "\n".join(lines)
     reserve = len(footer) + len(cut_note) + 40
@@ -380,16 +433,34 @@ def comment_body(payload, repo=None, head_sha=None):
         # Whole findings only: a cut never lands inside one.
         if len(body) + 1 + len(block) > _MAX_COMMENT_CHARS - reserve:
             left = len(blocks) - index
-            body += cut_note % (left, "" if left == 1 else "s",
+            body += cut_note % (left, "" if left == 1 else "s", host,
                                 payload.get("id", ""))
             break
         body += "\n" + block
-    return body + footer
+    return _no_mentions(body) + footer
+
+
+def _no_mentions(text):
+    """``text`` in which an ``@word`` notifies nobody (#388).
+
+    A finding may name a decorator, a package scope or a person; posted as
+    it is, each becomes a mention. An invisible space after the ``@`` keeps
+    the words and stops that. Code and addresses stay as they are.
+    """
+    return _MENTION_RE.sub(
+        lambda found: "@\u200b" if found.group("at") else found.group(0),
+        text)
 
 
 def _viewer(client):
     """The login ``gh`` is signed in as."""
-    data = client.api("user")
+    try:
+        data = client.api("user")
+    except GhError:
+        # The token of a workflow job may not read /user.
+        data = client.api("graphql", method="POST",
+                          fields={"query": "{viewer{login}}"})
+        data = ((data or {}).get("data") or {}).get("viewer")
     login = (data or {}).get("login") if isinstance(data, dict) else None
     if not login:
         raise GhError("could not read the signed-in GitHub user (gh auth status)")
@@ -438,16 +509,217 @@ def post_review(client, repo, number, body, partial=False):
     return (data or {}).get("html_url"), False
 
 
+class PostTarget:
+    """Where ``--post`` writes: one GitHub pull request."""
+
+    error = GhError
+
+    def __init__(self, client, repo, number):
+        self.client = client
+        self.repo = repo
+        self.number = number
+        self.label = "pull request #%d" % number
+        # Lower case, as state_key: the configured and the origin spelling
+        # of the repo may differ in case.
+        self.key = "%s#%d" % (str(repo).lower(), number)
+
+    def post(self, payload, head_sha):
+        """Post ``payload`` as the review comment; (url, updated)."""
+        return post_review(
+            self.client, self.repo, self.number,
+            comment_body(payload, self.repo, head_sha),
+            partial=is_partial(payload))
+
+
+def _all_comments(client, path):
+    """Every comment of a list, oldest first."""
+    items = []
+    for page in range(1, 51):
+        data = client.api("%s?per_page=100&page=%d" % (path, page))
+        if not isinstance(data, list):
+            raise GhError("gh api %s gave no list" % path)
+        items += [item for item in data if isinstance(item, dict)]
+        if len(data) < 100:
+            return items
+    raise GhError("gh api %s has more than 50 pages" % path)
+
+
+def _login(comment):
+    return str((comment.get("user") or {}).get("login") or "")
+
+
+def _bot_name(login, users):
+    """The entry of ``review_bot_users`` that ``login`` is, or None.
+
+    GitHub ends the login of an app in ``[bot]``; the setting may leave
+    that out."""
+    login = login.lower()
+    for user in users:
+        if login in (str(user).lower(), str(user).lower() + "[bot]"):
+            return user
+    return None
+
+
+def _bot_threads(comments, users):
+    """(threads that a review bot started, number of comments left out).
+
+    A thread has the shape of a GitLab discussion, for
+    ``gitlab.learn_from_threads``. Anybody can register a login without
+    the ending ``[bot]``, so such a bot must belong to the repository.
+    """
+    threads = {}
+    left_out = 0
+    for item in comments:
+        login = _login(item)
+        bot = _bot_name(login, users)
+        app = bot is not None and login.lower().endswith("[bot]")
+        start = item.get("in_reply_to_id")
+        if start not in threads and (start is not None or bot is None):
+            continue
+        if not app and item.get("author_association") not in _INSIDERS:
+            left_out += 1
+            continue
+        threads.setdefault(start or item.get("id"), []).append({
+            "id": item.get("id"),
+            "type": "DiffNote",
+            "author": {"username": bot or login},
+            "body": str(item.get("body") or "").replace("\r\n", "\n"),
+            "position": {
+                "new_path": item.get("path"),
+                "new_line": item.get("line") or item.get("original_line")},
+        })
+    return [{"notes": notes} for notes in threads.values()], left_out
+
+
+def _plain(text):
+    """The words of ``text`` only: quoting changes the markup."""
+    return " %s " % " ".join(re.findall(r"\w+", str(text or "").lower()))
+
+
+#: A line that opens or closes a code block. "```x```" is code in a line.
+_FENCE_RE = re.compile(r"\s*(`{3,}|~{3,})([^`]*)$")
+
+
+def _answers(body):
+    """(quoted lines, the text below them) for every quote of a comment."""
+    pairs = []
+    quote, text = [], []
+    code = ""
+    for line in body.splitlines() + [None]:
+        fence = _FENCE_RE.match(line or "")
+        if fence and not code:
+            code = fence.group(1)
+        elif fence and fence.group(1).startswith(code) and (
+                not fence.group(2).strip()):
+            code = ""
+        if line is None or not code and line.lstrip().startswith(">"):
+            answer = "\n".join(text).strip()
+            if answer:
+                pairs.append((quote, answer))
+                quote = []
+            text = []
+            quote.append(line or "")
+        elif quote:
+            text.append(line)
+    return pairs
+
+
+def _posted_threads(comments, reviews):
+    """(threads on the findings of the posted review, comments left out).
+
+    The conversation of a pull request has no threads. A comment answers a
+    finding when it quotes the finding's title and has text below the quote.
+    The titles come from the reports of this pull request, because the next
+    ``--post`` edits the comment. A quote that names two findings is left
+    alone.
+    """
+    titles = {}
+    for payload in sorted(reviews, key=lambda item: str(item.get("id"))):
+        here = {}
+        for finding in _shown_heads(payload)[1]:
+            title = _plain(finding.get("title"))
+            here[title] = None if title in here else finding.get("fp")
+        titles.update(here)
+    titles.pop(_plain(""), None)
+    threads = []
+    left_out = 0
+    posted = False
+    for item in comments:
+        body = str(item.get("body") or "").replace("\r\n", "\n")
+        if body.startswith((COMMENT_MARKER, LATEST_MARKER)):
+            posted = True
+            continue
+        if not posted:
+            continue
+        for quote, answer in _answers(body):
+            named = set()
+            for line in quote:
+                found = [t for t in titles if t in _plain(line)]
+                if found:
+                    # One title may be part of a longer one.
+                    named.add(titles[max(found, key=len)])
+            if len(named) != 1 or None in named:
+                continue
+            if item.get("author_association") not in _INSIDERS:
+                left_out += 1
+                continue
+            threads.append({"notes": [
+                {"id": None, "body": "<!-- radarhound fp=%s -->" % named.pop()},
+                {"id": item.get("id"), "body": answer,
+                 "author": {"username": _login(item)}}]})
+    return threads, left_out
+
+
+def learn_from_github(root, number, cfg=None, client=None, memory_dir=None):
+    """Learn from one pull request; returns the summary dict of
+    ``gitlab.learn_from_threads``. ``client`` is a ``GhClient``."""
+    from . import config as config_mod
+    from . import gitlab as gitlab_mod
+
+    if cfg is None:
+        cfg = config_mod.load(root)
+    if client is None:
+        client = GhClient()
+    repo = repo_or_exit(root, cfg)
+    data = fetch_pr(client, repo, number)
+    head = data.get("head") or {}
+    base = data.get("base") or {}
+    reviews = gitlab_mod.rh_reviews_for_branch(root, state_key(repo, number))
+    if head.get("repo") and (head["repo"].get("full_name")
+                             == (base.get("repo") or {}).get("full_name")):
+        # Not for a fork: its branch is often called main, as is ours.
+        reviews += gitlab_mod.rh_reviews_for_branch(root, head.get("ref"))
+    users = getattr(cfg, "review_bot_users", []) or []
+    if not users:
+        print("radarhound: review_bot_users is empty in "
+              ".radarhound/config.toml, so no review bot is read")
+    threads, left_out = _bot_threads(_all_comments(
+        client, "repos/%s/pulls/%d/comments" % (repo, number)), users)
+    answers, more = _posted_threads(_all_comments(
+        client, "repos/%s/issues/%d/comments" % (repo, number)), reviews)
+    left_out += more
+    if left_out:
+        print("radarhound: %d comment%s left out: not by an owner, member "
+              "or collaborator of %s"
+              % (left_out, "" if left_out == 1 else "s", repo))
+    return gitlab_mod.learn_from_threads(
+        root, cfg, threads + answers, "#%d" % number,
+        "%s#%d" % (repo.lower(), number), reviews,
+        "pull request #%d" % number, head.get("sha") or "", memory_dir)
+
+
 __all__ = [
     "COMMENT_MARKER",
     "LATEST_MARKER",
     "GhClient",
     "GhError",
+    "PostTarget",
     "comment_body",
     "ensure_commits",
     "fetch_pr",
     "has_news",
     "is_partial",
+    "learn_from_github",
     "post_review",
     "repo_or_exit",
     "resolve_pr",

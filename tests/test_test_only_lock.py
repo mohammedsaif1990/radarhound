@@ -597,15 +597,19 @@ class DuplicateTest(unittest.TestCase):
 class FakeGlab:
     def __init__(self, mr_data):
         self.mr_data = dict(mr_data)
-        self.calls = []
+        self.posted = []
 
-    def api(self, path):
-        self.calls.append(path)
-        return dict(self.mr_data)
+    def api(self, path, method="GET", fields=None):
+        if path == "user":
+            return {"username": "reviewer"}
+        if method == "POST":
+            self.posted.append(fields["body"])
+            return {"id": 1}
+        return [] if "/notes" in path else dict(self.mr_data)
 
 
 class DuplicatePostTest(unittest.TestCase):
-    def test_post_duplicate_posts_nothing(self):
+    def test_post_duplicate_posts_the_saved_review(self):
         from radarhound.review import run_review
         repo = _make_repo()
         self.addCleanup(shutil.rmtree, str(repo), True)
@@ -632,10 +636,10 @@ class DuplicatePostTest(unittest.TestCase):
         self.assertEqual(info.get("id"), rid)
         self.assertEqual(info.get("status"), "reviewed")
         self.assertEqual(info.get("failed_calls"), 0)
-        self.assertIn("--post ignored: nothing new to post",
+        self.assertIn("posted the review comment on merge request !7",
                       err.getvalue())
-        self.assertNotIn("DRY-RUN", out.getvalue())
-        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(len(client.posted), 1)
+        self.assertIn("review %s" % rid, client.posted[0])
         self.assertEqual(engines["fake"].calls, [])
         reviews = repo / ".radarhound" / "reviews"
         self.assertEqual(

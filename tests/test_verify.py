@@ -32,9 +32,9 @@ def _confirm_line(index):
                        "why": "yes", "evidence": ["a.py:3"]})
 
 
-def _refute_line(index):
+def _refute_line(index, evidence=("a.py:3",)):
     return json.dumps({"index": index, "verdict": "REFUTED",
-                       "why": "not real", "evidence": []})
+                       "why": "not real", "evidence": list(evidence)})
 
 
 class VerifyParseTest(unittest.TestCase):
@@ -57,6 +57,48 @@ class VerifyParseTest(unittest.TestCase):
         self.assertEqual(verdicts[0]["verdict"], "CONFIRMED")
 
 
+class VerifyEvidenceTest(unittest.TestCase):
+    def test_the_task_says_what_to_read_before_the_answer(self):
+        for base_available in (True, False):
+            task = verify_mod.build_task(
+                [_finding()], base_available=base_available)
+            rules = task.split("## Before you answer")[1].split(
+                "## Verdict")[0]
+            for issue, words in (
+                    ("#257", "What the repository can answer, look up"),
+                    ("#70", "read the pre-change code it is about first"),
+                    ("#339", "A warning is not a failure"),
+                    ("#365", "declares how the component handles it"),
+                    ("#362", "say in why_call that you did not see it"),
+                    ("#318", "What a default turns on is no special case"),
+                    ("#309", "comes from a search you ran"),
+                    ("#317", "check that it settles the defect by itself"),
+                    ("#317", "could not check that, say so in why_call"),
+                    ("#256", "how far Y reaches is a choice of the change"),
+                    ("#256", "is REFUTED; cite the line that adds Y"),
+                    ("#256", "stands and its origin is introduced"),
+                    ("#256", "A fix is no new behaviour"),
+                    ("#256", "leaves out of another output of the same data"),
+                    ("#46", "rests on a file you name in \"unread\" is UNSURE"),
+                    ("#46", "read the place that defines it"),
+                    ("#46", "merged, released or deployed is not in the"),
+                    ("#46", "a finding that needs it is UNSURE")):
+                self.assertIn(words, rules, issue)
+
+
+class VerifyTaskTest(unittest.TestCase):
+    def test_the_task_asks_whether_the_trigger_is_accepted(self):
+        # #392: a Major was confirmed with two flags that the command line
+        # refuses together.
+        task = verify_mod.build_task([_finding()])
+        self.assertIn("open the code that reads the command, flags or input "
+                      "it names", task)
+        self.assertIn('add it as "trigger":"one sentence" (only in this case)',
+                      task)
+        self.assertIn("with none, the finding is REFUTED (cite the line that "
+                      "refuses it)", task)
+
+
 class VerifyRunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="rh-test-verify-")).resolve()
@@ -65,6 +107,7 @@ class VerifyRunTest(unittest.TestCase):
 
         self.cfg = default_config()
         self.calls_file = self.tmp / "calls.jsonl"
+        (self.tmp / "a.py").write_text("1\n2\n3\n", encoding="utf-8")
 
     def _run(self, findings, depth, respond):
         engine = FakeEngine(responses=respond)
@@ -74,6 +117,83 @@ class VerifyRunTest(unittest.TestCase):
             budget, self.calls_file, "r1",
         )
         return engine, kept, refuted, records
+
+    def test_the_accepted_trigger_replaces_the_refused_one(self):
+        # #392: a CONFIRMED finding does not show the verdict's "why".
+        answers = [("CONFIRMED", "Pass one flag."),
+                   ("UNSURE", "Pass one flag."),
+                   ("CONFIRMED", " Run it twice. "), ("CONFIRMED", None),
+                   # The same trigger in other words, or no trigger.
+                   ("CONFIRMED", "run it  twice"), ("CONFIRMED", "none"),
+                   ("CONFIRMED", "N/A - it is accepted"),
+                   ("CONFIRMED", False), ("CONFIRMED", "`Run it twice!`")]
+        found = [_finding("Minor", "M%d" % index, 1)
+                 for index in range(len(answers))]
+        found.append(dict(_finding("Minor", "M9", 1), trigger=None))
+        answers.append(("CONFIRMED", "Pass one flag."))
+        lines = [json.dumps({"index": index, "verdict": verdict, "why": "x",
+                             "evidence": [], "trigger": trigger})
+                 for index, (verdict, trigger) in enumerate(answers)]
+        engine, kept, refuted, records = self._run(
+            found, "light", lambda *args: "\n".join(lines))
+        both = ("Pass one flag. (from the verifier; the code refuses the "
+                "first one: Run it twice.)")
+        self.assertEqual([item["trigger"] for item in kept],
+                           [both, both] + ["Run it twice."] * 7
+                           + ["Pass one flag."])
+        self.assertEqual(found[0]["trigger"], "Run it twice.")
+
+    def test_a_flag_in_other_case_is_another_trigger(self):
+        # The review of #392: "-V" can be accepted where "-v" is refused.
+        for named in ("rh -V", "--post alone"):
+            line = json.dumps({"index": 0, "verdict": "CONFIRMED",
+                               "why": "x", "evidence": [], "trigger": named})
+            kept = self._run([dict(_finding("Minor", "M", 1),
+                                   trigger="rh -v")],
+                             "light", lambda *args: line)[1]
+            self.assertEqual(
+                kept[0]["trigger"], named + " (from the verifier; the code "
+                "refuses the first one: rh -v)")
+
+    def _recheck(self, carried, budget):
+        engine = FakeEngine(responses=_refute_line(0))
+        still, gone, records = verify_mod.recheck_carried(
+            carried, engine, "fake", self.cfg, self.tmp, budget,
+            self.calls_file, "r1", raw_dir=str(self.tmp / "raw"))
+        return engine, still, gone, records
+
+    def test_only_carried_findings_in_changed_files_are_checked(self):
+        old = dict(_finding(title="Elsewhere"), fp="f1", touched=False)
+        new = dict(_finding(title="Changed"), fp="f2", touched=True)
+        engine, still, gone, records = self._recheck(
+            [old, new], budget_mod.Budget(40, 30))
+        self.assertEqual(still, [old])
+        self.assertNotIn("recheck", old)
+        self.assertEqual([item["reason"] for item in gone], ["not real"])
+        self.assertEqual(len(engine.calls), 1)
+        self.assertNotIn("Elsewhere", engine.calls[0]["task"])
+        self.assertEqual(len(records), 1)
+        # Its answer does not replace the one of the verify pass.
+        self.assertTrue(
+            (self.tmp / "raw" / "recheck" / "verify-1.txt").exists())
+        engine, still, gone, _records = self._recheck(
+            [old], budget_mod.Budget(40, 30))
+        self.assertEqual((engine.calls, still, gone), ([], [old], []))
+
+    def test_no_budget_left_is_said_at_the_carried_finding(self):
+        from radarhound import output as output_mod
+        item = dict(_finding(), fp="f1", touched=True)
+        budget = budget_mod.Budget(1, 30)
+        budget.note_call()
+        engine, still, gone, _records = self._recheck([item], budget)
+        self.assertEqual((engine.calls, gone), ([], []))
+        self.assertEqual(still[0]["recheck"], "skipped")
+        self.assertIsNone(budget.hit)
+        self.assertIn("its file changed in this range, but it was not "
+                      "checked again (%s)" % still[0]["recheck_why"],
+                      output_mod.carried_note(still[0]))
+        self.assertIn("not settled: 1.",
+                      output_mod.recheck_line({"carried": still}))
 
     def test_a_failing_engine_stops_the_batches_not_started(self):
         self.cfg.parallel = 1
@@ -209,6 +329,69 @@ class VerifyRunTest(unittest.TestCase):
         self.assertEqual(len(kept), 1)
         self.assertTrue(kept[0]["unsure"])
         self.assertEqual(kept[0]["verdict"], "UNSURE")
+
+    def test_a_refutation_without_a_line_is_unsure(self):
+        # #91: the one verdict that removes a finding has to show why.
+        (self.tmp / "empty.py").write_text("", encoding="utf-8")
+        for evidence in ([], ["it is handled in a.py"], ["a.py:4"],
+                         ["a.py:0"], ["gone.py:1"], ["empty.py:1"],
+                         ["../a.py:1"], ["%s/a.py:1" % self.tmp.parent]):
+            with self.subTest(evidence):
+                _engine, kept, refuted, _records = self._run(
+                    [_finding()], "light", {"*": _refute_line(0, evidence)})
+                self.assertEqual(refuted, [])
+                self.assertEqual(kept[0]["verdict"], "UNSURE")
+                self.assertEqual(
+                    kept[0]["unsure_why"],
+                    "refuted without a line of code that shows it: not real")
+
+    def test_a_refutation_keeps_the_lines_it_names(self):
+        for name in (".rh-base/src/old.py", "src/new.py", "src/My file.py",
+                     "app/(group)/[id].tsx"):
+            path = self.tmp / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("1\n2\n", encoding="utf-8")
+        for cite in ("a.py:3", "a.py:2-9", "`a.py:1` returns early",
+                     "guarded (src/new.py:2)", "gone.py:1, src/new.py:1",
+                     "new.py:2", "b/src/new.py:1", ".rh-base/src/old.py:2",
+                     "src/My file.py:1", "[src/new.py:2]", "guard(a.py:1)",
+                     "see app/(group)/[id].tsx:1",
+                     "(app/(group)/[id].tsx:1)",
+                     "%s:2" % (self.tmp / "a.py")):
+            with self.subTest(cite):
+                _engine, kept, refuted, _records = self._run(
+                    [_finding()], "light", {"*": _refute_line(0, [cite])})
+                self.assertEqual(kept, [])
+                self.assertEqual(refuted[0]["reason"], "not real")
+                self.assertEqual(refuted[0]["evidence"],
+                                 [cite.replace("\\", "/")])
+
+    def test_a_line_outside_the_tree_shows_nothing(self):
+        # The file exists, so only the limits of the tree refuse it.
+        outside = Path(tempfile.mkdtemp(dir=self.tmp.parent)).resolve()
+        self.addCleanup(shutil.rmtree, str(outside), True)
+        (outside / "b.py").write_text("1\n", encoding="utf-8")
+        for folder in ("../" + outside.name, str(outside)):
+            with self.subTest(folder):
+                _engine, kept, refuted, _records = self._run(
+                    [_finding()], "light",
+                    {"*": _refute_line(0, [folder + "/b.py:1"])})
+                self.assertEqual(refuted, [])
+                self.assertEqual(kept[0]["verdict"], "UNSURE")
+
+    def test_a_path_from_the_top_of_the_tree_counts(self):
+        (self.tmp / "src").mkdir()
+        (self.tmp / "src" / "new.py").write_text("1\n", encoding="utf-8")
+        _engine, kept, refuted, _records = self._run(
+            [_finding()], "light", {"*": _refute_line(0, ["/src/new.py:1"])})
+        self.assertEqual(kept, [])
+        self.assertEqual(len(refuted), 1)
+
+    def test_the_task_asks_a_refutation_for_its_line(self):
+        task = verify_mod.build_task([_finding()])
+        self.assertIn('so its "evidence" must name the line that shows',
+                      task)
+        self.assertIn("is UNSURE, never REFUTED", task)
 
 
 if __name__ == "__main__":

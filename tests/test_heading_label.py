@@ -33,8 +33,8 @@ class HeadingLabelTest(unittest.TestCase):
         self.assertNotIn(":0-0", block)
 
     def test_posted_bodies_and_lists_say_no_location(self):
-        # #171 review: the GitHub comment, the GitLab block, the
-        # pre-existing summary and pre-existing.md use the same wording.
+        # #171 review: the posted comment, the pre-existing summary and
+        # pre-existing.md use the same wording.
         from radarhound import github as github_mod
         from radarhound import review as review_mod
         body = github_mod.comment_body(
@@ -43,10 +43,6 @@ class HeadingLabelTest(unittest.TestCase):
                       body)
         self.assertIn("(no file location)", body)
         self.assertNotIn(chr(10) + "``" + chr(10), body)
-        block = review_mod._finding_md_block(_doc())
-        self.assertIn("(docs)", block)
-        self.assertIn("(no file location)", block)
-        self.assertNotIn(":-", block)
         entry = review_mod._pre_existing_entry_lines(
             _doc(origin="pre-existing"))
         self.assertIn("no file location", entry)

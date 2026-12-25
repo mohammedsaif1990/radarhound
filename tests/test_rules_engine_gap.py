@@ -626,7 +626,7 @@ class StartGapB8Test(unittest.TestCase):
         engine_b = template_mod.TemplateEngine(
             "b", _spec(), timeout_s=30, inline_max_chars=30000)
         starts = []
-        lock = threading.Lock()
+        a_waits, b_started = threading.Event(), threading.Event()
 
         class _FakeProc:
             def __init__(self):
@@ -637,27 +637,36 @@ class StartGapB8Test(unittest.TestCase):
                 return (b"", b"")
 
         def fake_popen(*a, **k):
-            with lock:
-                starts.append(time.monotonic())
+            starts.append(time.monotonic())
+            if threading.current_thread().name == "b":
+                b_started.set()
             return _FakeProc()
 
+        def wait_for_b(_seconds):
+            a_waits.set()
+            b_started.wait(10)
+
+        # "a" waits for its gap, with its lock held, until "b" has started
+        template_mod._LAST_START["a"] = time.monotonic()
         with mock.patch.object(template_mod.subprocess, "Popen",
-                               side_effect=fake_popen):
-            with mock.patch.object(template_mod.shutil, "which",
-                                   return_value="python"):
-                threads = [
-                    threading.Thread(
-                        target=lambda e=e: e.run(
-                            "task", tempfile.gettempdir(),
-                            "none", None, None))
-                    for e in (engine_a, engine_b)
-                ]
-                for thread in threads:
-                    thread.start()
-                for thread in threads:
-                    thread.join()
+                               side_effect=fake_popen), \
+                mock.patch.object(template_mod.shutil, "which",
+                                  return_value="python"), \
+                mock.patch.object(template_mod.time, "sleep", wait_for_b):
+            threads = [
+                threading.Thread(
+                    name=e.name, target=e.run,
+                    args=("task", tempfile.gettempdir(), "none", None, None))
+                for e in (engine_a, engine_b)
+            ]
+            threads[0].start()
+            self.assertTrue(a_waits.wait(10))
+            threads[1].start()
+            started_alone = b_started.wait(5)
+            for thread in threads:
+                thread.join()
+        self.assertTrue(started_alone)
         self.assertEqual(len(starts), 2)
-        self.assertLess(abs(starts[0] - starts[1]), 0.1)
         # two starts of "a" stay spaced by the gap
         template_mod._LAST_START.clear()
         try:

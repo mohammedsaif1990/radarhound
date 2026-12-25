@@ -16,7 +16,9 @@ import json
 import math
 import os
 import re
+import shlex
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -109,6 +111,66 @@ def _review_lock_target(base=None, head=None, pr=None, mr=None,
     if full:
         parts.append("--full")
     return " ".join(parts)
+
+
+def _quote_arg(value):
+    """``value`` as one word of a command line. Double quotes work in
+    bash, PowerShell and cmd. A text with a character that bash changes
+    inside them gets single quotes, which cmd does not read."""
+    text = re.sub(r"[\r\n]+", " ", str(value))
+    if re.fullmatch(r"[\w+=:./-][\w@+=:./-]*", text):
+        return text
+    if re.search(r'["$`!]|\\(\\|$)', text):
+        return shlex.quote(text)
+    return '"%s"' % text
+
+
+def _flag_arg(name, value):
+    """One flag of a command line. A blank value and one that starts
+    with "-" need the "=" form, or argparse reads them wrong."""
+    flag = "--" + name.replace("_", "-")
+    if value is True:
+        return flag
+    text = str(value).strip()
+    joiner = "=" if not text or text.startswith("-") else " "
+    return flag + joiner + _quote_arg(value)
+
+
+def _rerun_command(memory_dir=None, **flags):
+    """The ``rh review`` command with the flags of this run (#327).
+
+    ``flags`` maps each flag's name to its value: True for a switch that
+    was given, None or False for a flag that was not. The command line
+    always passes a ``memory_dir``; its default is not named.
+    """
+    words = ["rh"]
+    if memory_dir not in (None, ".radarhound/memory"):
+        words.append(_flag_arg("memory_dir", memory_dir))
+    words.append("review")
+    words += [_flag_arg(name, value) for name, value in flags.items()
+              if value is not None and value is not False]
+    return " ".join(words)
+
+
+def _finish_command(payload, flags):
+    """The command that finishes this review (#327): ``--resume`` when
+    only questions are open and it would pick this review up, else a new
+    review with the run's own ``flags``."""
+    from . import resume as resume_mod
+    if (payload.get("status") == "incomplete"
+            and payload.get("hunt_mode") == "questions"
+            and all(flags.get(name) is None
+                    for name in ("base", "head", "branch", "scope"))
+            and resume_mod.refusal_reason(payload) is None
+            and resume_mod.unanswered_ranks(payload.get("questions"))):
+        # The other flags --resume refuses, or takes from this review.
+        return _rerun_command(**dict(
+            flags, resume=True, full=None, again=None, pre_existing=None))
+    if flags.get("resume"):
+        # It cannot be resumed again: review the same range anew.
+        flags = dict(flags, resume=None,
+                     full=payload.get("incremental") is False)
+    return _rerun_command(**flags)
 
 
 def _review_lock_holder(data):
@@ -357,6 +419,9 @@ def _pre_existing_entry_lines(finding):
             lines.append("Why unsure: %s" % finding["unsure_why"])
     elif finding.get("verdict"):
         lines.append("Verdict: %s" % finding.get("verdict"))
+    _same_at = output_mod.same_at_line(finding)
+    if _same_at:
+        lines.append(_same_at)
     _unread = output_mod.source_unread_line(finding)
     if _unread:
         lines.append(_unread)
@@ -492,6 +557,29 @@ def append_pre_existing_md(root, review_id, range_str, findings, snapshot):
     except OSError:
         return 0
     return len(blocks)
+
+
+def _branch_reviews(reviews_dir, state_key):
+    """``{review id: the stored review}`` for every review of
+    ``state_key`` (the branch), oldest first; the ids alone name its
+    earlier reviews. An id starts with its second; after that comes a
+    commit, which says nothing about the order, so the file's time does."""
+    out = {}
+    try:
+        paths = sorted(
+            Path(reviews_dir).glob("*.json"),
+            key=lambda path: (path.name[:15], path.stat().st_mtime_ns))
+    except OSError:
+        return out
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (isinstance(data, dict) and data.get("branch") == state_key
+                and data.get("id")):
+            out[str(data["id"])] = data
+    return out
 
 
 def _find_latest_reviewed_ancestor(root, head_sha, base_sha=None, key=None):
@@ -883,32 +971,36 @@ def _engines_without_canary(cfg, entries):
 
 def _canary_dir_note(root, tried):
     """Where the canary results were looked for, and another worktree of
-    this repository that has a passing one (#302). Canary results are
-    kept per directory, so a new worktree starts with none."""
+    this repository that has a passing one (#302), which did not count
+    here (#329)."""
     from . import canary as canary_mod
-    from . import gitutil
     from .engines import mask_home
 
     if root is None:
         return ""
     note = (" in %s (canary results are kept per directory, in "
             ".radarhound/canary.json" % mask_home(str(root)))
-    try:
-        listing = gitutil.run(["worktree", "list", "--porcelain"],
-                              cwd=str(root))
-    except gitutil.GitError:
-        return note + ")"
-    here = os.path.normcase(os.path.realpath(str(root)))
-    for line in listing.splitlines():
-        if not line.startswith("worktree "):
-            continue
-        other = line[len("worktree "):].strip()
-        if os.path.normcase(os.path.realpath(other)) == here:
-            continue
+    for other in canary_mod.other_worktrees(root):
         found = canary_mod.read_canary(other)
         if any(canary_mod.canary_passes(found.get(name)) for name in tried):
-            return note + "; %s has a passing one)" % mask_home(other)
+            return note + (
+                "; %s has a passing one, which `rh review` takes over only "
+                "for the same engine command, for %d days, and when git "
+                "does not track that file)"
+                % (mask_home(other), canary_mod.ADOPT_MAX_DAYS))
     return note + ")"
+
+
+def _adopt_canary(root, cfg):
+    """Before a review, take over the passing canary results that other
+    worktrees of this repository have and this one lacks (#329)."""
+    from . import canary as canary_mod
+
+    taken = canary_mod.adopt_from_worktrees(
+        root, cfg, _engines_without_canary(cfg, canary_mod.read_canary(root)))
+    for name, other in sorted(taken.items()):
+        print("radarhound: %s passed its canary in %s with the same command; "
+              "the result is taken over" % (name, other), file=sys.stderr)
 
 
 def _pick_hunt_engine(cfg, entries, injected, root=None):
@@ -1054,42 +1146,12 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
             range_from = base_sha
             incremental = False
             baseline_note = scope_mod.STALE_BASELINE_NOTE
-    diff_range = "%s..%s" % (range_from, head_sha)
-    numstat_raw = gitutil.run(
-        ["diff", "-z", "--numstat", "-M", diff_range], cwd=str(root))
-    status_raw = gitutil.run(
-        ["diff", "-z", "--name-status", "-M", diff_range], cwd=str(root))
-    numbers = scope_mod._parse_numstat(numstat_raw)
-    statuses = scope_mod._parse_name_status(status_raw)
-    files = []
-    for new_path, (added, deleted, old) in numbers.items():
-        status, old_from_status = statuses.get(new_path, ("M", None))
-        old_path = old if old is not None else old_from_status
-        files.append(
-            scope_mod.ChangedFile(
-                path=new_path,
-                added=added,
-                deleted=deleted,
-                status=status,
-                old_path=old_path,
-            )
-        )
-    for new_path, (status, old_path) in statuses.items():
-        if new_path not in numbers:
-            files.append(
-                scope_mod.ChangedFile(
-                    path=new_path,
-                    added=0,
-                    deleted=0,
-                    status=status,
-                    old_path=old_path,
-                )
-            )
-    files.sort(key=lambda item: item.path)
-    base_only = []
+    files = scope_mod.changed_files(root, range_from, head_sha)
+    base_only, starts = [], {}
     if incremental:
-        files, base_only = scope_mod.drop_base_only(
-            root, files, base_sha, range_from, head_sha)
+        files, base_only, starts, baseline_note = (
+            scope_mod.drop_base_only(
+                root, files, base_sha, range_from, head_sha))
     return scope_mod.Scope(
         base_sha=base_sha,
         head_sha=head_sha,
@@ -1098,6 +1160,7 @@ def _resolve_mr_scope(root, base_sha, head_sha, source_branch, full,
         incremental=incremental,
         base_only=base_only,
         baseline_note=baseline_note,
+        starts=starts,
     )
 
 
@@ -1120,7 +1183,11 @@ def _fetch_gitlab_mr(cfg, mr, client):
     if client is None:
         client = gitlab_mod.GlabClient()
     project = gitlab_mod._project_or_exit(cfg)
-    mr_data = gitlab_mod.fetch_mr(client, project, mr_number)
+    try:
+        mr_data = gitlab_mod.fetch_mr(client, project, mr_number)
+    except gitlab_mod.GlabError as exc:
+        print("radarhound: %s" % exc, file=sys.stderr)
+        raise SystemExit(2)
     diff_refs = mr_data.get("diff_refs") or {}
     base_sha = diff_refs.get("base_sha") or ""
     head_sha = diff_refs.get("head_sha") or ""
@@ -1166,8 +1233,9 @@ def _earlier_run_note(payload):
         return ""
 
 
-def _post_pr_review(client, repo, number, payload, head_sha, quiet=True):
-    """Post or update the PR comment. Returns (url, error); never raises.
+def _post_review(target, payload, head_sha, quiet=True):
+    """Post or update the review comment on ``target``, the ``PostTarget``
+    of a pull or merge request. Returns (url, error); never raises.
 
     A review of only the latest push adds its own comment and never edits
     the whole-PR one, whose findings may still apply. With no new
@@ -1182,38 +1250,30 @@ def _post_pr_review(client, repo, number, payload, head_sha, quiet=True):
         if (payload.get("status") or "reviewed") != "reviewed":
             # A docs-only or empty push: no code was reviewed to report on.
             print("radarhound: nothing in the latest commits needed a "
-                  "review; nothing was posted on pull request #%d" % number,
+                  "review; nothing was posted on %s" % target.label,
                   file=sys.stderr)
             return None, None
         if not quiet:
             # The latest commits were reviewed; what is empty is the
             # findings (#101).
             print("radarhound: the latest commits have no new findings; "
-                  "nothing was posted on pull request #%d "
-                  "(post_quiet_reviews is off)" % number, file=sys.stderr)
+                  "nothing was posted on %s "
+                  "(post_quiet_reviews is off)" % target.label,
+                  file=sys.stderr)
             return None, None
     try:
-        url, updated = github_mod.post_review(
-            client, repo, number,
-            github_mod.comment_body(payload, repo, head_sha),
-            partial=partial)
-    except github_mod.GhError as exc:
-        print("radarhound: the review is saved, but posting it to pull "
-              "request #%d failed: %s" % (number, exc), file=sys.stderr)
+        url, updated = target.post(payload, head_sha)
+    except target.error as exc:
+        print("radarhound: the review is saved, but posting it to %s "
+              "failed: %s" % (target.label, exc), file=sys.stderr)
         return None, str(exc)
-    print("radarhound: %s the review comment on pull request #%d: %s"
-          % ("updated" if updated else "posted", number, url or ""),
+    print("radarhound: %s the review comment on %s: %s"
+          % ("updated" if updated else "posted", target.label, url or ""),
           file=sys.stderr)
     return url, None
 
 
 _POST_PENDING = "post-pending.json"
-
-
-def _pending_key(repo, number):
-    # Lower case, as github.state_key: the configured and the origin
-    # spelling of the repo may differ in case.
-    return "%s#%d" % (str(repo).lower(), number)
 
 
 def _read_pending(root):
@@ -1257,33 +1317,33 @@ def _write_pending(root, data):
         return False
 
 
-def _mark_post_pending(root, repo, number, json_path):
+def _mark_post_pending(root, target, json_path):
     """Remember a latest-push review whose post failed or was held (#27).
 
     Its state already moved to the new head, so the next run finds nothing
     new and would never post it; ``_retry_pending_posts`` does."""
     data = _read_pending(root)
-    key = _pending_key(repo, number)
+    key = target.key
     names = _pending_names(data, key)
     name = Path(json_path).name
     if name not in names:
         names.append(name)
     data[key] = names
     if _write_pending(root, data):
-        print("radarhound: the next --post run for pull request #%d posts "
-              "it" % number, file=sys.stderr)
+        print("radarhound: the next --post run for %s posts it"
+              % target.label, file=sys.stderr)
     else:
         print("radarhound: a later run will not post it; the review is "
               "saved in %s" % json_path, file=sys.stderr)
 
 
-def _retry_pending_posts(root, client, repo, number, quiet=True):
+def _retry_pending_posts(root, target, quiet=True):
     """Post saved latest-push reviews whose post failed earlier (#27),
     oldest first; stop at the first that fails again. The file is
     rewritten after each post, so an interrupt does not post one twice.
     Returns the number still pending."""
     data = _read_pending(root)
-    key = _pending_key(repo, number)
+    key = target.key
     names = _pending_names(data, key)
     if names != data.get(key):
         data[key] = names
@@ -1298,9 +1358,9 @@ def _retry_pending_posts(root, client, repo, number, quiet=True):
         if isinstance(payload, dict):
             print("radarhound: posting review %s, whose post failed before"
                   % (payload.get("id") or name), file=sys.stderr)
-            _url, error = _post_pr_review(
-                client, repo, number, payload,
-                str(payload.get("head_sha") or ""), quiet=quiet)
+            _url, error = _post_review(
+                target, payload, str(payload.get("head_sha") or ""),
+                quiet=quiet)
             if error is not None:
                 break
         # Posted, or gone or unreadable: nothing left to post.
@@ -1376,7 +1436,13 @@ def _run_router_b_classifier(root, scope, cfg, engines,
     task = router_mod.build_classifier_task(summary, domains=domains)
     calls_file = Path(root) / ".radarhound" / "calls.jsonl"
     try:
-        result = engine.run(task, str(root), "none", None, effort)
+        # Not in the checkout: an engine loads the agent config of the
+        # folder it runs in, also of the change under review (#92).
+        workdir = tempfile.mkdtemp(prefix="rh-router-")
+        try:
+            result = engine.run(task, workdir, "none", None, effort)
+        finally:
+            fsutil.remove_tree(workdir)
     except Exception as exc:
         from .engines import _scrub
         _raised = _scrub(str(exc).strip().splitlines()[0] if str(exc).strip()
@@ -1493,14 +1559,15 @@ def _doc_changed_lines(root, scope, paths):
     start = (getattr(scope, "range_from", None)
              or getattr(scope, "base_sha", None))
     head = getattr(scope, "head_sha", None)
+    starts = getattr(scope, "starts", None) or {}
     out = {}
     if not start or not head:
         return out
     for path in paths:
         try:
             diff = gitutil_mod.run(
-                ["diff", "--no-color", "--no-ext-diff", start, head, "--",
-                 path], cwd=str(root))
+                ["diff", "--no-color", "--no-ext-diff",
+                 starts.get(path, start), head, "--", path], cwd=str(root))
         except Exception:
             continue
         out[path] = (findings_mod._diff_line_texts(diff, "+"),
@@ -1521,6 +1588,9 @@ def _classify_on_another_engine(root, pairs, cfg, engines, calls_file,
 
     status = doctype_mod.LAST_STATUS
     if not status or status[1] not in ("failed", "skipped"):
+        return verdicts
+    if "classifier" in getattr(cfg, "chosen_passes", ()):
+        # #90: no engine takes over from one a person chose.
         return verdicts
     failed_name, failed_note = status[0], doctype_mod.LAST_NOTE
     failed_why = getattr(doctype_mod, "LAST_WHY", None)
@@ -2976,10 +3046,11 @@ def mode_filter(findings, mode):
     ``"hound"`` shows everything (today's behaviour); ``"scout"`` shows
     only material findings: Critical/Major severities, or code findings
     (a missing ``kind`` counts as code) with verdict CONFIRMED and
-    stakes ``money``/``stock``/``data`` or None (unknown stakes is never
+    stakes in ``findings.HARM_STAKES`` or None (unknown stakes is never
     taken as "no stakes"). A group goes with its head: when the head is
     hidden its members are hidden too; when it is shown so are they.
     """
+    from . import findings as findings_mod
     items = list(findings or [])
     if mode != "scout":
         return list(items), []
@@ -3008,7 +3079,7 @@ def mode_filter(findings, mode):
             stakes = None
         if stakes is None:
             return True
-        return stakes in ("money", "stock", "data")
+        return stakes in findings_mod.HARM_STAKES
     head_shown = {}
     for item in items:
         try:
@@ -3041,10 +3112,10 @@ def mode_filter(findings, mode):
 
 def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                         scope_choice_str, scope_note, pre_existing_flag,
-                        dry_run, engines, memory_dir, mr, pr, post,
-                        client, mr_branch, mr_number, pr_number, pr_repo,
+                        dry_run, engines, memory_dir, mr, pr,
+                        post_target, mr_branch, mr_number, pr_number,
                         diff_refs, review_context, report_mode, started,
-                        branch_arg):
+                        branch_arg, rerun_flags):
     """Finish the newest incomplete questions-mode review (``--resume``).
 
     Runs under the review lock through ``run_review``: selects the
@@ -3058,9 +3129,11 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     from . import budget as budget_mod
     from . import canary as canary_mod
     from . import chunking as chunking_mod
+    from . import enginechoice as enginechoice_mod
     from . import findings as findings_mod
     from . import gitutil
     from . import output as output_mod
+    from . import github as github_mod
     from . import resume as resume_mod
     from . import snapshot as snapshot_mod
     from .passes import verify as verify_mod
@@ -3094,9 +3167,12 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     try:
         # The commit, not the name: a merge request's branch may be
         # missing here, and a tag of that name would win (#316).
+        # The base of the source review, not the default one: it decides
+        # which lines a merge of it brought in (#201).
+        base = str(source.get("base_sha") or "")
         scope = scope_mod.resolve(
-            root, None, scope.head_sha, False, {key: source_range_from},
-            key=key)
+            root, base if github_mod._has_commit(root, base) else None,
+            scope.head_sha, False, {key: source_range_from}, key=key)
     except Exception:
         _fail("cannot resume %s: cannot rebuild the scope of the source "
               "review" % source.get("id"), code=2)
@@ -3117,7 +3193,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     diff_text_by_file = {}
     for item in scope.files:
         diff_text_by_file[item.path] = gitutil.run(
-            ["diff", "%s..%s" % (scope.range_from, scope.head_sha),
+              ["diff", "%s..%s" % (scope.start_of(item.path), scope.head_sha),
              "--", item.path],
             cwd=root,
         )
@@ -3134,6 +3210,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     if reason is not None:
         _fail("cannot resume %s: %s" % (source.get("id"), reason),
               code=2)
+    enginechoice_mod.use(root, cfg, source.get("engine_choice"), "questions",
+                         engines)
     ranks = resume_mod.unanswered_ranks(source.get("questions"))
     if dry_run:
         # Report what would resume and write nothing: no review
@@ -3238,6 +3316,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     folded = {"findings": [], "suppressed": [],
               "still_open": [], "carried": []}
     _branch_review_ids = set()
+    _earlier_reviews = {}
     if ranks:
         by_rank = {}
         for item in source.get("questions") or []:
@@ -3276,6 +3355,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                         profile=rules_mod.load_profile(root, cfg))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
+            _strip_agent_files(snap, cfg)
             new_probe_findings, probe_records, probe_chunks = \
                 resume_mod.run_probe_stage(
                     ordered, probe_chunks_in, diff_text_by_file, scope,
@@ -3309,21 +3389,10 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 snapshot_dir=snap)
             kept_new, _dropped = resume_mod.filter_new_findings(
                 new_probe_findings, exclusion, snapshot_dir=snap)
+            _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+            _branch_review_ids = set(_earlier_reviews)
             try:
-                if reviews_dir.is_dir():
-                    for _rp in reviews_dir.glob("*.json"):
-                        try:
-                            _rd = json.loads(
-                                _rp.read_text(encoding="utf-8"))
-                        except (OSError, ValueError):
-                            continue
-                        if (isinstance(_rd, dict)
-                                and _rd.get("branch") == state_key
-                                and _rd.get("id")):
-                            _branch_review_ids.add(_rd.get("id"))
-            except OSError:
-                pass
-            try:
+                findings_mod.attach_ruled_out(kept_new, _earlier_reviews)
                 findings_mod.attach_earlier(
                     root / ".radarhound" / "findings.jsonl",
                     kept_new, snap, _branch_review_ids)
@@ -3375,17 +3444,29 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         [item for item in folded.get("still_open", [])
          if isinstance(item, dict)], saved_ids)
     from .passes import group as group_mod
+    from .passes import variants as variants_mod
+    variants, variant_calls = None, []
     try:
         with snapshot_mod.Snapshot(root, head=scope.head_sha) as _snap2:
+            snapshot_mod.strip_agent_files(_snap2, cfg)
             _grouped, grouping, group_calls = \
                 group_mod.group_findings(
                     new_shown, verify_engine, verify_name, cfg,
                     _snap2, budget, calls_file, review_id,
                     raw_dir=raw_dir)
-    except Exception:
+            # The saved findings lose their group numbers: the new ones
+            # are numbered from one again.
+            variants, variant_calls = variants_mod.find_variants(
+                stripped_saved + new_shown, _earlier_reviews,
+                root / ".radarhound" / "findings.jsonl", verify_engine,
+                verify_name, cfg, _snap2, budget, calls_file, review_id,
+                raw_dir=raw_dir, head_sha=scope.head_sha)
+    except Exception as exc:
+        print("radarhound: finding groups skipped (%s)" % exc,
+              file=sys.stderr)
         _grouped, grouping, group_calls = list(new_shown), {
             "ran": False, "findings": 0, "groups": 0}, []
-    calls.extend(group_calls or [])
+    calls.extend((group_calls or []) + variant_calls)
     try:
         findings_mod.record_groups(
             root / ".radarhound" / "findings.jsonl", new_shown,
@@ -3487,11 +3568,15 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     # findings; saved entries keep last_review = the source id
     # because only new findings went through apply_review above.
     merged["findings"] = list(shown_findings)
+    if variants:
+        merged["variants"] = variants
     merged["mode_hidden"] = list(resume_mod._union_by_fp(
         source.get("mode_hidden"), hidden_findings))
     try:
         merged["lesson_texts"] = output_mod.cited_lessons(
             merged, all_lessons)
+        merged["lesson_facts"] = output_mod.fact_dates(
+            merged["lesson_texts"], all_lessons)
     except Exception:
         pass
     try:
@@ -3507,21 +3592,21 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     _add_classifier_note(_engine_notes)
     if _engine_notes:
         merged["engine_notes"] = list(_engine_notes)
+    merged["command"] = _finish_command(merged, rerun_flags)
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, merged, chunks, scope)
     if resume_mod.should_advance_state(merged):
         _remember_head(state, state_file, state_key, scope)
     posted_url, post_error = None, None
-    if post and pr_number is not None and merged.get("status") \
-            == "reviewed":
-        posted_url, post_error = _post_pr_review(
-            client, pr_repo, pr_number, merged, scope.head_sha,
+    if post_target is not None and merged.get("status") == "reviewed":
+        posted_url, post_error = _post_review(
+            post_target, merged, scope.head_sha,
             quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
         if post_error is not None and _is_partial_payload(merged):
-            _mark_post_pending(root, pr_repo, pr_number, json_path)
-    elif post:
-        _print_post_dry_run(
-            root, cfg, mr_number, diff_refs, merged, chunks, scope)
+            _mark_post_pending(root, post_target, json_path)
+    elif post_target is not None:
+        print("radarhound: the resumed review is still incomplete; nothing "
+              "was posted on %s" % post_target.label, file=sys.stderr)
     _repeat_engine_notes(_engine_notes)
     print(str(md_path))
     return {
@@ -3557,6 +3642,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "context": review_context,
         "doc_verdicts": None,
         "status": merged.get("status"),
+        "command": merged["command"],
         "hunt_failures": list(merged.get("hunt_failures") or []),
         "verify_failures": list(merged.get("verify_failures") or []),
         "hunt_skipped": list(merged.get("hunt_skipped") or []),
@@ -3629,6 +3715,21 @@ def _remember_head(state, state_file, state_key, scope):
     _write_state(state_file, state)
 
 
+def _strip_agent_files(snap, cfg):
+    """Keep the engines from loading the agent config of the reviewed
+    commit (#92). Returns ``{name: files moved}``; ends the review with
+    exit 2, before any engine runs in the snapshot, when that fails."""
+    from . import snapshot as snapshot_mod
+
+    try:
+        return snapshot_mod.strip_agent_files(snap, cfg)
+    except (OSError, ValueError) as exc:
+        print("radarhound: the agent config files of the reviewed commit "
+              "could not be moved out of the engines' way (%s); no engine "
+              "was started on it" % exc, file=sys.stderr)
+        raise SystemExit(2)
+
+
 def _run_review_impl(repo=None, base=None, head=None, full=False,
                      dry_run=False, engines=None, memory_dir=None,
                      mr=None, post=False, client=None, title=None,
@@ -3636,23 +3737,25 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                      no_fetch=False, branch=None, scope_choice=None,
                      pre_existing=None, report_mode=None, again=False,
                      pr=None, sleep_watch=None, force=False,
-                     resume=False):
+                     resume=False, engine_choice=None):
     """Run the review flow. Returns an info dict.
 
     ``engines`` optionally injects ``{name: engine}`` instances (tests);
     names not injected are built from config. ``memory_dir`` is the
     global ``--memory-dir`` (lessons/feedback/learned memory). ``mr``
-    is a GitLab MR number (``--mr``); ``post`` prints the ``--post``
-    dry-run glab calls. ``pr`` is a GitHub pull request number
-    (``--pr``); with ``post`` the review is posted as one PR comment.
+    is a GitLab MR number (``--mr``), ``pr`` a GitHub pull request
+    number (``--pr``); with ``post`` the review is posted there as one
+    comment.
     ``client`` injects a GlabClient or GhClient (tests).
     ``title``/``description_file`` supply local MR context (B4);
     ``context`` directly supplies ``{"title", "description"}``.
+    ``engine_choice`` is ``{pass: engine}`` for this review (``--engine``).
     """
     from . import budget as budget_mod
     from . import canary as canary_mod
     from . import chunking as chunking_mod
     from . import config as config_mod
+    from . import enginechoice as enginechoice_mod
     from . import findings as findings_mod
     from . import gitutil
     from . import output as output_mod
@@ -3664,6 +3767,13 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     from .passes import verify as verify_mod
 
     started = time.monotonic()
+    rerun_flags = dict(
+        memory_dir=memory_dir, pr=pr, mr=mr, base=base, head=head,
+        branch=branch, full=full, again=again, resume=resume,
+        scope=scope_choice if scope_choice != "auto" else None,
+        hunt_mode=hunt_mode, mode=report_mode, pre_existing=pre_existing,
+        title=title, description_file=description_file, post=post,
+        no_fetch=no_fetch, force=force)
     start = Path(repo) if repo is not None else Path.cwd()
     root = project_mod.find_root(start)
     cfg = config_mod.load(root)
@@ -3696,6 +3806,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             file=sys.stderr,
         )
         raise SystemExit(2)
+    _adopt_canary(root, cfg)
     if post and mr is None and pr is None:
         print(
             "radarhound: --post needs --pr (GitHub) or --mr (GitLab)",
@@ -3731,12 +3842,15 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
              "branch": branch,
              "scope": scope_choice if scope_choice != "auto" else None,
              "scope_choice": None, "hunt_mode": hunt_mode,
-             "again": again, "pre_existing": None},
+             "again": again, "pre_existing": None,
+             "engine_choice": engine_choice},
         )
         if again:
             print("radarhound: --resume cannot be used with --again",
                   file=sys.stderr)
             raise SystemExit(2)
+    enginechoice_mod.use(root, cfg, engine_choice, _effective_hunt_mode,
+                         engines)
     _scope_choice_str = scope_choice or "auto"
     _scope_note = None
     _ref_notes = []  # #231/#235: refs swapped for their remote copies
@@ -3748,8 +3862,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     mr_branch = None
     diff_refs = None
     pr_number = None
+    # Where --post writes; stays None without --post and on --dry-run.
+    post_target = None
     _pending_left = 0
-    pr_repo = None
     if pr is not None:
         from . import github as github_mod
 
@@ -3774,9 +3889,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             raise SystemExit(2)
         mr_data = {"title": _pr_title, "description": _pr_body}
         if post and not dry_run:
-            _pending_left = _retry_pending_posts(
-                root, client, pr_repo, pr_number,
-                quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
+            post_target = github_mod.PostTarget(client, pr_repo, pr_number)
     if mr is not None or pr is not None:
         if mr is not None:
             (mr_number, mr_data, diff_refs, base_sha, head_sha,
@@ -3789,6 +3902,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 root, getattr(cfg, "gitlab_project", "") or "", mr_number,
                 base_sha, head_sha, fetch=not (no_fetch or dry_run),
                 target_branch=(mr_data or {}).get("target_branch") or "")
+            if post and not dry_run:
+                post_target = _gitlab_fetch_mod.PostTarget(
+                    client, _gitlab_fetch_mod._project_or_exit(cfg),
+                    mr_number, (mr_data or {}).get("web_url") or "")
+        if post_target is not None:
+            _pending_left = _retry_pending_posts(
+                root, post_target,
+                quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
         _check_head_present(root, head_sha)
         if _scope_choice_str == "mr":
             _mr_full = True
@@ -3815,9 +3936,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 _scope_note = _latest_whole(mr_branch, _candidate, root)
                 _mr_full = True
         else:
-            # The PR comment replaces the earlier one, so a posted review
-            # covers the whole pull request unless --scope latest is asked.
-            _mr_full = full or (pr is not None and post)
+            # The posted comment replaces the earlier one, so a posted
+            # review covers the whole pull or merge request unless --scope
+            # latest is asked.
+            _mr_full = full or post
         scope = _resolve_mr_scope(
             root, base_sha, head_sha, mr_branch, _mr_full, state)
         # A PR's key is not a ref (github:owner/name#N); use the sha.
@@ -3993,20 +4115,16 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 break
         if _dup_match is not None:
             _dup_posted, _dup_post_error = None, None
-            if post and pr_number is not None and _is_partial_payload(
-                    _dup_match):
+            if post_target is not None and _is_partial_payload(_dup_match):
                 # A latest-push review always posts a NEW comment, so
                 # posting a saved one again would add a copy of it.
                 print("radarhound: this review of the latest push was "
                       "saved before; it is not posted again",
                       file=sys.stderr)
-            elif post and pr_number is not None:
-                _dup_posted, _dup_post_error = _post_pr_review(
-                    client, pr_repo, pr_number, _dup_match, scope.head_sha,
+            elif post_target is not None:
+                _dup_posted, _dup_post_error = _post_review(
+                    post_target, _dup_match, scope.head_sha,
                     quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
-            elif post:
-                print("radarhound: --post ignored: nothing new to post",
-                      file=sys.stderr)
             try:
                 if (_scope_choice_str != "commit"
                         and state.get(_dup_state_key) != scope.head_sha):
@@ -4101,11 +4219,11 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             scope_choice_str=_scope_choice_str, scope_note=_scope_note,
             pre_existing_flag=pre_existing, dry_run=dry_run,
             engines=engines, memory_dir=memory_dir, mr=mr, pr=pr,
-            post=post, client=client, mr_branch=mr_branch,
-            mr_number=mr_number, pr_number=pr_number, pr_repo=pr_repo,
+            post_target=post_target, mr_branch=mr_branch,
+            mr_number=mr_number, pr_number=pr_number,
             diff_refs=diff_refs, review_context=review_context,
             report_mode=_effective_report_mode,
-            started=started, branch_arg=branch)
+            started=started, branch_arg=branch, rerun_flags=rerun_flags)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     base_id = "%s-%s" % (stamp, scope.head_sha[:7])
@@ -4118,7 +4236,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     calls_file_early = root / ".radarhound" / "calls.jsonl"
     # The classifier engine is resolved once, on first use, so a fallback
     # gets one engine note however many classifier calls follow.
-    _early_engine_notes = []
+    _early_engine_notes = enginechoice_mod.notes(engine_choice)
     _classifier_memo = []
 
     def _classifier():
@@ -4148,7 +4266,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     diff_text_by_file = {}
     for item in scope.files:
         text = gitutil.run(
-            ["diff", "%s..%s" % (scope.range_from, scope.head_sha), "--", item.path],
+            ["diff", "%s..%s" % (scope.start_of(item.path), scope.head_sha),
+             "--", item.path],
             cwd=root,
         )
         diff_text_by_file[item.path] = text
@@ -4259,17 +4378,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         print(decision.reason)
         print(str(md_path))
         _skip_posted, _skip_post_error = None, None
-        if post and pr_number is not None:
+        if post_target is not None:
             # A skipped review of the whole pull request still answers on
             # it, so the author is not left waiting for a comment that
             # never comes. A skipped look at only the latest push posts
-            # nothing (see _post_pr_review).
-            _skip_posted, _skip_post_error = _post_pr_review(
-                client, pr_repo, pr_number, payload, scope.head_sha,
+            # nothing (see _post_review).
+            _skip_posted, _skip_post_error = _post_review(
+                post_target, payload, scope.head_sha,
                 quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
-        elif post:
-            print("radarhound: --post ignored: nothing was reviewed",
-                  file=sys.stderr)
         return {
             "pr": pr_number,
             "posted_url": _skip_posted,
@@ -4369,6 +4485,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             rules_errors = list(getattr(rules_obj, "errors", []) or [])
         except Exception:
             rules_errors = []
+        agent_files = _strip_agent_files(snap, cfg)
         if _effective_hunt_mode == "questions":
             from .passes import questions as questions_mod
 
@@ -4411,23 +4528,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 "cited lines were not mapped from the diff to the file "
                 "(%s)" % type(exc).__name__)
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
+        _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+        _branch_review_ids = set(_earlier_reviews)
         try:
-            _reviews_scan = root / ".radarhound" / "reviews"
-            _branch_review_ids = set()
-            if _reviews_scan.is_dir():
-                for _rp in _reviews_scan.glob("*.json"):
-                    try:
-                        _rd = json.loads(
-                            _rp.read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        continue
-                    if (isinstance(_rd, dict)
-                            and _rd.get("branch") == state_key
-                            and _rd.get("id")):
-                        _branch_review_ids.add(_rd.get("id"))
-        except OSError:
-            _branch_review_ids = set()
-        try:
+            findings_mod.attach_ruled_out(deduped_findings, _earlier_reviews)
             findings_mod.attach_earlier(
                 root / ".radarhound" / "findings.jsonl",
                 deduped_findings, snap, _branch_review_ids)
@@ -4544,6 +4648,24 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             for _item in folded["findings"]:
                 if isinstance(_item, dict):
                     _item["verdict_alone"] = True
+        from .passes import variants as variants_mod
+
+        variants, variant_calls = variants_mod.find_variants(
+            folded["findings"], _earlier_reviews,
+            root / ".radarhound" / "findings.jsonl", verify_engine,
+            verify_name, cfg, snap, budget, calls_file, review_id,
+            raw_dir=raw_dir, head_sha=scope.head_sha)
+        calls.extend(variant_calls)
+        # Findings of earlier reviews in files this range changed (#268).
+        # Their calls are no verify calls: an answer that does not come
+        # leaves them open and the review complete. Last, so that the
+        # new findings get the budget first.
+        folded["carried"], folded["carried_gone"], _recheck_calls = (
+            verify_mod.recheck_carried(
+                folded["carried"], verify_engine, verify_name, cfg, snap,
+                budget, calls_file, review_id, context=review_context,
+                raw_dir=raw_dir, base_sha=scope.base_sha))
+        calls.extend(_recheck_calls)
         if _pre_existing_on:
             append_pre_existing_md(
                 root, review_id, _pre_range, folded["findings"], snap)
@@ -4624,6 +4746,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         scope_choice=_scope_choice_str, scope_note=_scope_note,
         time_by_pass=_time_rows,
         carried=folded.get("carried"),
+        carried_gone=folded.get("carried_gone"),
         tracked=folded.get("tracked"),
         pre_existing=("on" if _pre_existing_on else "off"),
         pre_existing_config=getattr(cfg, "pre_existing", "mr"),
@@ -4636,13 +4759,20 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         mode_hidden=hidden_findings,
         **_budget_payload_kwargs(cfg),
     )
+    if variants:
+        payload["variants"] = variants
+    payload["command"] = _finish_command(payload, rerun_flags)
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total
+    if agent_files:
+        payload["agent_files"] = agent_files
     # What a bare "L29" in a verdict or finding is (#226).
     _lesson_texts = output_mod.cited_lessons(payload, all_lessons)
     if _lesson_texts:
         payload["lesson_texts"] = _lesson_texts
+        payload["lesson_facts"] = output_mod.fact_dates(
+            _lesson_texts, all_lessons)
     if _effective_hunt_mode == "questions":
         # The engines whose ask calls succeeded, from the call log: a
         # failed ask call is retried on the next hunt engine, so the
@@ -4684,6 +4814,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     _add_classifier_note(_engine_notes)
     if _engine_notes:
         payload["engine_notes"] = list(_engine_notes)
+    if engine_choice:
+        payload["engine_choice"] = dict(engine_choice)  # for --resume
     _slept_s = 0.0
     if sleep_watch is not None:
         try:
@@ -4700,6 +4832,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
               % _sleepwatch_mod.minutes_text(_slept_s), file=sys.stderr)
     json_path, md_path = output_mod.write_review(
         reviews_dir, review_id, payload, chunks, scope)
+    # Only once the report that says so is saved (#268).
+    findings_mod.settle_carried(
+        root / ".radarhound" / "findings.jsonl", review_id,
+        folded["carried_gone"])
 
     if (_scope_choice_str != "commit"
             and str(status) == "reviewed"):
@@ -4707,23 +4843,21 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
 
     posted_url = None
     post_error = None
-    if (post and pr_number is not None and _pending_left
+    if (post_target is not None and _pending_left
             and _is_partial_payload(payload)):
         # An older latest-push review is still not posted: this one waits
         # behind it, so the comments keep their order (#27).
-        print("radarhound: an earlier review of this pull request is still "
-              "not posted; this one is held behind it", file=sys.stderr)
+        print("radarhound: an earlier review of %s is still not posted; "
+              "this one is held behind it" % post_target.label,
+              file=sys.stderr)
         post_error = "an earlier review is still not posted"
-        _mark_post_pending(root, pr_repo, pr_number, json_path)
-    elif post and pr_number is not None:
-        posted_url, post_error = _post_pr_review(
-            client, pr_repo, pr_number, payload, scope.head_sha,
+        _mark_post_pending(root, post_target, json_path)
+    elif post_target is not None:
+        posted_url, post_error = _post_review(
+            post_target, payload, scope.head_sha,
             quiet=bool(getattr(cfg, "post_quiet_reviews", True)))
         if post_error is not None and _is_partial_payload(payload):
-            _mark_post_pending(root, pr_repo, pr_number, json_path)
-    elif post:
-        _print_post_dry_run(
-            root, cfg, mr_number, diff_refs, payload, chunks, scope)
+            _mark_post_pending(root, post_target, json_path)
     def _call_failed(record):
         if isinstance(record, dict) and "failed" in record:
             return bool(record.get("failed"))
@@ -4782,6 +4916,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         "doc_verdicts": doc_verdicts,
         "doc_missing_refs": doc_missing_refs,
         "status": status,
+        "command": payload["command"],
         "hunt_failures": hunt_failures,
         "verify_failures": verify_failures,
         "hunt_skipped": hunt_skipped,
@@ -4837,7 +4972,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                context=None, hunt_mode=None, no_fetch=False,
                branch=None, scope_choice=None, pre_existing=None,
                report_mode=None, again=False, pr=None, force=False,
-               resume=False, wait_lock=False):
+               resume=False, wait_lock=False, engine_choice=None):
     """Run the review flow, one at a time per repo (B33).
 
     Takes ``.radarhound/review.lock`` unless ``dry_run`` is set;
@@ -4855,7 +4990,8 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             context=context, hunt_mode=hunt_mode, no_fetch=no_fetch,
             branch=branch, scope_choice=scope_choice,
             pre_existing=pre_existing, report_mode=report_mode,
-            again=again, pr=pr, force=force, resume=resume)
+            again=again, pr=pr, force=force, resume=resume,
+            engine_choice=engine_choice)
     _sweep_old_temp_folders()
     from . import config as config_mod
     from . import project as project_mod
@@ -4960,7 +5096,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                     branch=branch, scope_choice=scope_choice,
                     pre_existing=pre_existing, report_mode=report_mode,
                     again=again, pr=pr, force=force, resume=resume,
-                    wait_lock=True)
+                    wait_lock=True, engine_choice=engine_choice)
             data2, readable2 = _read_review_lock_info(lock_path)
             if readable2:
                 _pid2 = (data2 or {}).get("pid", "?")
@@ -4995,7 +5131,7 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                 branch=branch, scope_choice=scope_choice,
                 pre_existing=pre_existing, report_mode=report_mode,
                 again=again, pr=pr, sleep_watch=_sleep_watch, force=force,
-                resume=resume)
+                resume=resume, engine_choice=engine_choice)
     finally:
         running_mod.unregister(running_path)
         try:
@@ -5007,85 +5143,6 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
             pass
         except OSError:
             pass
-
-
-def _finding_md_block(finding):
-    """Render one finding as the md block used for ``--post`` bodies."""
-    lines = []
-    from . import output as _out
-    # The same notes and location wording as the report (#171 review).
-    lines.append("### %s: %s%s" % (
-        finding.get("severity", ""), finding.get("title", ""),
-        "" if _out._is_code_finding(finding) else _out._label_notes(finding)))
-    lines.append("")
-    if finding.get("file"):
-        lines.append("%s:%s-%s%s" % (
-            finding.get("file", ""),
-            finding.get("line_start", ""),
-            finding.get("line_end", ""),
-            _out.line_mark(finding),
-        ))
-    else:
-        lines.append("(no file location)")
-    lines.append("")
-    lines.append(str(finding.get("body", "")))
-    from . import output as output_mod
-
-    bad_cites = output_mod.bad_cites_line(finding)
-    if bad_cites:
-        lines.append("")
-        lines.append(bad_cites)
-    moved = output_mod.relocated_cites_line(finding)
-    if moved:
-        lines.append("")
-        lines.append(moved)
-    unread = output_mod.source_unread_line(finding)
-    if unread:
-        lines.append("")
-        lines.append(unread)
-    return "\n".join(lines)
-
-
-def _print_post_dry_run(root, cfg, mr_number, diff_refs, payload,
-                        chunks, scope):
-    """Print the ``--post`` dry-run ``glab api`` calls (no POST)."""
-    from . import gitlab as gitlab_mod
-
-    project = gitlab_mod._project_or_exit(cfg)
-    encoded = gitlab_mod.encode_project(project)
-    refs = diff_refs or {}
-    base_sha = refs.get("base_sha", "")
-    start_sha = refs.get("start_sha", "")
-    head_sha = refs.get("head_sha", "")
-    counts = "findings %d, files %d, depth %s" % (
-        len(payload.get("findings") or []),
-        len(payload.get("files") or []),
-        (payload.get("decision") or {}).get("depth", ""),
-    )
-    header = "Radarhound review %s range %s (%s)" % (
-        payload.get("id", ""), payload.get("range", ""), counts)
-    notes_argv = [
-        "glab", "api", "-X", "POST",
-        "projects/%s/merge_requests/%d/notes" % (encoded, mr_number),
-        "-f", "body=%s" % header,
-    ]
-    print("DRY-RUN: %r" % (notes_argv,))
-    for finding in payload.get("findings") or []:
-        body = _finding_md_block(finding) + "\n\n<!-- radarhound fp=%s -->" % (
-            finding.get("fp", ""))
-        argv = [
-            "glab", "api", "-X", "POST",
-            "projects/%s/merge_requests/%d/discussions" % (
-                encoded, mr_number),
-            "-f", "body=%s" % body,
-            "-f", "position[position_type]=text",
-            "-f", "position[base_sha]=%s" % base_sha,
-            "-f", "position[start_sha]=%s" % start_sha,
-            "-f", "position[head_sha]=%s" % head_sha,
-            "-f", "position[new_path]=%s" % finding.get("file", ""),
-            "-f", "position[new_line]=%s" % finding.get("line_start", ""),
-        ]
-        print("DRY-RUN: %r" % (argv,))
 
 
 def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
@@ -5115,38 +5172,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
 
     started = _time.monotonic()
     root = Path(repo) if repo is not None else Path.cwd()
-    diff_range = "%s..%s" % (base_sha, head_sha)
-    numstat_raw = gitutil.run(
-        ["diff", "-z", "--numstat", "-M", diff_range], cwd=str(root))
-    status_raw = gitutil.run(
-        ["diff", "-z", "--name-status", "-M", diff_range], cwd=str(root))
-    numbers = scope_mod._parse_numstat(numstat_raw)
-    statuses = scope_mod._parse_name_status(status_raw)
-    files = []
-    for new_path, (added, deleted, old) in numbers.items():
-        status, old_from_status = statuses.get(new_path, ("M", None))
-        old_path = old if old is not None else old_from_status
-        files.append(
-            scope_mod.ChangedFile(
-                path=new_path,
-                added=added,
-                deleted=deleted,
-                status=status,
-                old_path=old_path,
-            )
-        )
-    for new_path, (status, old_path) in statuses.items():
-        if new_path not in numbers:
-            files.append(
-                scope_mod.ChangedFile(
-                    path=new_path,
-                    added=0,
-                    deleted=0,
-                    status=status,
-                    old_path=old_path,
-                )
-            )
-    files.sort(key=lambda item: item.path)
+    files = scope_mod.changed_files(root, base_sha, head_sha)
     scope = scope_mod.Scope(
         base_sha=base_sha,
         head_sha=head_sha,
@@ -5283,6 +5309,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             rules_errors = list(getattr(rules_obj, "errors", []) or [])
         except Exception:
             rules_errors = []
+        _strip_agent_files(snap, cfg)
         if _effective_hunt_mode == "questions":
             from .passes import questions as questions_mod
 

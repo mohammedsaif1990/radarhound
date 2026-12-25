@@ -212,12 +212,34 @@ def _discover_overrides(scan_result, suggestions, defaults):
     return overrides, from_profile_keys
 
 
+def exclude_file(root):
+    """The ``info/exclude`` file of this clone; None when git fails."""
+    try:
+        git_dir = gitutil.run(["rev-parse", "--git-common-dir"],
+                              cwd=root).strip()
+    except gitutil.GitError:
+        return None
+    return Path(root) / git_dir / "info" / "exclude"
+
+
+def _excluded_by_setup(root):
+    """True when the exclude file has the line that ``rh setup`` writes."""
+    path = exclude_file(root)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path else []
+    except (OSError, UnicodeError):
+        return False
+    return ".radarhound/" in lines
+
+
 def init(cwd=None, no_engine=False, refresh=False):
     """Create ``.radarhound/`` in the enclosing git repo. Exit code 0.
 
     Existing files are never overwritten: re-running ``rh init`` keeps
     edited files intact and says so. Discovers the project (stack,
     rules, docs, specs, host) and asks one engine call for a profile.
+    ``.gitignore`` stays as it is after ``rh setup``, which keeps the
+    folder out of git in the exclude file of the clone.
     """
     import json as _json
 
@@ -567,6 +589,8 @@ def init(cwd=None, no_engine=False, refresh=False):
         existing = []
     have = set(line.strip() for line in existing)
     missing = [line for line in needed if line not in have]
+    if missing and _excluded_by_setup(root):
+        missing = []
     if missing:
         with open(gitignore, "a", encoding="utf-8") as handle:
             if existing and not gitignore.read_text(encoding="utf-8").endswith("\n"):

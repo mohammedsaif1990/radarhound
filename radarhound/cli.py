@@ -101,9 +101,9 @@ def build_parser():
     review.add_argument("--mr", default=None, metavar="N",
                         help="review GitLab MR N (needs glab)")
     review.add_argument("--post", action="store_true",
-                        help="with --pr: post the review as one comment on the pull request "
-                             "(a later --post edits it; with --scope latest it adds a comment "
-                             "for the new commits instead); with --mr: print the glab calls only")
+                        help="with --pr or --mr: post the review as one comment on the pull "
+                             "or merge request (a later --post edits it; with --scope latest it "
+                             "adds a comment for the new commits instead)")
     review.add_argument("--title", default=None,
                         help="MR title for local reviews (before an MR exists)")
     review.add_argument("--description-file", default=None,
@@ -115,6 +115,11 @@ def build_parser():
     review.add_argument("--mode", default=None, dest="report_mode",
                         choices=("hound", "scout"),
                         help="report mode for this run (default: config)")
+    review.add_argument("--engine", action="append", default=None,
+                        dest="engine_choice", metavar="PASS=ENGINE",
+                        help="run one pass (hunt, verify, ask, triage or "
+                             "classifier) on another engine, for this review "
+                             "only; may be given once per pass")
     review.add_argument("--again", action="store_true",
                         help="review the range even if it was already reviewed")
     review.add_argument("--resume", action="store_true",
@@ -122,6 +127,15 @@ def build_parser():
     review.add_argument("--wait", action="store_true", help="when another review is running in this repo, wait for it to end instead of exiting 3")
     review.add_argument("--force", action="store_true",
                         help="review a scope of more files than max_scope_files")
+    review.add_argument("--fail-on", default=None, dest="fail_on",
+                        choices=("critical", "major", "minor"),
+                        help="exit 6 when the review has a finding of this severity or "
+                             "higher, so a pull request check can block a merge (not for "
+                             "pre-existing or declined ones)")
+    sub.add_parser(
+        "ci", usage="rh ci [options of rh review]",
+        help="in a GitHub Actions job: review the pull request that started "
+             "it and post the review")
     running = sub.add_parser(
         "running",
         help="list radarhound reviews and distillations running on this "
@@ -146,7 +160,8 @@ def build_parser():
     follow.add_argument("--interval", default=120, type=float,
                         help="seconds between fetches (default 120)")
     follow.add_argument("--hours", default=8.0, type=float,
-                        help="how long to follow, in hours (default 8.0)")
+                        help="how long to follow, in hours, checked "
+                        "between reviews (default 8.0)")
     follow.add_argument("--once", action="store_true",
                         help="fetch and review once, then stop")
     follow.add_argument("--mode", default=None, dest="report_mode",
@@ -172,6 +187,13 @@ def build_parser():
     lessons_retire.add_argument(
         "--reason", default=None, required=True,
         help="why this lesson is retired",
+    )
+    lessons_replace = lessons_sub.add_parser(
+        "replace", help="retire one lesson and add its new text")
+    lessons_replace.add_argument("id", help="lesson id, e.g. L7")
+    lessons_replace.add_argument(
+        "--text", default=None, required=True,
+        help="what holds now (1-300 chars); kind and scope stay",
     )
     lessons_add = lessons_sub.add_parser("add", help="add one lesson")
     lessons_add.add_argument(
@@ -224,6 +246,10 @@ def build_parser():
     learn.add_argument("--from-gitlab", default=None, metavar="MR",
                        dest="from_gitlab", type=int,
                        help="learn from one GitLab MR")
+    learn.add_argument("--from-github", default=None, metavar="PR",
+                       dest="from_github", type=int,
+                       help="learn from one GitHub pull request: the findings "
+                       "of review_bot_users and the replies")
 
     evaluation = sub.add_parser("eval", help="evaluate on an answer key")
     evaluation.add_argument("key", help="path to key json")
@@ -249,6 +275,20 @@ def build_parser():
     evaluation.add_argument("--hunt-mode", default=None, dest="hunt_mode",
                             choices=("sweep", "questions"),
                             help="hunt mode for this run (default: config)")
+    evaluation.add_argument("--engine", action="append", default=None,
+                            dest="engine_choice", metavar="PASS=ENGINE",
+                            help="run one pass on another engine, for this "
+                                 "run only, as in rh review; the matcher "
+                                 "keeps the verify engine of the config")
+
+    compare = sub.add_parser(
+        "compare", help="check the findings of a stored review again with "
+                        "other verify engines, side by side")
+    compare.add_argument("review", nargs="?", default=None,
+                         help="review id (default: the newest review with "
+                              "findings)")
+    compare.add_argument("--verify", required=True, metavar="ENGINE,...",
+                         help="the engines, for example claude,codex")
 
     stats = sub.add_parser("stats", help="report reviews/findings/time/money")
     stats.add_argument("--trend", action="store_true",
@@ -269,18 +309,25 @@ def build_parser():
     config_set.add_argument("key", help="config key")
     config_set.add_argument("value", help="new value")
 
-    slash = sub.add_parser("slash", help="manage Claude Code slash commands")
+    slash = sub.add_parser(
+        "slash", help="manage the commands for Claude Code, Codex and OpenCode")
     slash_sub = slash.add_subparsers(dest="slash_cmd", required=True)
     slash_install = slash_sub.add_parser(
         "install", help="install slash command files")
+    slash_install.add_argument(
+        "--agent", choices=["claude-code", "codex", "opencode"],
+        default="claude-code",
+        help="the coding agent to write them for (default claude-code)")
     slash_place = slash_install.add_mutually_exclusive_group()
     slash_place.add_argument("--dir", default=None,
                              help="directory for command files (default: "
-                                  "this repository's .claude/commands)")
+                                  "this repository's .claude/commands, "
+                                  ".agents/skills for codex, "
+                                  ".opencode/commands for opencode)")
     slash_place.add_argument("--user", action="store_true",
                              help="install in ~/.claude/commands for every "
                                   "project: each command runs in the repo "
-                                  "it is typed in")
+                                  "it is typed in (claude-code only)")
     slash_install.add_argument("--prefix", default="rh",
                                help="filename prefix (default rh)")
 
@@ -418,7 +465,8 @@ def main(argv=None):
                   file=sys.stderr)
         else:
             print("radarhound: permission denied for %s; check that you "
-                  "may read, write or run it" % (shown,), file=sys.stderr)
+                  "may read, write or run it%s"
+                  % (shown, fsutil.held_hint()), file=sys.stderr)
         return 1
     except (ImportError, FileNotFoundError) as exc:
         package = str(_Path(__file__).resolve().parent)
@@ -435,7 +483,14 @@ def main(argv=None):
 
 
 def _main(argv):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args, rest = parser.parse_known_args(argv)
+    if args.cmd == "ci":
+        from .ci import run as run_ci
+
+        return run_ci(rest)
+    if rest:
+        parser.error("unrecognized arguments: %s" % " ".join(rest))
     memory_dir = getattr(args, "memory_dir", None)
     if memory_dir == ".radarhound/memory":
         pass
@@ -456,7 +511,7 @@ def _main(argv):
             refresh=getattr(args, "refresh", False),
         )
     if args.cmd == "review":
-        from . import gitutil
+        from . import enginechoice, gitutil
         from .review import run_review
 
         try:
@@ -489,6 +544,8 @@ def _main(argv):
                 force=getattr(args, "force", False),
                 resume=getattr(args, "resume", False),
                 wait_lock=getattr(args, "wait", False),
+                engine_choice=enginechoice.parse(
+                    getattr(args, "engine_choice", None)),
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)
@@ -509,6 +566,12 @@ def _main(argv):
                 _json_exists = False
             if _json_exists:
                 _maybe_refresh_page(_review_root_from_info(info))
+        _gate = 0
+        if (args.fail_on and isinstance(info, dict)
+                and info.get("json")):
+            from . import gate as gate_mod
+
+            _gate = gate_mod.exit_code(info["json"], args.fail_on)
         if isinstance(info, dict) and (
                 str(info.get("status", "")) == "incomplete"
                 or int(info.get("failed_calls", 0) or 0) > 0):
@@ -517,14 +580,25 @@ def _main(argv):
                     from . import output as output_mod
 
                     _warning = output_mod.incomplete_warning(info)
+                    _rerun = output_mod.rerun_line(info)
                 except Exception:
-                    _warning = None
+                    _warning = _rerun = None
                 if _warning:
                     print(_warning, file=sys.stderr)
-            return 1
+                if _rerun:
+                    print(_rerun, file=sys.stderr)
+            elif not _gate:
+                _steps = sorted({
+                    str(call.get("stage") or call.get("pass") or "other")
+                    for call in info.get("calls") or []
+                    if isinstance(call, dict) and call.get("failed")})
+                print("radarhound: the review is complete, but the exit code "
+                      "is 1 because of failed calls (%s)"
+                      % (", ".join(_steps) or "other"), file=sys.stderr)
+            return _gate or 1
         if isinstance(info, dict) and info.get("post_error"):
-            return 1
-        return 0
+            return _gate or 1
+        return _gate
     if args.cmd == "follow":
         from .follow import run_follow
 
@@ -563,6 +637,8 @@ def _main(argv):
         return _main_learn(args, memory_dir)
     if args.cmd == "eval":
         return _main_eval(args, memory_dir)
+    if args.cmd == "compare":
+        return _main_compare(args)
     if args.cmd == "stats":
         return _main_stats(args, memory_dir)
     if args.cmd == "config":
@@ -659,6 +735,22 @@ def _main_lessons(args, memory_dir=None):
         lesson["retired"] = reason
         lessons_mod.save_and_regenerate(root, lessons, memory_dir)
         print("retired %s" % args.id)
+        return 0
+    if args.lessons_cmd == "replace":
+        lesson = lessons_mod.get_lesson(lessons, args.id)
+        if lesson is None or lesson.get("retired"):
+            print("radarhound: %s lesson: %s" % (
+                "retired" if lesson else "unknown", args.id),
+                file=sys.stderr)
+            return 2
+        try:
+            record = lessons_mod.add_lesson(
+                root, lesson.get("kind"), lesson.get("scope"), args.text,
+                memory_dir=memory_dir, replaces=args.id)
+        except ValueError as exc:
+            print("radarhound: %s" % exc, file=sys.stderr)
+            return 2
+        print("replaced %s by %s" % (args.id, record["id"]))
         return 0
     if args.lessons_cmd == "add":
         try:
@@ -826,10 +918,12 @@ def _main_learn(args, memory_dir=None):
         actions.append("import")
     if args.from_gitlab is not None:
         actions.append("gitlab")
+    if args.from_github is not None:
+        actions.append("github")
     if not actions:
         print(
-            "radarhound: learn needs --distill, "
-            "--import-history FILE or --from-gitlab MR",
+            "radarhound: learn needs --distill, --import-history FILE, "
+            "--from-gitlab MR or --from-github PR",
             file=sys.stderr,
         )
         return 2
@@ -849,15 +943,22 @@ def _main_learn(args, memory_dir=None):
         if isinstance(summary, dict):
             if int(summary.get("distill_failed", 0) or 0) > 0:
                 failed = True
-    if args.from_gitlab is not None:
-        from . import gitlab as gitlab_mod
+    from . import github as github_mod
+    from . import gitlab as gitlab_mod
 
+    for number, learn_from in (
+            (args.from_gitlab, gitlab_mod.learn_from_gitlab),
+            (args.from_github, github_mod.learn_from_github)):
+        if number is None:
+            continue
         try:
-            summary = gitlab_mod.learn_from_gitlab(
-                root, args.from_gitlab, cfg, memory_dir=memory_dir)
+            summary = learn_from(root, number, cfg, memory_dir=memory_dir)
         except SystemExit as exc:
             code = exc.code if isinstance(exc.code, int) else 2
             return code
+        except (gitlab_mod.GlabError, github_mod.GhError) as exc:
+            print("radarhound: %s" % exc, file=sys.stderr)
+            return 2
         if isinstance(summary, dict):
             if int(summary.get("distill_failed", 0) or 0) > 0:
                 failed = True
@@ -882,6 +983,7 @@ def _main_learn(args, memory_dir=None):
 
 def _main_eval(args, memory_dir=None):
     from . import config as config_mod
+    from . import enginechoice
     from . import eval as eval_mod
 
     root = _repo_root()
@@ -896,11 +998,26 @@ def _main_eval(args, memory_dir=None):
             context_file=getattr(args, "context", None),
             parallel_mrs=getattr(args, "parallel_mrs", 1),
             hunt_mode=getattr(args, "hunt_mode", None),
+            engine_choice=enginechoice.parse(
+                getattr(args, "engine_choice", None)),
         )
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 2
         return code
     return 0
+
+
+def _main_compare(args):
+    from . import compare as compare_mod
+    from . import config as config_mod
+
+    root = _repo_root()
+    names = [name.strip() for name in args.verify.split(",") if name.strip()]
+    try:
+        return compare_mod.run(root, config_mod.load(root), names,
+                               review_id=args.review)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
 
 
 def _main_stats(args, memory_dir=None):
@@ -1041,8 +1158,10 @@ def _warn_engine_without_canary(root, key, value):
     try:
         from . import config as config_mod
 
-        entries = canary_mod.read_canary(root)
         cfg = config_mod.load(root)
+        # As a review does: another worktree may have the result (#329).
+        canary_mod.adopt_from_worktrees(root, cfg, names)
+        entries = canary_mod.read_canary(root)
     except (Exception, SystemExit):
         return
     for name in names:
@@ -1132,21 +1251,39 @@ def _print_covered(item, verb, summary):
 
 
 def _main_slash(args):
+    import re
     from pathlib import Path
 
     from . import slash as slash_mod
+    from . import slashagents
 
     root = _config_root()
     if getattr(args, "slash_cmd", None) == "install":
         try:
             user = bool(getattr(args, "user", False))
             given = getattr(args, "dir", None)
+            prefix = getattr(args, "prefix", "rh") or "rh"
+            if not re.fullmatch(r"\w[\w.-]*", prefix):
+                print("radarhound: --prefix takes letters, digits, '.', '_' "
+                      "and '-'", file=sys.stderr)
+                return 2
+            agent = getattr(args, "agent", "claude-code")
+            folder = Path(root) / slashagents.DIRS.get(agent,
+                                                       ".claude/commands")
             if given is not None and not str(given).strip():
                 print("radarhound: --dir needs a folder; leave it out to "
-                      "install into %s"
-                      % (Path(root) / ".claude" / "commands"),
-                      file=sys.stderr)
+                      "install into %s" % folder, file=sys.stderr)
                 return 2
+            if agent in slashagents.DIRS:
+                if user:
+                    print("radarhound: --user is for Claude Code; for "
+                          "another agent name its folder with --dir",
+                          file=sys.stderr)
+                    return 2
+                slashagents.install(
+                    root, folder if given is None else Path(given), agent,
+                    prefix=prefix)
+                return 0
             if user:
                 out_dir = slash_mod.user_commands_dir()
             elif given is not None:
@@ -1154,10 +1291,10 @@ def _main_slash(args):
             else:
                 # #136: no flag means this repository's own commands
                 # folder, where setup and a refresh write them too.
-                out_dir = Path(root) / ".claude" / "commands"
+                out_dir = folder
             slash_mod.install(
                 root, out_dir,
-                prefix=getattr(args, "prefix", "rh") or "rh",
+                prefix=prefix,
                 user=True if user else None,
             )
         except SystemExit as exc:

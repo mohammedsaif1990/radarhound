@@ -84,11 +84,14 @@ def raised_reason(exc):
         return "could not run"
 
 
+# Checked against what claude, codex and opencode print offline (#328).
+# Codex names no cause, only "error sending request for url (...)".
 _NETWORK_MARKERS = (
     "enotfound", "eai_again", "getaddrinfo", "econnrefused",
     "econnreset", "etimedout", "name or service not known",
     "temporary failure in name resolution", "could not resolve host",
     "network is unreachable", "unable to connect", "connection error",
+    "error sending request",
 )
 
 # How an answer that is an engine's own error starts (#316): "API Error:
@@ -106,6 +109,15 @@ _ERROR_ANSWER = re.compile(
     r"|request to \S+ failed\b|(?:curl: \(\d+\) )?could not resolve host\b"
     r"|connection error\W*$|(?:getaddrinfo|connect)\s+e[a-z_]+\b)"
     r"|\{.*\"error\"", re.IGNORECASE)
+
+
+#: The exit code Windows gives a process that found no memory. A start that
+#: the system refuses for the same reason gets it on every platform (#21).
+NO_MEMORY_RC = 0xC0000017
+#: Windows ends a process that cannot start with one of these: no memory,
+#: the commit limit, a library that failed to load (seen when memory is out).
+_NO_START_CODES = (NO_MEMORY_RC, 0xC000012D, 0xC0000142)
+NO_START = "cannot start: out of memory"
 
 
 def _network_failure(line, answer=""):
@@ -127,9 +139,27 @@ def _network_failure(line, answer=""):
         return False
 
 
+def _error_line(tail):
+    """The line of ``tail`` that names the error: the last one with a
+    word in it, or the last message of an error object that an engine
+    prints over several lines (#427)."""
+    lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    if lines and not re.search(r"\w", lines[-1]):
+        # Only in the object that ends the output: it starts at the last
+        # line that is not indented and ends with an opening bracket.
+        last_object = re.split(r"(?m)^(?=\S).*[{]\s*$", tail)[-1]
+        messages = re.findall(r'"message"\s*:\s*"((?:[^"\\]|\\.)+)"',
+                              last_object)
+        if messages:
+            return messages[-1]
+        lines = [line for line in lines if re.search(r"\w", line)]
+    return lines[-1] if lines else ""
+
+
 def failure_reason(result, rc=None, answer=None):
     """One short line on why an engine call failed, or None when it did
-    not: "timed out", "exit 2: <last stderr line>" or "empty answer".
+    not: "timed out", "exit 2: <last stderr line>", "empty answer" or
+    :data:`NO_START`.
 
     ``result`` is the :class:`EngineResult` (or None when the call
     raised); ``rc`` and ``answer`` override its fields. Never raises.
@@ -140,11 +170,7 @@ def failure_reason(result, rc=None, answer=None):
         if answer is None:
             answer = getattr(result, "text", "") or ""
         tail = str(getattr(result, "stderr_tail", "") or "")
-        last = ""
-        for line in reversed(tail.splitlines()):
-            if line.strip():
-                last = _scrub(line.strip())[:200]
-                break
+        last = _scrub(_error_line(tail))[:200]
         try:
             code = int(rc)
         except (TypeError, ValueError):
@@ -153,6 +179,8 @@ def failure_reason(result, rc=None, answer=None):
             reason = "timed out"
         elif code is None:
             reason = "no exit code"
+        elif code & 0xFFFFFFFF in _NO_START_CODES:
+            reason = NO_START
         elif code != 0:
             reason = "exit %d" % code
         elif not str(answer).strip():

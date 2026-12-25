@@ -279,6 +279,46 @@ class EvalRunTest(unittest.TestCase):
         self.assertTrue((eval_dir / "316-r2.json").is_file())
         self.assertTrue((eval_dir / "extras.md").is_file())
 
+    def _canary(self, *names):
+        path = self.repo / ".radarhound" / "canary.json"
+        entry = json.loads(path.read_text(encoding="utf-8"))["fake"]
+        path.write_text(json.dumps({name: entry for name in names}),
+                        encoding="utf-8")
+
+    def test_another_verify_engine_is_scored_by_the_same_matcher(self):
+        self._canary("fake", "other")
+        key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
+        matcher = json.dumps({"key": 0, "rh": 0, "match": "same"})
+        engines = {name: _hunt_verify_engine(_hunt_one(), matcher)
+                   for name in ("fake", "other")}
+        out = io.StringIO()
+        with redirect_stdout(out):
+            _run_id, recalls = eval_mod.run_eval(
+                self.repo, str(key_path), no_memory=True, repeat=1,
+                engines=engines, hunt_mode="sweep",
+                engine_choice={"verify": "other"})
+        self.assertEqual(recalls, [1.0])
+        self.assertIn("chosen for this run with --engine: verify=other",
+                      out.getvalue())
+        asked = [call["task"] for call in engines["other"].calls]
+        self.assertEqual(len(asked), 1)
+        self.assertTrue(asked[0].startswith("## Findings under review"))
+        self.assertTrue(any("Match each key finding" in call["task"]
+                            for call in engines["fake"].calls))
+        line = (self.repo / ".radarhound" / "eval.jsonl").read_text(
+            encoding="utf-8")
+        self.assertEqual(json.loads(line)["engines"], {"verify": "other"})
+
+    def test_an_engine_without_a_canary_ends_the_eval_at_once(self):
+        key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
+        for choice, code in (("verify=codex", 3), ("codex", 2)):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(main(["eval", str(key_path), "--no-memory",
+                                       "--engine", choice]), code)
+            self.assertIn("radarhound: --engine: ", err.getvalue())
+        self.assertFalse((self.repo / ".radarhound" / "eval").exists())
+
     def _failing_eval(self, fails, streak, repeat=2, parallel_mrs=1):
         """Run the eval over three MRs; ``fails(kind, count)`` says if the
         count-th call of its kind ("match" or "review") fails."""
