@@ -1950,6 +1950,35 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
             # The shared scrub for engine failures masks it too.
             self.assertNotIn("Users", engines_mod._scrub(doubled))
 
+    def test_a_long_source_path_is_not_taken_for_a_secret(self):
+        # #453: "at ***.kt:13" named no file.
+        from radarhound import engines as engines_mod
+
+        for path in (
+                "app/src/main/java/com/example/thing/OrderRepositoryImpl.kt:13",
+                "radarhound/resources/probe_group_prefix.md",
+                "web/components/orders/OrderHistoryTablePaginated.test.tsx"):
+            self.assertEqual(engines_mod._scrub("at " + path), "at " + path)
+        # Another user's home folder in such a path is still shortened.
+        self.assertEqual(
+            engines_mod._scrub(
+                "at /home/someone/projects/service/app/handlers.py"),
+            "at ~/projects/service/app/handlers.py")
+
+    def test_a_long_secret_is_still_masked(self):
+        from radarhound import engines as engines_mod
+
+        secret = "abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd"
+        for text, want in (
+                (secret, "***"),
+                (secret + ". Retry", "***. Retry"),
+                (secret + ".py-old", "***.py-old"),
+                (secret + ".example.com", "***.example.com"),
+                (secret + "+x.py", "***.py"),
+                (secret + "=.py", "***.py")):
+            self.assertEqual(engines_mod._scrub("refused " + text),
+                             "refused " + want)
+
     def test_timeout_raise_and_call_log_error(self):
         # #138: "timed out" and "could not run", like the review calls,
         # and the reason lands in calls.jsonl.

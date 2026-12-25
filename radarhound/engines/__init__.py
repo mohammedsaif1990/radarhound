@@ -70,6 +70,22 @@ def mask_private(text):
                        mask_home(text))
 
 
+# What follows a run that is the name of a source file, not a secret (#453).
+_SOURCE_END = re.compile(
+    r"(?:\.\w{1,16})?\.(?:c|cpp|cs|css|go|gradle|h|html|java|js|json|jsx|kt|kts"
+    r"|md|php|py|rb|rs|sh|sql|swift|toml|ts|tsx|txt|xml|yaml|yml)(?![\w-])")
+
+
+def _long_run(found):
+    """``***`` for a run long enough to be a secret, or the run itself
+    when it is the path of a source file."""
+    run = found.group(0)
+    if ("+" not in run and "=" not in run
+            and _SOURCE_END.match(found.string, found.end())):
+        return run
+    return "***"
+
+
 def _scrub(line):
     """Mask what must not leave the machine in a posted comment: keys and
     tokens, the user's home folder, and @mentions; and keep Markdown out."""
@@ -81,7 +97,7 @@ def _scrub(line):
                   r"(\s*[:=]\s*|\s+)\S+", r"\1\2***", text)
     text = re.sub(r"\b(sk|pk|rk|ghp|gho|ghs|ghu|glpat|xox[abpr])[-_]"
                   r"[A-Za-z0-9_\-]{6,}", r"\1-***", text)
-    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", "***", text)
+    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", _long_run, text)
     text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s]+",
                   "~", text)
     text = re.sub(r"(^|\s)@(?=\w)", r"\1@​", text)
