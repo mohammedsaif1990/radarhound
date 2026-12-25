@@ -286,7 +286,7 @@ def comment_body(payload, repo=None, head_sha=None, link=None,
     is about what the pull request introduced.
     """
     from . import output as output_mod
-    from .engines import mask_home
+    from .engines import mask_private
 
     heads, findings = _shown_heads(payload)
     older = len(heads) - len(findings)
@@ -379,7 +379,7 @@ def comment_body(payload, repo=None, head_sha=None, link=None,
     if stated:
         lines += ["", "Left out because of a statement by the person who "
                       "started this review:", ""]
-        lines += [mask_home(line) for line in stated[:20]]
+        lines += [mask_private(line) for line in stated[:20]]
         if len(stated) > 20:
             lines.append("- %d more, in the full report" % (len(stated) - 20))
     blocks = []
@@ -401,18 +401,18 @@ def comment_body(payload, repo=None, head_sha=None, link=None,
         if unsure:
             notes += " (unsure)"
         block = ["", "### %s: %s%s" % (_severity(finding),
-                                        mask_home(finding.get("title", "")),
+                                        mask_private(finding.get("title", "")),
                                         notes),
                  location + output_mod.line_mark(finding)
                  + (" (+%d similar)" % similar if similar else ""),
-                 "", mask_home(finding.get("body", "")).strip()]
+                 "", mask_private(finding.get("body", "")).strip()]
         if finding.get("trigger"):
-            block += ["", "**Trigger:** %s" % mask_home(
+            block += ["", "**Trigger:** %s" % mask_private(
                 finding["trigger"]).strip()]
         if unsure:
             block += ["", "**Not confirmed:** %s" % (
                 output_mod._one_line(
-                    mask_home(finding.get("unsure_why") or ""))
+                    mask_private(finding.get("unsure_why") or ""))
                 or "it needs a human look")]
         from . import output as output_mod
 

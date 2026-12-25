@@ -314,6 +314,9 @@ def build_parser():
     threads.add_argument("--all", action="store_true", dest="everyone",
                          help="also check threads and read replies of people "
                               "who do not belong to the repository")
+    threads.add_argument("--answer", action="store_true",
+                         help="reply with the reason in each thread that does "
+                              "not hold, and resolve those that a bot began")
 
     stats = sub.add_parser("stats", help="report reviews/findings/time/money")
     stats.add_argument("--trend", action="store_true",
@@ -1077,7 +1080,8 @@ def _main_threads(args):
         return threads_mod.run(
             root, config_mod.load(root),
             args.pr if args.mr is None else args.mr,
-            gitlab=args.mr is not None, everyone=args.everyone)
+            gitlab=args.mr is not None, everyone=args.everyone,
+            answer=args.answer)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
 
