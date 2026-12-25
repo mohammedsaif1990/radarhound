@@ -22,6 +22,10 @@ _NAMED = set()  # store files whose damaged lines were named on stderr
 #: How long a command waits for one that is writing the same store.
 LOCK_WAIT_S = 30
 
+#: How long Windows may refuse to open a lock file that is being removed. A
+#: refusal that lasts longer is about permissions.
+DENIED_WAIT_S = 2
+
 _HELD = threading.local()
 
 
@@ -58,12 +62,7 @@ else:
 def _open_locked(path):
     """The descriptor of the locked file ``path``, or None while another
     holder has it."""
-    try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
-    except PermissionError:
-        if os.name != "nt":
-            raise
-        return None  # Windows: the file is being removed
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
     try:
         _lock_now(fd)
         if os.path.samestat(os.fstat(fd), os.stat(path)):
@@ -89,14 +88,24 @@ def file_lock(path, wait_s=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     wait_s = LOCK_WAIT_S if wait_s is None else wait_s
     deadline = time.monotonic() + wait_s
-    fd = _open_locked(path)
-    while fd is None:
+    denied = None  # since when the file could not be opened
+    while True:
+        try:
+            fd = _open_locked(path)
+            denied = None
+        except PermissionError:
+            now = time.monotonic()
+            denied = now if denied is None else denied
+            if not _WINDOWS or now - denied >= DENIED_WAIT_S:
+                raise
+            fd = None
+        if fd is not None:
+            break
         if time.monotonic() >= deadline:
             raise LockTimeout(
                 "radarhound: another command holds %s; run this one again "
                 "when it has ended" % path)
         time.sleep(0.05)
-        fd = _open_locked(path)
     held.add(key)
     try:
         yield

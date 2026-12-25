@@ -792,16 +792,22 @@ def _main_lessons(args, memory_dir=None):
         print("retired %s" % args.id)
         return 0
     if args.lessons_cmd == "replace":
-        lesson = _active_lesson(lessons, args.id)
-        if lesson is None:
-            return 2
-        try:
-            record = lessons_mod.add_lesson(
-                root, lesson.get("kind"), lesson.get("scope"), args.text,
-                memory_dir=memory_dir, replaces=args.id)
-        except ValueError as exc:
-            print("radarhound: %s" % exc, file=sys.stderr)
-            return 2
+        # The lesson is checked and replaced under one lock: one retired
+        # meanwhile keeps its reason.
+        from . import feedback as feedback_mod
+
+        with feedback_mod.store_lock(root, memory_dir):
+            lesson = _active_lesson(
+                lessons_mod.load_lessons(root, memory_dir), args.id)
+            if lesson is None:
+                return 2
+            try:
+                record = lessons_mod.add_lesson(
+                    root, lesson.get("kind"), lesson.get("scope"), args.text,
+                    memory_dir=memory_dir, replaces=args.id)
+            except ValueError as exc:
+                print("radarhound: %s" % exc, file=sys.stderr)
+                return 2
         print("replaced %s by %s" % (args.id, record["id"]))
         return 0
     if args.lessons_cmd == "add":

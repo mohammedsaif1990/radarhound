@@ -609,7 +609,8 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
             distilled += len(batch)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
-    with feedback_mod.store_lock(root, memory_dir):
+    # A long wait: the engine calls are paid, and giving up loses them.
+    with feedback_mod.store_lock(root, memory_dir, wait_s=600):
         lessons_mod.merge_counters(
             lessons, start_counts,
             lessons_mod.load_lessons(root, memory_dir))

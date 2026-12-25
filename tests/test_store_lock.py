@@ -98,6 +98,45 @@ class FileLockTest(StoreCase):
         self.assertEqual((waiting, refused), (False, [True]))
         self.assertFalse(self.memory_lock.exists())
 
+    def _refusing(self, refusals):
+        """``_open_locked`` that plays ``refusals``, then opens for real."""
+        real, calls = fsutil._open_locked, []
+
+        def open_locked(path):
+            calls.append(path)
+            if len(calls) <= len(refusals):
+                if refusals[len(calls) - 1] == "denied":
+                    raise PermissionError(13, "Permission denied", path)
+                return None
+            return real(path)
+
+        return mock.patch.object(fsutil, "_open_locked", open_locked), calls
+
+    def test_a_denial_that_lasts_is_not_blamed_on_another_command(self):
+        for windows, tries in ((False, 1), (True, 3)):
+            patch, calls = self._refusing(["denied"] * 1000)
+            with self.subTest(windows=windows), patch, \
+                    mock.patch.object(fsutil, "_WINDOWS", windows), \
+                    mock.patch.object(fsutil, "DENIED_WAIT_S", 0.1), \
+                    self.assertRaises(PermissionError):
+                with fsutil.file_lock(self.memory_lock, 20):
+                    pass
+            if windows:
+                self.assertGreaterEqual(len(calls), 2)
+            else:
+                self.assertEqual(len(calls), tries)
+
+    def test_a_short_denial_on_windows_is_waited_out(self):
+        # Denied, held by another for longer than a denial may last, denied
+        # again: each denial is timed by itself.
+        patch, calls = self._refusing(
+            ["denied"] + [None] * 4 + ["denied"])
+        with patch, mock.patch.object(fsutil, "_WINDOWS", True), \
+                mock.patch.object(fsutil, "DENIED_WAIT_S", 0.1):
+            with fsutil.file_lock(self.memory_lock, 20):
+                pass
+        self.assertEqual(len(calls), 7)
+
     def test_it_holds_against_another_process_until_that_ends(self):
         code = ("import sys, time\n"
                 "from radarhound import fsutil\n"
@@ -192,14 +231,22 @@ class WriterTest(StoreCase):
             "review": lambda: findings_mod.apply_review(
                 self.store, "r1", [], [], self.root),
         }
+        writers["paired"] = lambda: gitlab_mod._record_bot_paired(
+            self.root, "f1", "bot")
         with _held(self.store_lock):
             for name, write in writers.items():
                 with self.subTest(writer=name), \
                         self.assertRaises(fsutil.LockTimeout):
                     write()
-            before = self.store.read_bytes()
-            gitlab_mod._record_bot_paired(self.root, "f1", "bot")
-            self.assertEqual(self.store.read_bytes(), before)
+
+    def test_a_bot_accept_leaves_a_verdict_given_meanwhile(self):
+        feedback_mod.apply_verdict(self.root, "f1", "decline", "no")
+        self.assertFalse(gitlab_mod._accept_finding(self.root, "f1"))
+        self.assertEqual(
+            findings_mod.load_store(self.store)["f1"]["status"], "declined")
+        self.assertEqual(self.lesson()["accepted"], 0)
+        self.assertTrue(gitlab_mod._accept_finding(self.root, "f2"))
+        self.assertEqual(self.lesson()["accepted"], 1)
 
     def test_a_hit_is_counted_on_the_lessons_of_now(self):
         lessons_mod.save_lessons(
@@ -217,7 +264,12 @@ class WriterTest(StoreCase):
              "severity": "Major", "reason": "", "source": "manual",
              "lessons": [], "distilled": False}])
         real = lessons_mod.save_with
-        seen = []
+        seen, waits = [], []
+        real_lock = fsutil.file_lock
+
+        def timed(path, wait_s=None):
+            waits.append(wait_s)
+            return real_lock(path, wait_s)
 
         def watched(*args, **kwargs):
             seen.append(self.memory_lock.exists())
@@ -226,11 +278,13 @@ class WriterTest(StoreCase):
         answer = json.dumps({"op": "skip", "items": [0]}) + "\n" + json.dumps(
             {"done": True})
         with mock.patch.object(lessons_mod, "save_with", watched), \
+                mock.patch.object(fsutil, "file_lock", timed), \
                 redirect_stderr(io.StringIO()):
             distill_mod.run_distillation(
                 self.root, default_config(),
                 engine=FakeEngine(responses={"*": answer}))
         self.assertEqual(seen, [True])
+        self.assertIn(600, waits)
 
 
 class CommandTest(StoreCase):
@@ -253,6 +307,29 @@ class CommandTest(StoreCase):
             self.assertEqual(
                 main(["lessons", "retire", "L1", "--reason", "old"]), 0)
         self.assertEqual(self.lesson()["retired"], "old")
+
+    def test_a_lesson_retired_meanwhile_is_not_replaced(self):
+        self.enter()
+        real = feedback_mod.store_lock
+
+        @contextlib.contextmanager
+        def retired_first(root, memory_dir=None, *wait):
+            # Another command retires L1 just before the lock is taken.
+            with real(root, memory_dir, *wait):
+                lesson = self.lesson()
+                if not lesson.get("retired"):
+                    lessons_mod.save_lessons(
+                        self.root, [dict(lesson, retired="old")])
+                yield
+
+        err = io.StringIO()
+        with mock.patch.object(feedback_mod, "store_lock", retired_first), \
+                redirect_stderr(err), redirect_stdout(io.StringIO()):
+            code = main(["lessons", "replace", "L1", "--text", "new text"])
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            [(x["id"], x["retired"])
+             for x in lessons_mod.load_lessons(self.root)], [("L1", "old")])
 
     def test_the_command_says_that_another_holds_the_store(self):
         self.enter()

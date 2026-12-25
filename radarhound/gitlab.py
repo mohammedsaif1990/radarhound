@@ -608,20 +608,25 @@ def save_learned(root, learned, memory_dir=None):
 
 def _accept_finding(root, fp, memory_dir=None):
     """Mark finding ``fp`` accepted and credit its lessons, both or none.
+    False when it got a verdict meanwhile, which stays.
     Raises ``KeyError`` when the store does not know it."""
     from . import feedback as feedback_mod
     from . import lessons as lessons_mod
 
     with feedback_mod.store_lock(root, memory_dir):
+        if _has_verdict(root, fp, memory_dir):
+            return False
         lessons_mod.count_with(
             root, {(lesson_id, "accepted"): 1
                    for lesson_id in feedback_mod_load_lessons(root, fp)},
             lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
+    return True
 
 
 def _record_bot_paired(root, fp, key, memory_dir=None):
     """Append a ``bot_paired`` history event to finding ``fp`` (B3 stats)."""
     from . import findings as findings_mod
+    from . import fsutil
 
     try:
         store_path = Path(root) / ".radarhound" / "findings.jsonl"
@@ -636,6 +641,8 @@ def _record_bot_paired(root, fp, key, memory_dir=None):
                 record["history"] = history
             history.append({"review": key, "event": "bot_paired"})
             findings_mod.save_store(store_path, store)
+    except fsutil.LockTimeout:
+        raise
     except Exception:
         pass
 
@@ -923,11 +930,12 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     _record_bot_paired(root, fp, key, memory_dir)
                 elif fp:
                     try:
-                        _accept_finding(root, fp, memory_dir)
+                        accepted = _accept_finding(root, fp, memory_dir)
                     except KeyError:
                         pass
                     else:
-                        summary["accepted"] += 1
+                        if accepted:
+                            summary["accepted"] += 1
                         _record_bot_paired(root, fp, key, memory_dir)
             newly_seen.add(item.get("note_id"))
             continue

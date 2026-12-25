@@ -35,10 +35,11 @@ def _memory_base(root, memory_dir=None):
     return Path(root) / candidate
 
 
-def store_lock(root, memory_dir=None):
+def store_lock(root, memory_dir=None, wait_s=None):
     """Hold this from the read to the write of feedback.jsonl and
     lessons.jsonl: two commands at once lost verdicts (#448)."""
-    return fsutil.file_lock(_memory_base(root, memory_dir) / "store.lock")
+    return fsutil.file_lock(
+        _memory_base(root, memory_dir) / "store.lock", wait_s)
 
 
 def feedback_path(root, memory_dir=None):
