@@ -10,9 +10,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import eval as eval_mod
+from radarhound import gitutil
 from radarhound import lessons as lessons_mod
+from radarhound import snapshot as snapshot_mod
 from radarhound.cli import main
 from radarhound.engines.fake import FakeEngine
 
@@ -298,7 +301,7 @@ class EvalRunTest(unittest.TestCase):
                 engines=engines, hunt_mode="sweep",
                 engine_choice={"verify": "other"})
         self.assertEqual(recalls, [1.0])
-        self.assertIn("chosen for this run with --engine: verify=other",
+        self.assertIn("chosen on the command line for this run: verify=other",
                       out.getvalue())
         asked = [call["task"] for call in engines["other"].calls]
         self.assertEqual(len(asked), 1)
@@ -367,6 +370,23 @@ class EvalRunTest(unittest.TestCase):
         self.assertNotIn("mean recall", out)
         self.assertIn("eval stopped (MR 316: engine failing: ", err)
         self.assertIn("; 0 of 2 repeats finished", err)
+
+    def test_a_git_error_stops_the_eval(self):
+        real = snapshot_mod.Snapshot.__enter__
+        seen = []
+
+        def full_disk(snapshot):
+            seen.append(snapshot)
+            if len(seen) == 5:
+                raise gitutil.GitError("cannot add the worktree")
+            return real(snapshot)
+
+        with mock.patch.object(snapshot_mod.Snapshot, "__enter__", full_disk):
+            _counts, lines, _out, err = self._failing_eval(
+                lambda kind, count: False, streak=1)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("eval stopped (MR 317: git error: cannot add the "
+                      "worktree); 1 of 2 repeats finished", err)
 
     def test_a_failing_matcher_stops_the_eval(self):
         counts, lines, _out, err = self._failing_eval(

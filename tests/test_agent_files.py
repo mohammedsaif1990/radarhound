@@ -336,15 +336,18 @@ class ReviewAgentFilesTest(_RepoTest):
         err = io.StringIO()
         with mock.patch.object(
                 snapshot_mod, "strip_agent_files",
-                side_effect=[{}, OSError("cannot remove x")]) as strip, \
-                redirect_stderr(err):
+                side_effect=[{}, OSError("cannot remove %s" % Path.home())]) \
+                as strip, redirect_stderr(err):
             info = review_mod.run_review(
                 repo=self.repo, resume=True,
                 engines={"fake": FakeEngine(responses=self._respond)})
         self.assertIsNotNone(info["json"])
         self.assertEqual(strip.call_count, 2)
-        self.assertIn("radarhound: finding groups skipped (cannot remove x)",
+        self.assertIn("radarhound: finding groups skipped (cannot remove ",
                       err.getvalue())
+        self.assertIn("\nFinding groups skipped: could not run: "
+                      "cannot remove ~\n",
+                      Path(info["md"]).read_text(encoding="utf-8"))
 
 
 class ProfileAgentFilesTest(_RepoTest):

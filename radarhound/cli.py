@@ -125,6 +125,10 @@ def build_parser():
                         help="run one pass (hunt, verify, ask, triage or "
                              "classifier) on another engine, for this review "
                              "only; may be given once per pass")
+    review.add_argument("--profile", default=None, metavar="NAME",
+                        help="take the engines of several passes from "
+                             "[engine_profiles.NAME] in the config, for this "
+                             "review only; --engine wins over it")
     review.add_argument("--again", action="store_true",
                         help="review the range even if it was already reviewed")
     review.add_argument("--resume", action="store_true",
@@ -139,8 +143,8 @@ def build_parser():
                              "pre-existing or declined ones)")
     sub.add_parser(
         "ci", usage="rh ci [options of rh review]",
-        help="in a GitHub Actions job: review the pull request that started "
-             "it and post the review")
+        help="in a job of GitHub Actions or GitLab CI: review the pull or "
+             "merge request that started it and post the review")
     running = sub.add_parser(
         "running",
         help="list radarhound reviews and distillations running on this "
@@ -285,6 +289,10 @@ def build_parser():
                             help="run one pass on another engine, for this "
                                  "run only, as in rh review; the matcher "
                                  "keeps the verify engine of the config")
+    evaluation.add_argument("--profile", default=None, metavar="NAME",
+                            help="take the engines of several passes from "
+                                 "[engine_profiles.NAME] in the config, for "
+                                 "this run only; --engine wins over it")
 
     compare = sub.add_parser(
         "compare", help="check the findings of a stored review again with "
@@ -531,7 +539,7 @@ def _main(argv):
             refresh=getattr(args, "refresh", False),
         )
     if args.cmd == "review":
-        from . import enginechoice, gitutil
+        from . import gitutil
         from .review import run_review
 
         try:
@@ -565,8 +573,7 @@ def _main(argv):
                 force=getattr(args, "force", False),
                 resume=getattr(args, "resume", False),
                 wait_lock=getattr(args, "wait", False),
-                engine_choice=enginechoice.parse(
-                    getattr(args, "engine_choice", None)),
+                engine_choice=_engine_choice(args),
             )
         except gitutil.GitError as exc:
             print("radarhound: git error: %s" % exc, file=sys.stderr)
@@ -702,6 +709,19 @@ def _repo_root():
         raise SystemExit(2)
 
 
+def _active_lesson(lessons, lesson_id):
+    """The lesson to retire or to replace. None, with a message, when there
+    is none or when it is retired already: its reason must stay."""
+    from . import lessons as lessons_mod
+
+    lesson = lessons_mod.get_lesson(lessons, lesson_id)
+    if lesson is None or lesson.get("retired"):
+        print("radarhound: %s lesson: %s" % (
+            "retired" if lesson else "unknown", lesson_id), file=sys.stderr)
+        return None
+    return lesson
+
+
 def _main_lessons(args, memory_dir=None):
     from . import lessons as lessons_mod
 
@@ -749,22 +769,20 @@ def _main_lessons(args, memory_dir=None):
         print(json.dumps(lesson, indent=2))
         return 0
     if args.lessons_cmd == "retire":
-        lesson = lessons_mod.get_lesson(lessons, args.id)
+        lesson = _active_lesson(lessons, args.id)
         if lesson is None:
-            print("radarhound: unknown lesson: %s" % args.id,
-                  file=sys.stderr)
             return 2
-        reason = args.reason or ""
-        lesson["retired"] = reason
+        if not args.reason.strip():
+            print("radarhound: --reason is empty; say why the lesson is "
+                  "retired", file=sys.stderr)
+            return 2
+        lesson["retired"] = args.reason
         lessons_mod.save_and_regenerate(root, lessons, memory_dir)
         print("retired %s" % args.id)
         return 0
     if args.lessons_cmd == "replace":
-        lesson = lessons_mod.get_lesson(lessons, args.id)
-        if lesson is None or lesson.get("retired"):
-            print("radarhound: %s lesson: %s" % (
-                "retired" if lesson else "unknown", args.id),
-                file=sys.stderr)
+        lesson = _active_lesson(lessons, args.id)
+        if lesson is None:
             return 2
         try:
             record = lessons_mod.add_lesson(
@@ -1004,9 +1022,20 @@ def _main_learn(args, memory_dir=None):
     return 0
 
 
-def _main_eval(args, memory_dir=None):
+def _engine_choice(args):
+    """``{pass: engine}`` of ``--profile`` and ``--engine``."""
     from . import config as config_mod
     from . import enginechoice
+
+    choice = enginechoice.parse(args.engine_choice)
+    if args.profile is None:
+        return choice
+    return enginechoice.with_profile(
+        config_mod.load(_repo_root()), args.profile, choice)
+
+
+def _main_eval(args, memory_dir=None):
+    from . import config as config_mod
     from . import eval as eval_mod
 
     root = _repo_root()
@@ -1021,8 +1050,7 @@ def _main_eval(args, memory_dir=None):
             context_file=getattr(args, "context", None),
             parallel_mrs=getattr(args, "parallel_mrs", 1),
             hunt_mode=getattr(args, "hunt_mode", None),
-            engine_choice=enginechoice.parse(
-                getattr(args, "engine_choice", None)),
+            engine_choice=_engine_choice(args),
         )
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 2

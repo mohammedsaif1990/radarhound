@@ -67,6 +67,10 @@ def _shown_severity(finding):
         return None
 
 
+#: Why findings were not grouped, when that is nothing to tell the reader.
+QUIET_GROUPING = ("", "off", "fewer than 2")
+
+
 def _one_line(text):
     """``text`` on one line: the verdict block is pasted into a shell,
     so a newline in an engine-written title must not start a command."""
@@ -211,15 +215,23 @@ def recheck_line(payload):
                ", settled by a statement: %d" % stated if stated else ""))
 
 
+def _refuted_pairs(payload):
+    """``(entry, finding)`` of each refuted claim that can be shown. A stored
+    review that a resumed one continues may hold something else (#355)."""
+    return [(entry, entry.get("finding", entry))
+            for entry in payload.get("refuted") or []
+            if isinstance(entry, dict)
+            and isinstance(entry.get("finding", entry), dict)]
+
+
 def statement_lines(payload):
     """One line for each finding that a statement of ``--decided`` settled,
     with the statement (#25)."""
     return ["- %s: %s (%s): \"%s\"; %s" % (
-                _shown_severity(entry["finding"]),
-                _one_line(entry["finding"].get("title")),
-                _where(entry["finding"]), _one_line(entry["decided"]),
+                _shown_severity(finding), _one_line(finding.get("title")),
+                _where(finding), _one_line(entry["decided"]),
                 _one_line(entry.get("reason")) or "no reason given")
-            for entry in payload.get("refuted") or []
+            for entry, finding in _refuted_pairs(payload)
             if entry.get("decided")]
 
 
@@ -918,6 +930,27 @@ def fact_dates(ids, lessons):
             if isinstance(lesson, dict) and lesson.get("kind") == "fact"
             and not lesson.get("retired")
             and str(lesson.get("id")) in ids}
+
+
+def cited_ids_line(payload, finding):
+    """The lessons that ``finding`` cites, with the day of each fact, for a
+    reader who has no list of them. Their words stay with the reviewer:
+    a lesson may tell more than this change does."""
+    texts, facts = payload.get("lesson_texts"), payload.get("lesson_facts")
+    if not isinstance(texts, dict):
+        return ""
+    if not isinstance(facts, dict):
+        facts = {}
+    cited = lesson_ids_in("\n".join(
+        str(finding.get(key) or "")
+        for key in ("title", "body", "trigger", "unsure_why")))
+    named = [lesson_id + (" (a fact of %s)" % (
+                 facts[lesson_id] or "an unknown day")
+                 if lesson_id in facts else "")
+             for lesson_id in sorted(cited.intersection(texts),
+                                     key=_lesson_sort_key)]
+    return ("Cites lessons that the reviewer keeps for this project: %s."
+            % ", ".join(named)) if named else ""
 
 
 def _lesson_sort_key(lesson_id):
@@ -1674,6 +1707,12 @@ def render_markdown(payload, chunks, scope):
         except (TypeError, ValueError):
             _group_g = 0
         lines.append("Grouped: %d findings into %d" % (_group_n, _group_g))
+    _group_why = _one_line(_grouping.get("reason"))
+    if _group_why not in QUIET_GROUPING:
+        # Both is said of a resumed review: one part grouped, one did not.
+        lines += ["Finding groups skipped%s: %s" % (
+            " for a part of the review" if _grouping.get("ran") else "",
+            _group_why), ""]
     lines += variants_lines(payload.get("variants"))
     lines.append("## Walk-through")
     lines.append("")
@@ -2232,11 +2271,10 @@ def render_markdown(payload, chunks, scope):
                   "code: check that it is right.", ""] + _stated + [""]
     lines.append("## Refuted by the verifier")
     lines.append("")
-    _refuted = [entry for entry in payload.get("refuted") or []
-                if not entry.get("decided")]
+    _refuted = [pair for pair in _refuted_pairs(payload)
+                if not pair[0].get("decided")]
     if _refuted:
-        for entry in _refuted:
-            finding = entry.get("finding", entry)
+        for entry, finding in _refuted:
             reason = entry.get("reason", "")
             lines.append("- %s (%s): %s" % (
                 finding.get("title", ""),

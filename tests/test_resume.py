@@ -879,7 +879,8 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
             calls={"count": 0},
             chunks=[{"files": ["a.py"], "diff_lines": 1}],
             questions=[_question(1, "ok"), _question(2, "failed")],
-            findings=[], mode_hidden=[_finding("H1")])
+            findings=[], mode_hidden=[
+                dict(_finding("H1"), group=1, group_head=True)])
         (reviews_dir / (source["id"] + ".json")).write_text(
             json.dumps(source), encoding="utf-8")
 
@@ -899,6 +900,9 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
         fps = [item.get("fp") for item in (data.get("mode_hidden") or [])
                if isinstance(item, dict)]
         self.assertEqual(fps.count("H1"), 1)
+        # The groups of the first run are numbered on their own.
+        self.assertNotIn("group", data["mode_hidden"][0])
+        self.assertNotIn("group_head", data["mode_hidden"][0])
 
 
 class FilterNewFindingsMissingFpTest(unittest.TestCase):

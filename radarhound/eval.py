@@ -457,6 +457,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     from . import calllog
     from . import config as config_mod
     from . import enginechoice
+    from . import gitutil
     from . import lessons as lessons_mod
     from . import output as output_mod
     from . import review as review_mod
@@ -585,12 +586,16 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             eval_review_context, has_context = _context_for_mr(
                 context_map, mr_key)
             raw_dir = str(eval_dir / "raw" / review_id)
-            result = review_mod.run_eval_review(
-                root, base, head, cfg, engines=engines,
-                memory_lessons=memory_lessons, review_id=review_id,
-                context=eval_review_context, raw_dir=raw_dir,
-                use_profile=not no_memory,
-            )
+            try:
+                result = review_mod.run_eval_review(
+                    root, base, head, cfg, engines=engines,
+                    memory_lessons=memory_lessons, review_id=review_id,
+                    context=eval_review_context, raw_dir=raw_dir,
+                    use_profile=not no_memory,
+                )
+            except gitutil.GitError as exc:
+                stopped.append("MR %s: git error: %s" % (mr_key, exc))
+                return None
             payload = result["payload"]
             chunks = result["chunks"]
             scope = result["scope"]

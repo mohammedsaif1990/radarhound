@@ -120,6 +120,7 @@ class Config:
     rules_files: list = field(default_factory=list)
     rules_max_chars: int = 40000
     engines: dict = field(default_factory=dict)
+    engine_profiles: dict = field(default_factory=dict)
 
 
 def default_config():
@@ -415,6 +416,15 @@ read_dirs = []                # folders outside the repository that the verify s
 """
     shipped = default_config().engines
     parts = [head]
+    parts.append(
+        "# Engine profiles: engines for several passes under one name, "
+        "for one run with\n"
+        "# rh review --profile cross\n"
+        "#\n"
+        "# [engine_profiles.cross]\n"
+        '# hunt = "claude"\n'
+        '# verify = "codex"'
+    )
     parts.append(
         "# Engine overrides: uncomment only to change a command; "
         "rh canary must pass again after any change"
@@ -928,6 +938,10 @@ def load(root=None):
     for key, value in data.items():
         if key == "engines":
             _merge_engines(cfg, value)
+            continue
+        if key == "engine_profiles":
+            # Checked where a profile is used (enginechoice.with_profile).
+            cfg.engine_profiles = value
             continue
         if key not in _KNOWN_TYPES:
             _warn_once(

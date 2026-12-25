@@ -59,7 +59,7 @@ not hold. In what is posted, your home folder is written as `~`, and a key or
 token that a finding or a reason quotes as `***`, when it has a common shape
 (`sk-...`, `ghp_...`, `API_KEY=...`).
 Without `--post` or `--answer`, nothing is posted.
-The GitHub Action runs `rh ci`, which always posts, unless
-its options hold `--dry-run`. It keeps the state and the reviews of the pull
-request, with the raw engine output, in the Actions cache of your repository,
-for the later runs of that pull request.
+The GitHub Action and the GitLab CI job run `rh ci`, which always posts, unless
+its options hold `--dry-run`. They keep the state and the reviews of the pull or
+merge request, with the raw engine output, in the CI cache of your repository,
+for its later runs.

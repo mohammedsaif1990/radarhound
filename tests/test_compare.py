@@ -174,6 +174,15 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("cannot check out the reviewed commit " + "f" * 40, err)
 
+    def test_a_stored_commit_that_is_no_commit_id_never_reaches_git(self):
+        for head in ("--force", "main", ["x"], None):
+            self._store(dict(self.review, head_sha=head))
+            with self.subTest(head=head):
+                code, _out, err = self._run(
+                    {"one": _engine(("CONFIRMED",) * 3)})
+                self.assertEqual(code, 2)
+                self.assertIn("names no commit", err)
+
     def test_the_command_refuses_an_engine_without_a_canary(self):
         cwd = os.getcwd()
         os.chdir(str(self.root))

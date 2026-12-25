@@ -195,6 +195,10 @@ class FailOnTest(unittest.TestCase):
         self.assertIn("2 findings block:", err)
         self.assertIn("findings.jsonl could not be read, so declined and "
                       "fixed findings count too", err)
+        # A full review counts a fixed finding that it raised again anyway.
+        full = self._save("r3", [_finding("f3")])
+        self.assertIn("could not be read, so declined findings count too",
+                      self._run(full, "--fail-on", "major")[1])
 
     def test_a_dry_run_has_nothing_to_block(self):
         self.assertEqual(

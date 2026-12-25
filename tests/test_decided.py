@@ -142,6 +142,7 @@ class ReviewTest(RepoTest):
         payload, report, tasks = self._review(_verdict(decided=1))
         self.assertEqual(payload["findings"], [])
         self.assertEqual(payload["decided"], [FACT, OTHER])
+        self.assertEqual(payload["decided_file"], str(self.facts))
         self.assertIn("Statements: 2 given with --decided; findings they "
                       "settled: 1\n", report)
         self.assertIn("## Settled by a statement you gave\n", report)
@@ -189,7 +190,7 @@ class ReviewTest(RepoTest):
             decision={"depth": "deep", "reason": "test"}, calls={"count": 0},
             chunks=[{"files": ["f.py"], "diff_lines": 1}],
             questions=[_question(1, "ok"), _question(2, "failed")],
-            findings=[], decided=[FACT])
+            findings=[], decided=[FACT], decided_file="facts.txt")
         reviews = self.repo / ".radarhound" / "reviews"
         reviews.mkdir(parents=True, exist_ok=True)
         (reviews / (source["id"] + ".json")).write_text(
@@ -213,12 +214,21 @@ class ReviewTest(RepoTest):
         self.assertIn("Statements: 1 given with --decided; findings they "
                       "settled: 1\n", report)
         self.assertIn("settled by a statement you gave: " + TITLE, report)
+        merged = json.loads(Path(info["json"]).read_text(encoding="utf-8"))
+        self.assertEqual(merged["decided_file"], "facts.txt")
+        # It cannot be resumed again, so the command starts over.
+        self.assertIn(" --decided facts.txt", merged["command"])
 
     def test_a_resumed_review_takes_no_other_statements(self):
         err = io.StringIO()
         with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
             cli.main(["review", "--resume", "--decided", str(self.facts)])
         self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--resume cannot be used with --decided", err.getvalue())
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit):
+            review_mod.run_review(repo=self.repo, resume=True,
+                                  decided=str(self.facts))
         self.assertIn("--resume cannot be used with --decided", err.getvalue())
         payload = _payload("r1", questions=[_question(1, "failed")])
         with mock.patch("radarhound.resume.refusal_reason", return_value=None):

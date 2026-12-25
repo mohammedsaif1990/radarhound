@@ -59,6 +59,22 @@ class KeysTest(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 read()
 
+    def test_an_escape_takes_no_key_that_follows_it(self):
+        for data, keys in ((b"\x1b\x1b\r", ["\x1b", "\x1b", "enter"]),
+                           (b"\x1b\x5b1\r", ["\x1b\x5b1", "enter"]),
+                           (b"\x1b\x1b\x5bA", ["\x1b", "up", "enter"]),
+                           (b"\x1b", ["\x1b", "enter"])):
+            left = [bytes([byte]) for byte in data]
+            with self.subTest(data=data), \
+                    mock.patch.dict("sys.modules", termios=mock.Mock(),
+                                    tty=mock.Mock()), \
+                    mock.patch("select.select", return_value=([0], [], [])), \
+                    mock.patch.object(
+                        chooser.os, "read",
+                        lambda *_: left.pop(0) if left else b""), \
+                    chooser._posix_keys(0) as read:
+                self.assertEqual([read() for _ in keys], keys)
+
     @unittest.skipIf(pty is None, "needs a POSIX terminal")
     def test_what_a_posix_terminal_sends(self):
         master, handle = pty.openpty()

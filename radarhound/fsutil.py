@@ -25,7 +25,7 @@ def read_json_lines(path, key=None):
     that has no text under ``key``, the name its store knows it by."""
     try:
         data = _retry(Path(path).read_bytes)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return [], []
     records, damaged = [], []
     for raw in data.removeprefix(codecs.BOM_UTF8).splitlines():

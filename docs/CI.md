@@ -2,7 +2,8 @@
 
 The GitHub Action in this repository runs Radarhound on your own runner, with
 your own model account, each time a pull request is opened or pushed to. It
-posts the review as a comment on the pull request.
+posts the review as a comment on the pull request. On GitLab a CI job does the
+same for [merge requests](#gitlab).
 
 ## Set it up
 
@@ -73,9 +74,62 @@ the report; `rh init` writes one. Without it, the job uses the defaults.
 - **A red job** means that the review did not finish or could not be posted,
   not that it found something. Its log says why.
 
+## GitLab
+
+The same command reviews every merge request of a GitLab project.
+
+1. Create an access token with the scope `api` for the comments: a project
+   access token with the role Reporter, or a personal one of an account made for
+   this. The job token of GitLab cannot write comments.
+2. Add two CI/CD variables to the project, **masked and not protected** (a
+   protected one does not reach the merge request of an unprotected branch):
+   the token as `GITLAB_TOKEN`, and the key of your model account as
+   `ANTHROPIC_API_KEY`.
+3. Add this job to `.gitlab-ci.yml`:
+
+```yaml
+radarhound:
+  image: node:24-trixie
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  interruptible: true
+  variables:
+    GIT_DEPTH: "0"
+    GITLAB_HOST: $CI_SERVER_FQDN
+  cache:
+    key: radarhound-$CI_MERGE_REQUEST_IID
+    when: always
+    paths:
+      - .radarhound/state.json
+      - .radarhound/post-pending.json
+      - .radarhound/findings.jsonl
+      - .radarhound/reviews
+  before_script:
+    - apt-get update -qq
+    - apt-get install -qq --yes git glab python3-venv
+    - npm install --global @anthropic-ai/claude-code
+    - python3 -m venv /opt/radarhound
+    - /opt/radarhound/bin/pip install --quiet radarhound
+  script:
+    - /opt/radarhound/bin/rh ci --scope latest
+```
+
+What the list above says about keys, costs and a red job holds here too. Three
+things differ:
+
+- **Merge requests from another project are not reviewed.** A member can start a
+  pipeline for one in your project, and it would run with your variables on a
+  change that anybody can write. `rh ci` leaves it out.
+- **Who can push a branch can also read the token.** Give it no more than the
+  role Reporter in this one project.
+- **State.** It is in the cache of the job. When your runners share no cache, a
+  later push that lands on another runner gets a review of the whole merge
+  request again.
+
 ## The command behind it
 
-The action installs Radarhound and runs `rh ci`, which reads the pull request
-from the job, creates `.radarhound/` and checks the engines if needed, and runs
-`rh review --pr N --post` with the options you give it. You can run it in a job
-of your own the same way: `rh ci --scope latest`.
+The action and the GitLab job install Radarhound and run `rh ci`, which reads
+the pull or merge request from the job, creates `.radarhound/` and checks the
+engines if needed, and runs `rh review --pr N --post` (on GitLab `--mr N`) with
+the options you give it. You can run it in a job of your own the same way:
+`rh ci --scope latest`.
