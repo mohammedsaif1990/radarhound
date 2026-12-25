@@ -134,8 +134,8 @@ def build_parser():
                              "pre-existing or declined ones)")
     sub.add_parser(
         "ci", usage="rh ci [options of rh review]",
-        help="in a GitHub Actions job: review the pull request that started "
-             "it and post the review")
+        help="in a job of GitHub Actions or GitLab CI: review the pull or "
+             "merge request that started it and post the review")
     running = sub.add_parser(
         "running",
         help="list radarhound reviews and distillations running on this "
