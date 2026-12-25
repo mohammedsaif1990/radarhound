@@ -54,6 +54,9 @@ NOT_FIXED_RE = re.compile(
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 LEARNED_FILE = "memory/learned_mrs.json"
+#: GitLab's access level of a Reporter. Anyone can comment on a merge
+#: request of a public project; who has this role belongs to it.
+MEMBER_LEVEL = 20
 MATCH_TASK_NAME = "match.md"
 
 
@@ -685,6 +688,62 @@ def _has_verdict(root, fp, memory_dir=None):
         return False
 
 
+def _member_discussions(client, encoded, cfg, discussions):
+    """(discussions without the notes of people outside the project,
+    number of notes left out).
+
+    Only a thread that can teach something is looked at: one with a
+    finding's marker, or one that a review bot started. In those, a note
+    stays when a member of the project or a configured review bot wrote
+    it. GitLab's own system notes stay: nobody else can write one.
+    """
+    bots = set(getattr(cfg, "review_bot_users", []) or [])
+
+    def author(note):
+        return note.get("author") or {}
+
+    def foreign(note):
+        return (isinstance(note, dict) and not note.get("system")
+                and author(note).get("username") not in bots)
+
+    def teaches(notes):
+        first = notes[0] if notes else None
+        return (isinstance(first, dict)
+                and author(first).get("username") in bots) or any(
+            MARKER_RE.search(note.get("body") or "")
+            for note in notes if isinstance(note, dict))
+
+    picked = [
+        isinstance(item, dict) and teaches(item.get("notes") or [])
+        for item in discussions]
+    ids = sorted({
+        author(note).get("id")
+        for item, use in zip(discussions, picked) if use
+        for note in item.get("notes") or []
+        if foreign(note) and isinstance(author(note).get("id"), int)})
+    members = set()
+    for start in range(0, len(ids), 100):
+        query = "&".join(
+            "user_ids%%5B%%5D=%d" % one for one in ids[start:start + 100])
+        rows = _paged(client, "projects/%s/members/all?%s" % (encoded, query))
+        if not isinstance(rows, list):
+            raise GlabError("could not read the members of the project")
+        members.update(
+            row.get("id") for row in rows
+            if isinstance(row, dict)
+            and (row.get("access_level") or 0) >= MEMBER_LEVEL)
+    kept, left_out = [], 0
+    for item, use in zip(discussions, picked):
+        if use:
+            notes = [
+                note for note in item.get("notes") or []
+                if not foreign(note) or author(note).get("id") in members]
+            left_out += len(item.get("notes") or []) - len(notes)
+            item = dict(item, notes=notes)
+        kept.append(item)
+    return kept, left_out
+
+
 def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     """Learn from one GitLab MR; returns a summary dict.
 
@@ -722,6 +781,12 @@ def learn_from_gitlab(root, mr, cfg=None, client=None, memory_dir=None):
     )
     if not isinstance(mr_head_sha, str):
         mr_head_sha = str(mr_head_sha)
+    discussions, left_out = _member_discussions(
+        client, encoded, cfg, discussions)
+    if left_out:
+        print("radarhound: %d comment%s left out: not by a member of %s "
+              "(Reporter or higher)"
+              % (left_out, "" if left_out == 1 else "s", project))
     return learn_from_threads(
         root, cfg, discussions, "!%d" % mr_number,
         "%s!%d" % (project, mr_number),
