@@ -70,6 +70,7 @@ change behaviour.
 
 ### Fixed
 
+- A finding on code the change added is no longer listed as pre-existing because the verifier named a line of other code that the change rewrote elsewhere: the removed line has to read like one of the finding's lines (#454).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

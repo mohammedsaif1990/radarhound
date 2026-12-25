@@ -213,9 +213,9 @@ def _uncaused(finding, files, incremental=False):
             "is this one" % cause)
 
 
-def _removed_line_numbers(diff_text):
-    """Old-side numbers of the lines a unified diff removes."""
-    removed = set()
+def _removed_lines(diff_text):
+    """{line number (old side): text} of the lines a unified diff removes."""
+    removed = {}
     line_no = None
     for line in str(diff_text or "").split("\n"):
         line = line[:-1] if line.endswith("\r") else line
@@ -226,7 +226,7 @@ def _removed_line_numbers(diff_text):
         if line_no is None or line.startswith("\\"):
             continue
         if line.startswith("-"):
-            removed.add(line_no)
+            removed[line_no] = line[1:]
             line_no += 1
         elif not line.startswith("+"):
             line_no += 1
@@ -266,11 +266,41 @@ def _parse_base(base):
     return path, first, last
 
 
-def _base_rewritten(base, removed_of):
+#: Words of a line of code that say nothing about which code it is.
+_CODE_WORDS = frozenset(
+    "and async await bool boolean break case catch class const continue def "
+    "elif else except export extends false False final finally float for "
+    "from fun function implements import int interface lambda let new None "
+    "not null pass private protected public raise return self static str "
+    "string super switch this throw true True try undefined val var void "
+    "while with yield".split())
+
+
+def _code_names(line):
+    """The names of three or more characters that a line of code uses."""
+    return set(re.findall(r"[A-Za-z_]\w{2,}", line)) - _CODE_WORDS
+
+
+def _reads_alike(old, new_lines):
+    """Whether the removed line ``old`` reads like one of ``new_lines``, so
+    that it is the same code moved or rewritten: one of them uses two of its
+    names or more, and six of ten, or is the same line of some length."""
+    old = old.strip()
+    names = _code_names(old)
+    need = max(2, 0.6 * len(names))
+    return any(
+        (len(old) >= 12 and new.strip() == old)
+        or len(names & _code_names(new)) >= need
+        for new in new_lines)
+
+
+def _base_rewritten(base, removed_of, cited):
     """Whether ``base`` (valid: ``_base_line_exists`` passed) reaches a
     line this change removed or rewrote, one line either side for a
-    verifier that counts a line off (#238). ``removed_of(path)`` gives the
-    removed old-side numbers of a base path, or None when the diff cannot
+    verifier that counts a line off (#238), and whether that line reads like
+    one of the ``cited`` lines: a line that was rewritten but is other code
+    is not their past (#454). ``removed_of(path)`` gives the removed lines
+    of a base path by old-side number, or None when the diff cannot
     tell (a renamed file's path-limited diff shows every line as added):
     then the verifier keeps its word. A base line the change left alone is
     a sibling of the cited code, not its earlier version: new lines that
@@ -279,7 +309,8 @@ def _base_rewritten(base, removed_of):
     removed = removed_of(path)
     if removed is None:
         return True
-    return any(first - 1 <= number <= last + 1 for number in removed)
+    return any(first - 1 <= number <= last + 1 and _reads_alike(text, cited)
+               for number, text in removed.items())
 
 
 def _base_line_exists(base, new_files, base_lines):
@@ -417,8 +448,8 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     removed_numbers = {}
 
     def _removed_of(base_path):
-        """Old-side line numbers the change removed from ``base_path``,
-        or None for the old path of a renamed or copied file, whose
+        """The lines the change removed from ``base_path`` by old-side
+        number, or None for the old path of a renamed or copied file, whose
         path-limited diff shows every line as added."""
         if not removed_numbers:
             for item in files:
@@ -430,8 +461,8 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
                 else:
                     removed_numbers.setdefault(
                         _norm_path(path),
-                        _removed_line_numbers(texts.get(path, "")))
-        return removed_numbers.get(_norm_path(base_path), set())
+                        _removed_lines(texts.get(path, "")))
+        return removed_numbers.get(_norm_path(base_path), {})
 
     moves = []
 
@@ -514,11 +545,13 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             # on untouched lines needs no note, and one in a new file is new.
             # The base line must be one the change removed or rewrote: an
             # untouched line elsewhere only shows the same mistake exists
-            # beside the new code (#238).
+            # beside the new code (#238). And it must read like a cited
+            # line, or it is other code (#454).
             base = _norm_path(finding.get("base_cause"))
             if base and base != "none" and _base_line_exists(
                     base, new_files, base_lines) and _base_rewritten(
-                        base, _removed_of):
+                        base, _removed_of,
+                        [added.get(number, "") for number in cited]):
                 finding["origin_base"] = base
                 continue
             why = "every line it cites was added by this change"
