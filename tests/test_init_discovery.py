@@ -1965,6 +1965,43 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
                 "at /home/someone/projects/service/app/handlers.py"),
             "at ~/projects/service/app/handlers.py")
 
+    def test_a_long_file_name_with_a_digit_is_masked(self):
+        from radarhound import engines as engines_mod
+
+        token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb90cd"
+        for text, want in (
+                ("%s.json" % token, "***.json"),
+                ("%s.tunnel.sh:443" % token, "***.tunnel.sh:443"),
+                ("lib/%s.py" % token, "lib/***.py"),
+                # From 32 characters on, for a file as for a folder.
+                ("lib/a1%s.py" % ("b" * 29), "lib/a1%s.py" % ("b" * 29)),
+                ("lib/a1%s.py" % ("b" * 30), "lib/***.py"),
+                ("%s/x.py" % ("a" * 31), "%s/x.py" % ("a" * 31)),
+                ("%s/x.py" % ("a" * 32), "***/x.py")):
+            self.assertEqual(engines_mod._scrub("read " + text),
+                             "read " + want)
+
+    def test_a_home_folder_with_a_space_is_shortened(self):
+        from radarhound import engines as engines_mod
+
+        rest = "/projects/customer-portal/src/main/handlers/orders/x.py"
+        self.assertEqual(
+            engines_mod._scrub("at C:/Users/Jane Doe" + rest), "at ~" + rest)
+        # The words after a home folder are not taken for its name.
+        self.assertEqual(
+            engines_mod._scrub("/home/jane: cannot open src/a.py"),
+            "~: cannot open src/a.py")
+        self.assertEqual(
+            engines_mod._scrub("/home/jane and see src/a.py"),
+            "~ and see src/a.py")
+
+    def test_a_route_file_with_a_plus_is_named(self):
+        from radarhound import engines as engines_mod
+
+        for name in ("+page", "+layout", "+server", "+error"):
+            path = "at src/routes/orders/history/details/%s.ts:12" % name
+            self.assertEqual(engines_mod._scrub(path), path)
+
     def test_a_long_secret_is_still_masked(self):
         from radarhound import engines as engines_mod
 

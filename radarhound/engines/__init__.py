@@ -77,16 +77,23 @@ _SOURCE_END = re.compile(
     r"(?![\w-]|\.\w)")
 
 
+# The "+" of a SvelteKit route file, which is no sign of base64.
+_ROUTE_PLUS = re.compile(r"(?<=/)\+(?=(?:page|layout|server|error)\b)")
+
+
 def _long_run(found):
     """``***`` for a run long enough to be a secret. The path of a source
-    file stays, but for the folder names that are long enough to be a
-    secret themselves. A run in a URL is masked whole."""
+    file stays, but for each part that can be a secret itself: a long folder
+    name, and a long file name with a digit. A run in a URL is masked
+    whole."""
     run = found.group(0)
-    if ("+" in run or "=" in run
+    if ("=" in run or "+" in _ROUTE_PLUS.sub("", run)
             or not _SOURCE_END.match(found.string, found.end())
             or "://" in found.string[:found.end()].split()[-1]):
         return "***"
     *folders, name = run.split("/")
+    if len(name) >= 32 and any(char.isdigit() for char in name):
+        name = "***"
     return "/".join(["***" if len(part) >= 32 else part for part in folders]
                     + [name])
 
@@ -103,7 +110,9 @@ def _scrub(line):
     text = re.sub(r"\b(sk|pk|rk|ghp|gho|ghs|ghu|glpat|xox[abpr])[-_]"
                   r"[A-Za-z0-9_\-]{6,}", r"\1-***", text)
     text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", _long_run, text)
-    text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s]+",
+    # A name with spaces counts only when a folder follows it.
+    text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s:]+"
+                  r"(?:(?: (?-i:[A-Z])[^\\/\s:]*){1,3}(?=[\\/]))?",
                   "~", text)
     text = re.sub(r"(^|\s)@(?=\w)", r"\1@​", text)
     # The line lands in Markdown (report, PR comment) next to the note's
