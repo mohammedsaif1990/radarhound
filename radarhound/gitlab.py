@@ -743,9 +743,12 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
 
     def learned_one(note_id):
         # Saved at once: should a later item fail, as on a held lock, the
-        # next run does not record this one again.
-        learned[key] = sorted(set(learned.get(key, [])) | {note_id}, key=str)
-        save_learned(root, learned, memory_dir)
+        # next run does not record this one again. Read again under the
+        # lock: a learn run of another merge request writes this file too.
+        with feedback_mod.store_lock(root, memory_dir):
+            known = load_learned(root, memory_dir)
+            known[key] = sorted(set(known.get(key, [])) | {note_id}, key=str)
+            save_learned(root, known, memory_dir)
 
     bot_items = []
     for discussion in discussions:
