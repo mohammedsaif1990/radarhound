@@ -1979,6 +1979,33 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
             self.assertEqual(engines_mod._scrub("refused " + text),
                              "refused " + want)
 
+    def test_a_secret_beside_a_file_name_is_still_masked(self):
+        from radarhound import engines as engines_mod
+
+        token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb90cd"
+        for text, want in (
+                ("api/%s/config.json" % token, "api/***/config.json"),
+                ("%s/%s/a/config.json" % (token, token),
+                 "***/***/a/config.json"),
+                ("https://host/api/v1/keys/of/the/service/config.json",
+                 "https://***.json"),
+                ("https://host/%s.json" % token, "https://***.json"),
+                ("%s.ts.net" % token, "***.ts.net"),
+                ("%s.sh.example.com" % token, "***.sh.example.com")):
+            self.assertEqual(engines_mod._scrub("GET " + text),
+                             "GET " + want)
+
+    def test_a_source_path_that_ends_a_sentence_stays(self):
+        from radarhound import engines as engines_mod
+
+        for text in (
+                "see app/src/main/java/com/example/OrderRepository.kt.",
+                "no route at https://host, "
+                "see app/src/main/java/com/example/OrderRepository.kt",
+                "app/src/main/java/com/example/OrderRepository.test.ts)",
+                "app/AbstractOrderRepositoryFactoryImplementation.kt"):
+            self.assertEqual(engines_mod._scrub(text), text)
+
     def test_timeout_raise_and_call_log_error(self):
         # #138: "timed out" and "could not run", like the review calls,
         # and the reason lands in calls.jsonl.

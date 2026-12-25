@@ -73,17 +73,22 @@ def mask_private(text):
 # What follows a run that is the name of a source file, not a secret (#453).
 _SOURCE_END = re.compile(
     r"(?:\.\w{1,16})?\.(?:c|cpp|cs|css|go|gradle|h|html|java|js|json|jsx|kt|kts"
-    r"|md|php|py|rb|rs|sh|sql|swift|toml|ts|tsx|txt|xml|yaml|yml)(?![\w-])")
+    r"|md|php|py|rb|rs|sh|sql|swift|toml|ts|tsx|txt|xml|yaml|yml)"
+    r"(?![\w-]|\.\w)")
 
 
 def _long_run(found):
-    """``***`` for a run long enough to be a secret, or the run itself
-    when it is the path of a source file."""
+    """``***`` for a run long enough to be a secret. The path of a source
+    file stays, but for the folder names that are long enough to be a
+    secret themselves. A run in a URL is masked whole."""
     run = found.group(0)
-    if ("+" not in run and "=" not in run
-            and _SOURCE_END.match(found.string, found.end())):
-        return run
-    return "***"
+    if ("+" in run or "=" in run
+            or not _SOURCE_END.match(found.string, found.end())
+            or "://" in found.string[:found.end()].split()[-1]):
+        return "***"
+    *folders, name = run.split("/")
+    return "/".join(["***" if len(part) >= 32 else part for part in folders]
+                    + [name])
 
 
 def _scrub(line):

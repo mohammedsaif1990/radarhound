@@ -70,7 +70,7 @@ change behaviour.
 
 ### Fixed
 
-- A long file path is no longer printed as `***` in the notes of a report and in failure reasons. A run of 32 or more characters that a source file extension follows is read as a path (#453).
+- A long file path is no longer printed as `***` in the notes of a report and in failure reasons. A run of 32 or more characters that a source file extension follows is read as a path; a folder name that long in it, and a run in a URL, stay masked (#453).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).
