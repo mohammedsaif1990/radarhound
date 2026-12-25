@@ -86,21 +86,11 @@ def _long_run(found):
     return "***"
 
 
-def _long_part(found):
-    """The rule for a field that holds a path (#453): in a run that ends in
-    an extension, only a part that has 32 or more characters and a digit is
-    masked. A run without one is not taken for a file."""
-    if not _EXTENSIONS.match(found.string, found.end()):
-        return "***"
-    return "/".join(
-        "***" if len(part) >= 32 and any(c.isdigit() for c in part) else part
-        for part in found.group(0).split("/"))
-
-
-def _scrub(line, path=False):
+def _scrub(line, listed=False):
     """Mask what must not leave the machine in a posted comment: keys and
     tokens, the user's home folder, and @mentions; and keep Markdown out.
-    ``path``: the line is a field that holds a path."""
+    ``listed``: the line is where a listed finding is, which the report
+    prints as it is, so a long run in it is not masked (#453)."""
     import re
 
     text = mask_home(str(line))
@@ -109,8 +99,8 @@ def _scrub(line, path=False):
                   r"(\s*[:=]\s*|\s+)\S+", r"\1\2***", text)
     text = re.sub(r"\b(sk|pk|rk|ghp|gho|ghs|ghu|glpat|xox[abpr])[-_]"
                   r"[A-Za-z0-9_\-]{6,}", r"\1-***", text)
-    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}",
-                  _long_part if path else _long_run, text)
+    if not listed:
+        text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", _long_run, text)
     # A name with spaces counts only when a folder follows it.
     text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s:]+"
                   r"(?:(?: (?-i:[A-Z])[^\\/\s:]*){1,3}(?=[\\/]))?",

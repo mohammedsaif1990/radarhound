@@ -1985,26 +1985,25 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
             self.assertEqual(engines_mod._scrub("refused " + text),
                              "refused " + want)
 
-    def test_a_path_field_of_a_note_stays(self):
+    def test_a_finding_s_own_location_stays_in_a_note(self):
         from radarhound import engines as engines_mod
         from radarhound import output as output_mod
 
         path = "web/components/orders/history/OrderHistoryTablePaginated.tsx"
-        self.assertEqual(output_mod._note_path(path + ":13"), path + ":13")
-        token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb90cd"
+        token = "abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd"
+        # The heading of the finding prints this location as it is; only
+        # the run note hid which file it was.
+        note = output_mod.source_unread_run_note([{
+            "source_unread": True, "title": "t", "file": path,
+            "line_start": 13, "unread": [token + ".py"]}])
+        star = chr(92) + "*"
+        self.assertIn(" at %s:13, wanted %s.py)" % (path, star * 3), note)
+        # Keys and another user's home folder are masked there too.
         for text, want in (
-                # A run with no extension is not a file: a token with short
-                # parts stays masked in a path field too.
-                ("abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd", "***"),
-                # Another user's home folder is still shortened.
                 ("/home/someone/projects/service/app/handlers.py",
                  "~/projects/service/app/handlers.py"),
-                # A part of 32 or more characters with a digit is masked.
-                ("api/%s/config.json" % token, "api/***/config.json"),
-                ("lib/a1%s.py" % ("b" * 29), "lib/a1%s.py" % ("b" * 29)),
-                ("lib/a1%s.py" % ("b" * 30), "lib/***.py"),
-                ("lib/%s.py" % ("a" * 40), "lib/%s.py" % ("a" * 40))):
-            self.assertEqual(engines_mod._scrub(text, path=True), want)
+                ("api/ghp_%s/a.py" % ("abcdef" * 2), "api/ghp-***/a.py")):
+            self.assertEqual(engines_mod._scrub(text, listed=True), want)
 
     def test_a_home_folder_with_a_space_is_shortened(self):
         from radarhound import engines as engines_mod
@@ -2028,8 +2027,8 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
         for text, want in (
                 ("/home/jane Then stop", "~ Then stop"),
                 ("/home/Ann Bo Cy Di/x", "~/x"),
-                ("/home/jane Could Not Open The Src/a.py",
-                 "~ Could Not Open The Src/a.py")):
+                ("/home/jane Could Not Open Src/a.py",
+                 "~ Could Not Open Src/a.py")):
             self.assertEqual(engines_mod._scrub(text), want)
 
     def test_timeout_raise_and_call_log_error(self):
