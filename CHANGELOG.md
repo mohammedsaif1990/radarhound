@@ -70,6 +70,12 @@ change behaviour.
 
 ### Fixed
 
+- Three writes the store locks did not cover are safe now: a distillation
+  no longer drops or reverts lesson changes made while it runs, and two
+  distillations take turns (an automatic one is left for later); `rh eval` no
+  longer puts the memory and findings stores back to how it found them, which
+  reverted verdicts given during an eval; and two history imports at once add
+  an item once (#452).
 - Two commands at once, such as two `rh feedback` calls, no longer crash or lose a verdict: the memory and findings stores are locked from the read to the write. A command waits up to 30 seconds for another, then says which lock is held; the save of a review or of distilled lessons waits up to 10 minutes. On a file system that keeps no locks, such as some network shares, it writes as before and says so (#448).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
