@@ -920,16 +920,17 @@ def save_store(path, store):
         path, [store[fp] for fp in sorted(store)], "fp")
 
 
-def store_lock(store_path):
+def store_lock(store_path, wait_s=None):
     """Hold this from the read to the write of the findings store (#448)."""
-    return fsutil.file_lock(str(store_path) + ".lock")
+    return fsutil.file_lock(str(store_path) + ".lock", wait_s)
 
 
 def _with_store_lock(function):
-    """``function(store_path, ...)`` with the store locked."""
+    """``function(store_path, ...)`` with the store locked, for the writes of
+    a review: its engine calls are paid for."""
     @functools.wraps(function)
     def locked(store_path, *args, **kwargs):
-        with store_lock(store_path):
+        with store_lock(store_path, fsutil.PAID_WAIT_S):
             return function(store_path, *args, **kwargs)
     return locked
 

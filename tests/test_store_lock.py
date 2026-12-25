@@ -47,7 +47,8 @@ def _held(path):
     try:
         if not taken.wait(10):
             raise AssertionError("the lock was not taken")
-        with mock.patch.object(fsutil, "LOCK_WAIT_S", 0.2):
+        with mock.patch.object(fsutil, "LOCK_WAIT_S", 0.2), \
+                mock.patch.object(fsutil, "PAID_WAIT_S", 0.2, create=True):
             yield
     finally:
         done.set()
@@ -289,6 +290,21 @@ class WriterTest(StoreCase):
                 with self.subTest(writer=name), \
                         self.assertRaises(fsutil.LockTimeout):
                     write()
+
+    def test_a_save_of_paid_work_waits_long(self):
+        real_lock = fsutil.file_lock
+        waits = []
+
+        def timed(path, wait_s=None):
+            waits.append(wait_s)
+            return real_lock(path, wait_s)
+
+        finding = {"fp": "f1", "file": "a.py", "title": "title f1"}
+        with mock.patch.object(fsutil, "file_lock", timed):
+            findings_mod.settle_carried(self.store, "r1", [{"fp": "f1"}])
+            findings_mod.record_groups(self.store, [finding], "r1")
+            findings_mod.apply_review(self.store, "r1", [], [], self.root)
+        self.assertEqual(waits, [600, 600, 600])
 
     def test_a_bot_accept_leaves_a_verdict_given_meanwhile(self):
         feedback_mod.apply_verdict(self.root, "f1", "decline", "no")

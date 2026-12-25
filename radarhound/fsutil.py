@@ -23,6 +23,10 @@ _NAMED = set()  # store files whose damaged lines were named on stderr
 #: How long a command waits for one that is writing the same store.
 LOCK_WAIT_S = 30
 
+#: The wait of a write that saves what engine calls were paid for: giving
+#: up loses them.
+PAID_WAIT_S = 600
+
 #: How long Windows may refuse to open a lock file that is being removed. A
 #: refusal that lasts longer is about permissions.
 DENIED_WAIT_S = 2
@@ -41,7 +45,7 @@ _HELD = threading.local()
 
 
 class LockTimeout(TimeoutError):
-    """Another command held a store for all of :data:`LOCK_WAIT_S`."""
+    """Another command held a store for longer than the wait."""
 
 
 if os.name == "nt":
@@ -187,12 +191,18 @@ def write_json_lines(path, records, key=None):
     # A name of its own: two writers must not share a temporary file.
     tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
     end = os.linesep.encode("ascii")
-    with open(tmp, "wb") as handle:
-        for record in records:
-            handle.write(json.dumps(record).encode("ascii") + end)
-        for raw in damaged:
-            handle.write(raw + end)
-    replace_retry(tmp, path)
+    try:
+        with open(tmp, "wb") as handle:
+            for record in records:
+                handle.write(json.dumps(record).encode("ascii") + end)
+            for raw in damaged:
+                handle.write(raw + end)
+        replace_retry(tmp, path)
+    except BaseException:
+        # The name holds the process id: no later write would replace it.
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def is_lock_error(exc):

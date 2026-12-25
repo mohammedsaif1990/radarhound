@@ -334,6 +334,32 @@ class GitLabLearnTest(unittest.TestCase):
             lessons_mod.load_lessons(self.repo), "L2")
         self.assertEqual(lesson["accepted"], 1)
 
+    def test_a_run_that_fails_part_way_records_no_item_twice(self):
+        from radarhound import fsutil
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        record = feedback_mod.record_imported
+        calls = []
+
+        def held(root, item, memory_dir=None):
+            calls.append(item["source"])
+            if len(calls) == 2:
+                raise fsutil.LockTimeout("held")
+            return record(root, item, memory_dir=memory_dir)
+
+        with mock.patch.object(feedback_mod, "record_imported", held):
+            with self.assertRaises(fsutil.LockTimeout):
+                gitlab_mod.learn_from_gitlab(
+                    self.repo, 10, cfg, client=self.client)
+        self.assertEqual(
+            gitlab_mod.load_learned(self.repo).get("%s!10" % PROJECT),
+            [11, 12, 21])
+        gitlab_mod.learn_from_gitlab(self.repo, 10, cfg, client=self.client)
+        sources = [item["source"]
+                   for item in feedback_mod.load_feedback(self.repo)]
+        self.assertEqual(sources.count("app!10#n12"), 1)
+
     def test_second_run_adds_nothing(self):
         from radarhound.config import load as load_config
 

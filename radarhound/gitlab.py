@@ -735,12 +735,17 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
     repo_label = getattr(cfg, "repo_label", "app") or "app"
     learned = load_learned(root, memory_dir)
     seen = set(learned.get(key, []))
-    newly_seen = set()
     unread = 0
     summary = {
         "mr": int(name[1:]), "miss": 0, "bot_accepted": 0, "bot_declined": 0,
         "accepted": 0, "declined": 0,
     }
+
+    def learned_one(note_id):
+        # Saved at once: should a later item fail, as on a held lock, the
+        # next run does not record this one again.
+        learned[key] = sorted(set(learned.get(key, [])) | {note_id}, key=str)
+        save_learned(root, learned, memory_dir)
 
     bot_items = []
     for discussion in discussions:
@@ -798,7 +803,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                         continue
                     if not (_applied or {}).get("already"):
                         summary["declined"] += 1
-                    newly_seen.add(note_id)
+                    learned_one(note_id)
                 elif _says_fixed(note_body) or (
                         note.get("system")
                         and _is_changed_line_note(note)):
@@ -812,7 +817,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                         continue
                     if not (_applied or {}).get("already"):
                         summary["accepted"] += 1
-                    newly_seen.add(note_id)
+                    learned_one(note_id)
             continue
         if first.get("type") != "DiffNote" or author not in users:
             continue
@@ -937,7 +942,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                         if accepted:
                             summary["accepted"] += 1
                         _record_bot_paired(root, fp, key, memory_dir)
-            newly_seen.add(item.get("note_id"))
+            learned_one(item.get("note_id"))
             continue
         if item.get("decline_note") is not None:
             feedback_mod.record_imported(root, {
@@ -954,7 +959,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                 "distilled": False,
             }, memory_dir=memory_dir)
             summary["bot_declined"] += 1
-            newly_seen.add(item.get("note_id"))
+            learned_one(item.get("note_id"))
         else:
             from . import doctype as doctype_mod
 
@@ -983,7 +988,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "distilled": False,
                 }, memory_dir=memory_dir)
                 summary["miss"] += 1
-                newly_seen.add(item.get("note_id"))
+                learned_one(item.get("note_id"))
                 continue
             if not reviews:
                 feedback_mod.record_imported(root, {
@@ -1015,11 +1020,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "distilled": False,
                 }, memory_dir=memory_dir)
                 summary["miss"] += 1
-            newly_seen.add(item.get("note_id"))
-    if newly_seen:
-        learned[key] = sorted(
-            set(learned.get(key, [])) | set(newly_seen), key=str)
-        save_learned(root, learned, memory_dir)
+            learned_one(item.get("note_id"))
     distill_summary = feedback_mod.maybe_distill(root, cfg, memory_dir)
     distill_failed = 0
     if isinstance(distill_summary, dict):

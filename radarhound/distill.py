@@ -21,6 +21,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import fsutil
+
 DISTILL_TASK_NAME = "distill.md"
 DISTILL_LESSON_CAP = 60
 
@@ -610,7 +612,7 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
     # A long wait: the engine calls are paid, and giving up loses them.
-    with feedback_mod.store_lock(root, memory_dir, wait_s=600):
+    with feedback_mod.store_lock(root, memory_dir, fsutil.PAID_WAIT_S):
         lessons_mod.merge_counters(
             lessons, start_counts,
             lessons_mod.load_lessons(root, memory_dir))
