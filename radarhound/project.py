@@ -583,17 +583,16 @@ def init(cwd=None, no_engine=False, refresh=False):
 
     gitignore = root / ".gitignore"
     needed = [".radarhound/reviews/", ".radarhound/calls.jsonl"]
-    if gitignore.exists():
-        existing = gitignore.read_text(encoding="utf-8").splitlines()
-    else:
-        existing = []
-    have = set(line.strip() for line in existing)
+    # Only compared, never written back: a name in another encoding is fine.
+    held = (gitignore.read_text(encoding="utf-8", errors="replace")
+            if gitignore.exists() else "")
+    have = set(line.strip() for line in held.splitlines())
     missing = [line for line in needed if line not in have]
     if missing and _excluded_by_setup(root):
         missing = []
     if missing:
         with open(gitignore, "a", encoding="utf-8") as handle:
-            if existing and not gitignore.read_text(encoding="utf-8").endswith("\n"):
+            if held and not held.endswith("\n"):
                 handle.write("\n")
             for line in missing:
                 handle.write(line + "\n")

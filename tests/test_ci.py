@@ -15,7 +15,9 @@ from unittest import mock
 from radarhound import canary as canary_mod
 from radarhound import ci as ci_mod
 from radarhound import cli
+from radarhound import config as config_mod
 from radarhound import github as github_mod
+from radarhound import gitlab as gitlab_mod
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "acme/widget"
@@ -163,6 +165,130 @@ class JobTest(unittest.TestCase):
         self.assertIn("fetch-depth: 0", out)
 
 
+class GitLabJobTest(unittest.TestCase):
+    """The same command in a GitLab job (#11)."""
+
+    git = JobTest.git
+    write_event = JobTest.write_event
+    review = JobTest.review
+    ci = JobTest.ci
+
+    def setUp(self):
+        JobTest.setUp(self)
+        self.env = {"GITLAB_CI": "true",
+                    "CI_PIPELINE_SOURCE": "merge_request_event",
+                    "CI_MERGE_REQUEST_IID": "7",
+                    "CI_PROJECT_ID": "42",
+                    "CI_MERGE_REQUEST_PROJECT_ID": "42",
+                    "CI_MERGE_REQUEST_SOURCE_PROJECT_ID": "42",
+                    "CI_PROJECT_PATH": "acme/tools/widget"}
+        self.token = {"scopes": ["api"], "granular": False}
+        api = mock.patch.object(
+            gitlab_mod.GlabClient, "api",
+            side_effect=lambda path: {
+                "user": {"username": "bot"},
+                "personal_access_tokens/self": self.token}[path])
+        self.api = api.start()
+        self.addCleanup(api.stop)
+
+    def test_a_job_of_a_merge_request_reviews_and_posts(self):
+        code, checked, _out = self.ci("--scope", "latest")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.reviews, [
+            ["review", "--mr", "7", "--post", "--scope", "latest"]])
+        self.assertIn("claude", checked)
+        self.assertEqual(config_mod.load(self.repo).gitlab_project,
+                         "acme/tools/widget")
+
+    def test_the_project_of_the_job_wins_over_the_config(self):
+        config = self.repo / ".radarhound" / "config.toml"
+        config.parent.mkdir()
+        for path, after, result in (
+                ("acme/tools/widget", "acme/tools/widget", 0),
+                ("", "acme/old", 2)):
+            with self.subTest(path):
+                self.reviews.clear()
+                config.write_text('gitlab_project = "acme/old"\n'
+                                  'max_minutes = 9\n', encoding="utf-8")
+                self.env["CI_PROJECT_PATH"] = path
+                code, _checked, out = self.ci()
+                cfg = config_mod.load(self.repo)
+                self.assertEqual((cfg.gitlab_project, cfg.max_minutes),
+                                 (after, 9))
+                self.assertEqual((code, len(self.reviews)),
+                                 (result, 0 if result else 1))
+                self.assertEqual("CI_PROJECT_PATH is empty" in out,
+                                 bool(result))
+
+    def test_a_token_that_cannot_sign_in_stops_before_any_model_call(self):
+        self.api.side_effect = gitlab_mod.GlabError("401 Unauthorized")
+        code, checked, out = self.ci()
+        self.assertEqual((code, checked, self.reviews), (2, [], []))
+        for words in ("401 Unauthorized", "GITLAB_TOKEN", "scope api",
+                      "protected variable"):
+            self.assertIn(words, out)
+        self.assertFalse((self.repo / ".radarhound").exists())
+        code, checked, _out = self.ci("--dry-run")
+        self.assertEqual((code, checked, len(self.reviews)), (0, [], 1))
+
+    def test_a_token_that_cannot_write_stops_before_any_model_call(self):
+        for scopes in (["read_api", "read_user"], []):
+            with self.subTest(scopes):
+                self.token = {"scopes": scopes, "granular": False}
+                code, checked, out = self.ci()
+                self.assertEqual((code, checked, self.reviews), (2, [], []))
+                self.assertIn("only the scopes: %s; this job needs" % (
+                    ", ".join(scopes) or "none"), out)
+
+    def test_a_token_that_does_not_say_its_rights_is_accepted(self):
+        def old_gitlab(path):
+            if path != "user":
+                raise gitlab_mod.GlabError("404 Not Found")
+
+        for answer in ({"scopes": ["granular"], "granular": True},
+                       {"scopes": None}, None, old_gitlab):
+            with self.subTest(answer):
+                self.reviews.clear()
+                self.token = answer
+                if answer is old_gitlab:
+                    self.api.side_effect = old_gitlab
+                self.assertEqual((self.ci()[0], len(self.reviews)), (0, 1))
+
+    def test_a_merge_request_from_another_project_is_left_out(self):
+        for name, value in (
+                ("CI_MERGE_REQUEST_SOURCE_PROJECT_ID", "43"),
+                ("CI_MERGE_REQUEST_SOURCE_PROJECT_ID", ""),
+                ("CI_MERGE_REQUEST_PROJECT_ID", "41"),
+                ("CI_PROJECT_ID", "")):
+            with self.subTest(name, value=value):
+                with mock.patch.dict(self.env, {name: value}):
+                    code, checked, out = self.ci()
+                self.assertEqual((code, checked, self.reviews), (0, [], []))
+                self.assertIn("comes from another project", out)
+        self.api.assert_not_called()
+
+    def test_other_jobs_are_refused(self):
+        for name, value, text in (
+                ("CI_PIPELINE_SOURCE", "push", "started by push"),
+                ("CI_PIPELINE_SOURCE", "", "merge_request_event"),
+                ("CI_MERGE_REQUEST_IID", "", "CI_MERGE_REQUEST_IID"),
+                ("CI_MERGE_REQUEST_IID", "0", "CI_MERGE_REQUEST_IID"),
+                ("CI_MERGE_REQUEST_IID", "7.9", "CI_MERGE_REQUEST_IID"),
+                ("CI_MERGE_REQUEST_IID", "--help", "CI_MERGE_REQUEST_IID")):
+            with self.subTest(name, value=value):
+                with mock.patch.dict(self.env, {name: value}):
+                    code, checked, out = self.ci()
+                self.assertEqual((code, checked, self.reviews), (2, [], []))
+                self.assertIn(text, out)
+                self.assertEqual(out.count("\n"), 1)
+
+    def test_a_checkout_without_history_is_refused(self):
+        with mock.patch("radarhound.gitutil.run", return_value="true\n"):
+            code, _checked, out = self.ci()
+        self.assertEqual((code, self.reviews), (2, []))
+        self.assertIn('GIT_DEPTH: "0"', out)
+
+
 class CommandTest(unittest.TestCase):
     def test_the_options_behind_ci_go_to_the_review(self):
         with mock.patch.object(ci_mod, "run", return_value=0) as run:
@@ -224,6 +350,25 @@ class ActionFileTest(unittest.TestCase):
                        "pull-requests: write", "fetch-depth: 0",
                        "head.repo.full_name == github.repository"):
             self.assertIn(needle, workflow)
+
+    def test_the_guide_shows_a_safe_gitlab_job(self):
+        text = (ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
+        self.assertIn("## GitLab\n", text)
+        job = text.split("## GitLab\n")[1].split("```yaml\n")[1].split(
+            "```")[0]
+        for needle in ('- if: $CI_PIPELINE_SOURCE == "merge_request_event"\n',
+                       'GIT_DEPTH: "0"\n', "GITLAB_HOST: $CI_SERVER_FQDN\n",
+                       "key: radarhound-$CI_MERGE_REQUEST_IID\n",
+                       "when: always\n", "rh ci --scope latest\n"):
+            self.assertIn(needle, job)
+        # The job token cannot write comments, and no key belongs in a file.
+        self.assertNotIn("TOKEN", job)
+        self.assertNotIn("API_KEY", job)
+        action = (ROOT / "action.yml").read_text(encoding="utf-8")
+        kept = action.split("path: |\n")[1].split("key:")[0].split()
+        self.assertEqual(
+            job.split("paths:\n")[1].split("before_script:")[0].split()[1::2],
+            kept)
 
     def test_the_action_runs_in_our_own_workflow_without_a_key(self):
         text = (ROOT / ".github" / "workflows" / "action-dry-run.yml"

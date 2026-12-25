@@ -119,6 +119,19 @@ class FinishCommandTest(unittest.TestCase):
             self._command({"resume": True}, incremental=True, **failed),
             "rh review")
 
+    def test_the_engines_of_the_run_are_named(self):
+        engines = {"hunt": "two", "verify": "codex"}
+        named = "rh review --engine hunt=two --engine verify=codex"
+        self.assertEqual(
+            self._command({"engine": engines}, status="reviewed"), named)
+        # A resumed review keeps its engines and takes no --engine.
+        self.assertEqual(self._command({"engine": engines}),
+                         "rh review --resume")
+        self.assertEqual(
+            self._command({"resume": True, "engine": None}, incremental=True,
+                          verify_failures=[{"batch": 1}],
+                          engine_choice=engines), named)
+
 
 class RerunLineTest(unittest.TestCase):
     RECORD = {"status": "incomplete", "command": "rh review --pr 12"}
@@ -186,7 +199,8 @@ class ReportCommandTest(unittest.TestCase):
                  "full": True, "again": True, "scope_choice": "mr",
                  "hunt_mode": "sweep", "report_mode": "scout",
                  "pre_existing": "off", "no_fetch": True, "force": True,
-                 "title": "Fix it", "memory_dir": "notes dir"}
+                 "title": "Fix it", "memory_dir": "notes dir",
+                 "engine_choice": {"hunt": "fake", "verify": "fake"}}
         repo = self._repo()
         info, text = self._review(repo, **flags)
         self.assertEqual(info["status"], "incomplete")

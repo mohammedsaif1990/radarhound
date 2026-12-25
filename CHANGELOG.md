@@ -13,6 +13,7 @@ change behaviour.
 ### Added
 
 - `rh review --fail-on critical|major|minor` exits 6 when the review has a finding of that severity or higher, and names each one, so a pull request check can block a merge. Pre-existing and declined findings do not count; after a review of only the newest commits, findings of earlier reviews of the branch that are neither fixed nor declined do. For this, an accepted finding whose line is gone is now marked fixed, as an open one already was, and one that is not fixed yet is listed under Still open with `--scope latest` (#8).
+- `rh ci` also runs in a GitLab CI job: it reviews the merge request that started the pipeline and posts the review as a note. [docs/CI.md](docs/CI.md) has the job to copy. It leaves out a merge request from another project, and it signs in to GitLab before the first model call, so a missing token costs nothing (#11).
 - The `rh-*` commands for Codex and OpenCode: `rh setup --agent codex` and `rh slash install --agent codex` write them as skills to `.agents/skills` (type `$rh-review`), and `--agent opencode` writes command files to `.opencode/commands` (type `/rh-review`) (#13).
 - `rh setup` lets you choose the coding agent with the arrow keys and Enter; where the terminal cannot do that, it asks for a number as before (#15).
 - The check that predicts which source-text tests a change breaks reads JavaScript and TypeScript tests: `assert.ok(src.includes("..."))`, `expect(src).toContain("...")` and their opposites, when `src` is the text of a changed file (`readFileSync`). It needs no model call (#71).
@@ -37,6 +38,7 @@ change behaviour.
 - `rh lessons replace <id> --text "..."` retires a lesson and adds its new text with the same kind and scope. A finding that cites a project fact shows the fact with the day it was recorded, so a fact older than the change is easy to see (#363).
 - `rh review --engine PASS=ENGINE` runs one pass (`hunt`, `verify`, `ask`, `triage` or `classifier`) on another engine for this review only, without a config edit; the report names the choice, and an engine that has not passed `rh canary` ends the review before the first engine call instead of being replaced by another one, and no other engine takes over its failed calls (#90).
 - `rh eval --engine PASS=ENGINE` scores another engine on the answer key for this run only. The findings are matched with the key by the verify engine of the config in every run, and `rh stats` leaves such a run out (#90).
+- `rh review --profile NAME` and `rh eval --profile NAME` take the engines of several passes from the config table `[engine_profiles.NAME]`, for this run only; `--engine` wins over the profile (#90).
 - `rh compare --verify claude,codex` checks the findings of a stored review again with each of these verify engines and prints their verdicts, time and cost side by side (#90).
 - `rh threads --pr N` (GitHub) and `rh threads --mr N` (GitLab) check the review threads that nobody has resolved, from colleagues and other review bots, against the code of today, and print which ones hold, with the reason and the link. They write nothing to the request. Threads and replies of people who do not belong to the repository are left out unless you add `--all` (#93).
 - A new defect and an older copy of it stay separate findings with their own verdicts, and each names the other: the report and the posted comment say "Older copies of this defect at" with the places (#56).
@@ -77,6 +79,9 @@ change behaviour.
   (#388).
 - A finding that names a line of a file the engine knows only from the diff, such as a new test file, shows the line of that file. Before, it could show the line of the engine's task text, which is past the end of the file (#397).
 - `rh setup` no longer changes `.gitignore`: it keeps `.radarhound/` out of git in `.git/info/exclude`, as it says. `rh init` still adds its two lines in a repository that `rh setup` did not prepare (#423).
+- `rh init` no longer ends with an error on a `.gitignore` that is not UTF-8; it adds its lines and keeps the rest byte for byte.
+- When `rh setup` cannot write `.git/info/exclude`, the file keeps its lines, and the message names the files that may show up in `git status` (follow-up of #423).
+- `rh lessons retire` refuses a lesson that is retired already, so its reason and the name of the lesson that replaced it stay. It refuses an empty reason too: that made the lesson active again while the command said "retired" (follow-up of #363).
 - `rh slash install` refuses a `--prefix` that is no plain name, such as `../x`, and it and `rh setup` leave a command or skill file alone that is not UTF-8 instead of ending with an error (#13).
 - `rh canary` shows the exit code and the engine's own error line when a call fails, for example for a model without a subscription, and no longer counts a step that never ran as "write blocked" or "shell blocked" (#427).
 - The report says why findings were not put into groups, for example `Finding groups skipped: budget`; before, only the terminal said so, and for some reasons nothing did.
@@ -99,7 +104,9 @@ change behaviour.
 - The comment of `rh review --pr N --post` says which findings the verifier could not confirm: "(unsure)" in the heading and in the count line, and the reason under "Not confirmed". They looked like confirmed ones (#408).
 - The same comment writes the reviewer's home folder as `~` in the text of a finding (#408).
 - A review after the base was merged into the branch no longer reports the base's own changes as new. In a file that both changed, it now reads only the lines of the branch, which `git merge-tree` tells apart (git 2.38 or newer). In a file where that merge has a conflict, it reads all lines that differ from the base, and the report names the file. With an older git it still reads the base's lines in such files, and the report says so (#201).
+- The comment of `rh review --post` names the lessons that a finding cites, with the day of a fact, because a change can be newer than the fact. The words of a lesson are not posted.
 - A damaged line in `.radarhound/findings.jsonl`, such as a merge marker or a line that was cut short, no longer ends `rh review` with a traceback after every engine call, nor `rh feedback` and `rh stats`. The line is skipped and named on stderr, and a later save keeps it, in `lessons.jsonl` and `feedback.jsonl` too. When a merge left two lines of one finding, an open one no longer replaces one with a verdict (#415).
+- The same holds for the other stored files. A damaged line in `.radarhound/calls.jsonl` no longer empties the engine, time and token lines of the report or ends the review, a review file that vanishes during a review no longer hides the other earlier reviews, and a damaged entry in a stored review no longer ends `rh review --resume`. `rh learn --import-history` leaves out a line that it cannot read and says so, and names a file that it cannot read (follow-up of #415).
 
 ## [0.1.21] - 2026-12-23
 

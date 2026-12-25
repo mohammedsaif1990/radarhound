@@ -8,19 +8,23 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from radarhound import feedback, findings, fsutil, lessons
+from radarhound import (doctype, feedback, findings, fsutil, lessons, output,
+                        review)
 from radarhound.cli import main
 from tests.test_fetch_scope_timing import (_chdir_init, _commit,
                                            _empty_engines, _git, _make_repo,
                                            _write_config_canary)
+from tests.test_token_usage import _payload
 
 MARKER = b"<" * 7 + b" HEAD"
 CUT = b'"b2", "sta'
 NOT_UTF8 = b'{"fp": "c3", "title": "' + bytes([0xFF]) + b'"}'
 NO_NAME = b'{"fp": 5, "id": 5}'
+NESTED = bytes([91]) * 100000  # opening brackets
 
 
 class DamagedStoreTest(unittest.TestCase):
@@ -93,6 +97,66 @@ class DamagedStoreTest(unittest.TestCase):
         self.path.write_bytes(codecs.BOM_UTF8 + b'{"fp": "a1"}')
         self.assertEqual(fsutil.read_json_lines(self.path),
                          ([{"fp": "a1"}], []))
+
+    def test_a_path_through_a_file_reads_as_a_missing_file(self):
+        with mock.patch.object(Path, "read_bytes",
+                               side_effect=NotADirectoryError(20, "no")):
+            self.assertEqual(fsutil.read_json_lines(self.path), ([], []))
+
+    def test_every_reader_of_the_call_log_skips_a_damaged_line(self):
+        good = {"review_id": "r1", "stage": "ask", "engine": "one", "rc": 0,
+                "seconds": 60, "in_tokens": 5, "pass": "doctype",
+                "ts": datetime.now(timezone.utc).isoformat()}
+        bad = dict(good, engine="two", rc=1, error="busy")
+        for damaged in (NOT_UTF8, NESTED):
+            with self.subTest(damaged=damaged[:9]):
+                self.path.write_bytes(b"\n".join(
+                    [damaged] + [json.dumps(row).encode("ascii")
+                                 for row in (good, bad)]))
+                self.assertEqual(
+                    review._stage_engines(self.path, "r1", "ask"), ["one"])
+                self.assertIn("1 failed call, 1.0 min, last error: busy",
+                              review._stage_failure_text(
+                                  self.path, "r1", "ask", "two"))
+                self.assertEqual(
+                    review._time_by_pass_rows(self.path, "r1")[0]["calls"], 2)
+                self.assertEqual(
+                    review._token_totals(self.path, "r1")["in"], 10)
+                self.assertEqual(
+                    doctype.recent_classifier_failures(self.path, "two"), 1)
+
+    def test_a_review_file_that_vanished_hides_no_other(self):
+        for name in ("20260101-000000-a", "20260102-000000-b"):
+            (self.root / (name + ".json")).write_text(
+                json.dumps({"id": name, "branch": "feat"}), encoding="utf-8")
+        real = Path.stat
+
+        def stat(path, **options):
+            if path.name == "20260101-000000-a.json":
+                raise FileNotFoundError(2, "gone")
+            return real(path, **options)
+
+        read = Path.read_text
+
+        def read_text(path, **options):
+            stat(path)
+            return read(path, **options)
+
+        with mock.patch.object(Path, "stat", stat), \
+                mock.patch.object(Path, "read_text", read_text):
+            found = review._branch_reviews(self.root, "feat")
+        self.assertEqual(list(found), ["20260102-000000-b"])
+
+    def test_a_report_leaves_out_a_refuted_entry_it_cannot_show(self):
+        payload, scope = _payload(None)
+        claim = {"title": "Real claim", "file": "f.py", "line_start": 3}
+        payload["refuted"] = [
+            "text", None, {"finding": "text"},
+            {"finding": None, "decided": "by design"},
+            {"finding": claim, "reason": "it is guarded"}]
+        text = output.render_markdown(payload, [], scope)
+        self.assertIn("- Real claim (f.py:3): it is guarded\n", text)
+        self.assertNotIn("by design", text)
 
 
 class DamagedStoreReviewTest(unittest.TestCase):

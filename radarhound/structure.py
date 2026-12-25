@@ -181,8 +181,15 @@ def _js_file_read(subject, text, code, pos):
         return None
     lead = code[:parts[0].start()]
     start = ""
-    of_test = r"(?:__dirname|import\.meta\.dirname)\s*,\s*|(?<=URL.)"
-    if re.fullmatch(_JS_PATH_CALLS + "(?:" + of_test + ")", lead) and (
+    of_test = r"(?:__dirname|import\.meta\.dirname)\s*,\s*|(?<=URL.)\s*"
+    if re.fullmatch(r"\s*(?:(?:\w+\.)*fileURLToPath\(\s*)?"
+                    r"(?:require|import\.meta)\.resolve\(\s*", lead):
+        first = parts[0][1][1:]
+        if re.search(r"\bpaths\b", code) or not first.startswith(
+                (".", "${__dirname}/")):
+            return None  # another folder, or a file of a package
+        start = "test" if first[0] == "." else "run"
+    elif re.fullmatch(_JS_PATH_CALLS + "(?:" + of_test + ")", lead) and (
             "URL(" not in lead or "import.meta.url" in code):
         start = "test"
     elif re.fullmatch(_JS_PATH_CALLS + r"(?:process\.cwd\(\)\s*,\s*)?", lead):
@@ -424,10 +431,16 @@ _IS_BOOL_RE = re.compile(
     r"(true|truthy|false|falsy)\b", re.IGNORECASE)
 
 
-def _only_code(text, js=False):
-    """``text`` with every string and comment blanked, same length."""
-    return (_JS_NO_CODE_RE if js else _NO_CODE_RE).sub(
-        lambda match: re.sub(r"[^\n]", " ", match.group()), text)
+def _only_code(text, js=False, strings=False):
+    """``text`` with every comment blanked, and every string, too, unless
+    ``strings``; same length."""
+    def blank(match):
+        part = match.group()
+        if strings and not re.match(r"/[/*]", part):
+            return part
+        return re.sub(r"[^\n]", " ", part)
+
+    return (_JS_NO_CODE_RE if js else _NO_CODE_RE).sub(blank, text)
 
 
 def _bracket(code, pos, step):
@@ -460,7 +473,8 @@ def _read_assertion(text, code, start, end):
     ``wanted`` says whether the test wants the text to be there; it is None
     when the assertion around it cannot be read (an ``if``, a ``val``, a
     condition inside a lambda). ``subject`` is the expression whose text is
-    searched. ``code`` is ``_only_code(text)``.
+    searched. ``text`` has its comments blanked, ``code`` its strings, too
+    (``_only_code``).
     """
     pos = start
     wanted = True
@@ -825,6 +839,7 @@ def stale_text_pins(root, scope, cfg):
         except Exception:
             val_files = {}
         code = _only_code(text, js)
+        words = _only_code(text, js, strings=True)
         for number, line, line_start, matches in _pin_lines(text, js):
             for pin_match in matches:
                 raw = pin_match.group(2)
@@ -843,7 +858,7 @@ def stale_text_pins(root, scope, cfg):
                 if code[pin_start] != ".":
                     continue  # in a comment
                 wanted, subject = _read_assertion(
-                    text, code, pin_start, line_start + pin_match.end())
+                    words, code, pin_start, line_start + pin_match.end())
                 if method == "contains":
                     if wanted is None:
                         continue
@@ -963,7 +978,8 @@ def stale_text_pins(root, scope, cfg):
                                                  _basename(blamed.path))),
                         "trigger": trigger,
                         "evidence": [raw_line, blamed.path],
-                        "body": base_body + " Scope: %s." % chain[:120],
+                        "body": base_body + " Scope: %s." % (
+                            " ".join(chain.split())[:120]),
                         "structure_pin": True,
                     })
                     continue

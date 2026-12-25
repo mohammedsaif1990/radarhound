@@ -66,8 +66,9 @@ def blocking(json_path, level):
             path.parent.parent / "findings.jsonl")
     except _BROKEN:
         print("radarhound: --fail-on %s: findings.jsonl could not be read, "
-              "so declined and fixed findings count too" % level,
-              file=sys.stderr)
+              "so %s findings count too" % (
+                  level, "declined and fixed" if payload.get("incremental")
+                  else "declined"), file=sys.stderr)
         store = {}
 
     def status(item):

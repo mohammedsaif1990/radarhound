@@ -81,8 +81,18 @@ the review ends.
 Which model runs which pass is config: `ask_engine`, `hunt_engines`,
 `verify_engine` and `distill_engine`. To try another engine without editing
 the config, run `rh review --engine verify=codex` (once per pass: `hunt`,
-`verify`, `ask`, `triage`, `classifier`); the report's header names it. The
-engine must have passed `rh canary` first, and the review stops if it has not.
+`verify`, `ask`, `triage`, `classifier`); the report's header names it. To
+change several passes at once, give them a name in the config and run
+`rh review --profile cross`:
+
+```toml
+[engine_profiles.cross]
+hunt = "claude"
+verify = "codex"
+```
+
+The engine must have passed `rh canary` first, and the review stops if it has
+not.
 No other engine takes over when a call of the chosen one fails.
 
 ## 3. Read the report

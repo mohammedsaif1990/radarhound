@@ -83,6 +83,14 @@ class InitTest(unittest.TestCase):
         self.assertEqual(lines.count(".radarhound/reviews/"), 1)
         self.assertEqual(lines.count(".radarhound/calls.jsonl"), 1)
 
+    def test_a_gitignore_in_another_encoding_keeps_its_bytes(self):
+        gitignore = self.repo / ".gitignore"
+        gitignore.write_bytes(b"caf\xe9/")
+        self.assertEqual(main(["init"]), 0)
+        self.assertEqual(
+            gitignore.read_bytes().splitlines(),
+            [b"caf\xe9/", b".radarhound/reviews/", b".radarhound/calls.jsonl"])
+
     def test_only_the_exclude_line_of_setup_replaces_the_gitignore_lines(self):
         # The ignore file of the user is no reason: teammates lack it.
         own = self.repo / "own-ignore"

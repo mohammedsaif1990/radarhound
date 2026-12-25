@@ -140,15 +140,20 @@ def _rerun_command(memory_dir=None, **flags):
     """The ``rh review`` command with the flags of this run (#327).
 
     ``flags`` maps each flag's name to its value: True for a switch that
-    was given, None or False for a flag that was not. The command line
-    always passes a ``memory_dir``; its default is not named.
+    was given, None or False for a flag that was not, a dict for a flag
+    that is given once per ``key=value``. The command line always passes a
+    ``memory_dir``; its default is not named.
     """
     words = ["rh"]
     if memory_dir not in (None, ".radarhound/memory"):
         words.append(_flag_arg("memory_dir", memory_dir))
     words.append("review")
-    words += [_flag_arg(name, value) for name, value in flags.items()
-              if value is not None and value is not False]
+    for name, value in flags.items():
+        if isinstance(value, dict):
+            words += [_flag_arg(name, "%s=%s" % pair)
+                      for pair in value.items()]
+        elif value is not None and value is not False:
+            words.append(_flag_arg(name, value))
     return " ".join(words)
 
 
@@ -166,11 +171,12 @@ def _finish_command(payload, flags):
         # The other flags --resume refuses, or takes from this review.
         return _rerun_command(**dict(
             flags, resume=True, full=None, again=None, pre_existing=None,
-            decided=None))
+            decided=None, engine=None))
     if flags.get("resume"):
         # It cannot be resumed again: review the same range anew.
         flags = dict(flags, resume=None,
-                     full=payload.get("incremental") is False)
+                     full=payload.get("incremental") is False,
+                     engine=payload.get("engine_choice"))
     return _rerun_command(**flags)
 
 
@@ -564,12 +570,17 @@ def _branch_reviews(reviews_dir, state_key):
     """``{review id: the stored review}`` for every review of
     ``state_key`` (the branch), oldest first; the ids alone name its
     earlier reviews. An id starts with its second; after that comes a
-    commit, which says nothing about the order, so the file's time does."""
+    commit, which says nothing about the order, so the file's time does. A
+    file that vanishes in the meantime is left out."""
+    def age(path):
+        try:
+            return path.name[:15], path.stat().st_mtime_ns
+        except OSError:
+            return path.name[:15], 0
+
     out = {}
     try:
-        paths = sorted(
-            Path(reviews_dir).glob("*.json"),
-            key=lambda path: (path.name[:15], path.stat().st_mtime_ns))
+        paths = sorted(Path(reviews_dir).glob("*.json"), key=age)
     except OSError:
         return out
     for path in paths:
@@ -2766,23 +2777,23 @@ def _latest_state_error(key):
     raise SystemExit(2)
 
 
-def _stage_engines(calls_file, review_id, stage):
-    """Engines with a successful ``stage`` call in this review, in order."""
+def _own_calls(calls_file, review_id):
+    """The entries of ``calls.jsonl`` that belong to this review. A line that
+    cannot be read is left out: it must not end a review, nor hide the other
+    calls (#415)."""
     try:
-        text = Path(calls_file).read_text(encoding="utf-8")
+        entries = fsutil.read_json_lines(calls_file)[0]
     except (OSError, TypeError, ValueError):
         return []
+    return [entry for entry in entries
+            if entry.get("review_id") == review_id]
+
+
+def _stage_engines(calls_file, review_id, stage):
+    """Engines with a successful ``stage`` call in this review, in order."""
     names = []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if (not isinstance(entry, dict)
-                or entry.get("review_id") != review_id
-                or entry.get("stage") != stage):
+    for entry in _own_calls(calls_file, review_id):
+        if entry.get("stage") != stage:
             continue
         try:
             failed = int(entry.get("rc", 0) or 0) != 0
@@ -2809,23 +2820,11 @@ _SIGN_IN_HINT = re.compile(
 
 def _stage_failure_text(calls_file, review_id, stage, engine):
     """How the failed ``stage`` calls of ``engine`` failed, or ""."""
-    try:
-        text = Path(calls_file).read_text(encoding="utf-8")
-    except (OSError, TypeError, ValueError):
-        return ""
     failed_count = 0
     total_seconds = 0.0
     last_error = ""
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if (not isinstance(entry, dict)
-                or entry.get("review_id") != review_id
-                or entry.get("stage") != stage
+    for entry in _own_calls(calls_file, review_id):
+        if (entry.get("stage") != stage
                 or str(entry.get("engine") or "") != engine):
             continue
         try:
@@ -2882,23 +2881,9 @@ def _time_by_pass_rows(calls_file, review_id):
     ``stage`` when set else by ``pass``. Returns rows sorted by engine
     seconds, largest first.
     """
-    try:
-        text = Path(calls_file).read_text(encoding="utf-8")
-    except (OSError, TypeError, ValueError):
-        return []
     groups = {}
     order = []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("review_id") != review_id:
-            continue
+    for entry in _own_calls(calls_file, review_id):
         key = entry.get("stage") or entry.get("pass") or "?"
         try:
             secs = float(entry.get("seconds", 0.0) or 0.0)
@@ -2948,10 +2933,6 @@ def _token_totals(calls_file, review_id):
     ``in_tokens`` only (cache is NOT part of it) and ``cost_usd``
     sums over calls that have it (None when none do).
     """
-    try:
-        text = Path(calls_file).read_text(encoding="utf-8")
-    except (OSError, TypeError, ValueError):
-        return None
     fields = ("in_tokens", "out_tokens", "cache_read_tokens",
               "cache_write_tokens", "cost_usd")
     in_n = 0
@@ -2962,17 +2943,7 @@ def _token_totals(calls_file, review_id):
     cost_seen = False
     with_usage = 0
     calls = 0
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("review_id") != review_id:
-            continue
+    for entry in _own_calls(calls_file, review_id):
         calls += 1
         if not any(field in entry for field in fields):
             continue
@@ -3159,6 +3130,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         _fail("cannot resume %s: %s" % (source.get("id"), reason),
               code=2)
     cfg.decided = list(source.get("decided") or [])
+    # For the command that starts over: the file of the first part.
+    rerun_flags = dict(rerun_flags, decided=source.get("decided_file"))
     # Step 1: rederive range, base_sha and chunks from the source.
     from . import scope as scope_mod
     key = scope_mod.state_key(root, head_ref, scope.head_sha)
@@ -3575,8 +3548,10 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
     merged["findings"] = list(shown_findings)
     if variants:
         merged["variants"] = variants
+    # The first run numbered its groups from 1, as this one does.
     merged["mode_hidden"] = list(resume_mod._union_by_fp(
-        source.get("mode_hidden"), hidden_findings))
+        resume_mod.strip_group_keys(source.get("mode_hidden")),
+        hidden_findings))
     try:
         merged["lesson_texts"] = output_mod.cited_lessons(
             merged, all_lessons)
@@ -3781,7 +3756,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         scope=scope_choice if scope_choice != "auto" else None,
         hunt_mode=hunt_mode, mode=report_mode, pre_existing=pre_existing,
         title=title, description_file=description_file, decided=decided,
-        post=post, no_fetch=no_fetch, force=force)
+        engine=engine_choice, post=post, no_fetch=no_fetch, force=force)
     start = Path(repo) if repo is not None else Path.cwd()
     root = project_mod.find_root(start)
     cfg = config_mod.load(root)
@@ -3852,7 +3827,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
              "scope": scope_choice if scope_choice != "auto" else None,
              "scope_choice": None, "hunt_mode": hunt_mode,
              "again": again, "pre_existing": None,
-             "engine_choice": engine_choice},
+             "engine_choice": engine_choice, "decided": decided},
         )
         if again:
             print("radarhound: --resume cannot be used with --again",
@@ -4773,6 +4748,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         payload["variants"] = variants
     payload["command"] = _finish_command(payload, rerun_flags)
     payload["decided"] = list(cfg.decided)
+    payload["decided_file"] = decided and str(decided)
     if doc_missing_refs:
         payload["doc_missing_refs"] = list(doc_missing_refs)
         payload["doc_missing_refs_total"] = doc_missing_total

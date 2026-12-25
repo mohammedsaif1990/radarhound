@@ -305,7 +305,7 @@ class EvalRunTest(unittest.TestCase):
                 engines=engines, hunt_mode="sweep",
                 engine_choice={"verify": "other"})
         self.assertEqual(recalls, [1.0])
-        self.assertIn("chosen for this run with --engine: verify=other",
+        self.assertIn("chosen on the command line for this run: verify=other",
                       out.getvalue())
         asked = [call["task"] for call in engines["other"].calls]
         self.assertEqual(len(asked), 1)

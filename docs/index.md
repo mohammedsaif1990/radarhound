@@ -10,8 +10,8 @@ The source, the install steps and the full README are in the
 
 - [Walkthrough](WALKTHROUGH.md): one change through a full cycle, from install
   to a learned lesson
-- [Review every pull request](CI.md): the GitHub Action, the workflow to copy
-  and what to know before you use it
+- [Review every pull request](CI.md): the GitHub Action and the GitLab CI job,
+  the file to copy and what to know before you use it
 - [Results](TRIAL.md): the author's records against a paid reviewer
 
 ## Policies

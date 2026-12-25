@@ -136,13 +136,16 @@ def exclude_paths(root, patterns):
     """Add ``patterns`` to ``.git/info/exclude`` unless they are in it already.
 
     Returns the patterns added, or None when the file cannot be read or
-    written. It is local to this clone, so nothing in the repository changes.
+    written; the file is then as it was. It is local to this clone, so
+    nothing in the repository changes.
     """
+    from . import fsutil
     from . import project as project_mod
 
     exclude = project_mod.exclude_file(root)
     if exclude is None:
         return None
+    exclude = exclude.resolve()  # a link stays a link
     try:
         current = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
     except (OSError, UnicodeError):
@@ -155,10 +158,14 @@ def exclude_paths(root, patterns):
     if text and not text.endswith("\n"):
         text += "\n"
     text += "".join("%s\n" % pattern for pattern in added)
+    tmp = exclude.with_name(exclude.name + ".tmp")
     try:
         exclude.parent.mkdir(parents=True, exist_ok=True)
-        exclude.write_text(text, encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
+        fsutil.replace_retry(tmp, exclude)
     except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
         return None
     return added
 
@@ -226,8 +233,13 @@ def run(agent=None, yes=False, canary=True, cwd=None, ask=input, stream=None):
         local.append(slashagents.IGNORED[agent])
     added = exclude_paths(root, local)
     if added is None:
-        out.skip("Cannot use .git/info/exclude; .gitignore keeps the reviews "
-                 "and the call log out of git instead")
+        if project_mod._excluded_by_setup(root):
+            out.skip("Cannot write .git/info/exclude")
+        else:
+            out.skip("Cannot use .git/info/exclude; .gitignore keeps the "
+                     "reviews and the call log out of git instead")
+        for pattern in local[1:]:
+            out.skip("%s may show up in git status" % pattern)
     elif added:
         out.ok("Kept out of git (in .git/info/exclude): %s" % ", ".join(added))
     else:
