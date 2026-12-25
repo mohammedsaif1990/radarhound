@@ -42,9 +42,9 @@ def load_probe_group_prefix():
 # One claim or a range of them; a list only after "claims".
 _CLAIM_NUMBER = re.compile(
     r"\b(?:(?:the|this|that|a|an) )?"
-    r"(?:claims #?\d+(?:(?:,? and |, | & |-| to )#?\d+)*"
-    r"|claim #?\d+(?:(?:-| to )#?\d+)?)\b", re.IGNORECASE)
-_CLAIM_SPAN = re.compile(r"(\d+)(?:(?:-| to )#?(\d+))?")
+    r"(?:claims #?\d+(?:(?:,? and |,? or |, ?| & |-|–| to )#?\d+)*"
+    r"|claim #?\d+(?:(?:-|–| to )#?\d+)?)\b", re.IGNORECASE)
+_CLAIM_SPAN = re.compile(r"(\d+)(?:(?:-|–| to )#?(\d+))?")
 
 
 def _name_claims(text, claims):

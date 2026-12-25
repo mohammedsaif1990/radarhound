@@ -404,8 +404,27 @@ class GroupWiringB9hTest(unittest.TestCase):
         by_rank = {q["rank"]: q for q in out["questions"] if q.get("kept")}
         self.assertEqual(by_rank[3]["no_defect_why"],
                          "Handled the same way as the claim about a.py:1.")
-        self.assertIn("for this claim write the no_defect line",
+        self.assertIn("the lower number when two claims state the same defect",
                       out["probe"].calls[0]["task"])
+
+    def test_a_list_with_or_a_dash_or_a_bare_comma_is_named_in_full(self):
+        group_answer = "\n".join([
+            _finding_line(
+                start=5, claim=2, title="t2", extra={
+                    "body": "Unlike claims 1 or 3, claims 1,3 and claims "
+                            "1, or 3.",
+                    "trigger": "See claims 1%s3." % chr(0x2013)}),
+            _no_defect_line(1, why="why one"),
+            _no_defect_line(3, why="why three"),
+            _done_line(),
+        ])
+        out = self._run(self._three_claims(), [(group_answer, 0)])
+        got = [f for f in out["findings"] if f.get("question") == 2]
+        two = "the claims about a.py:1 and a.py:9"
+        self.assertEqual(got[0]["body"],
+                         "Unlike %s, %s and %s." % (two, two, two))
+        self.assertEqual(got[0]["trigger"],
+                         "See the claims about a.py:1, a.py:5 and a.py:9.")
 
     def test_a_claim_number_counts_within_its_own_group(self):
         ask_lines = [
