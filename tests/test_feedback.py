@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import feedback as feedback_mod
 from radarhound import findings as findings_mod
@@ -76,6 +77,12 @@ class FeedbackTest(unittest.TestCase):
             self.repo / ".radarhound" / "findings.jsonl",
             {fp: _finding_record(fp, lessons)})
 
+    def _stores(self):
+        return (findings_mod.load_store(
+                    self.repo / ".radarhound" / "findings.jsonl"),
+                feedback_mod.load_feedback(self.repo),
+                lessons_mod.load_lessons(self.repo))
+
     def test_accept_updates_status_history_and_lesson(self):
         self._store("a" * 16, ["L1"])
         item = feedback_mod.record_feedback(
@@ -113,6 +120,59 @@ class FeedbackTest(unittest.TestCase):
         lesson = lessons_mod.get_lesson(
             lessons_mod.load_lessons(self.repo), "L1")
         self.assertEqual(lesson["declined"], 1)
+
+    def test_a_verdict_whose_save_failed_counts_once_when_repeated(self):
+        fp = "e" * 16
+        for first, broken in (
+                (None, (feedback_mod, "append_feedback")),
+                ("accept", (feedback_mod, "save_feedback")),
+                (None, (lessons_mod, "save_lessons")),
+                ("accept", (lessons_mod, "save_lessons")),
+                (None, (lessons_mod, "regenerate_md")),
+                ("accept", (lessons_mod, "regenerate_md")),
+                (None, (findings_mod, "save_store")),
+                ("accept", (findings_mod, "save_store"))):
+            with self.subTest(first=first, broken=broken[1]):
+                self._store(fp, ["L1"])
+                lessons = lessons_mod.load_lessons(self.repo)
+                lessons[0].update(accepted=5, declined=5)
+                lessons_mod.save_lessons(self.repo, lessons)
+                feedback_mod.save_feedback(self.repo, [])
+                if first:
+                    feedback_mod.apply_verdict(self.repo, fp, first)
+                before = self._stores()
+                with mock.patch.object(*broken, side_effect=OSError("full")):
+                    with self.assertRaises(OSError):
+                        feedback_mod.apply_verdict(self.repo, fp, "decline")
+                after = self._stores()
+                # The finding is marked last, when its verdict is saved.
+                self.assertEqual(after[0], before[0])
+                if broken[1] not in ("regenerate_md", "save_store"):
+                    self.assertEqual(after, before)
+                feedback_mod.apply_verdict(self.repo, fp, "decline")
+                self.assertEqual(self._stores()[0][fp]["status"], "declined")
+                lesson = lessons_mod.load_lessons(self.repo)[0]
+                self.assertEqual((lesson["accepted"], lesson["declined"]),
+                                 (5, 6))
+                self.assertEqual(
+                    [item["kind"] for item in
+                     feedback_mod.load_feedback(self.repo)
+                     if not item.get("superseded")], ["declined"])
+
+    def test_a_verdict_without_lessons_is_stored(self):
+        self._store("f" * 16, [])
+        feedback_mod.apply_verdict(self.repo, "f" * 16, "decline")
+        store, items, _lessons = self._stores()
+        self.assertEqual(store["f" * 16]["status"], "declined")
+        self.assertEqual([item["kind"] for item in items], ["declined"])
+
+    def test_a_lesson_that_never_helped_retires(self):
+        lessons = lessons_mod.load_lessons(self.repo)
+        lessons[0]["hits"] = 10
+        lessons_mod.save_lessons(self.repo, lessons)
+        self._store("f" * 16, ["L1"])
+        feedback_mod.apply_verdict(self.repo, "f" * 16, "decline")
+        self.assertTrue(lessons_mod.load_lessons(self.repo)[0]["retired"])
 
     def test_unknown_fp_exits_2_naming_it(self):
         err = io.StringIO()

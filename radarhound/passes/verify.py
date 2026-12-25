@@ -552,7 +552,7 @@ def _verdict_lines(text):
             continue
         try:
             index = int(obj.get("index"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if index in by_index:
             continue

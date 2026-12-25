@@ -655,7 +655,46 @@ class ReviewInfoB15Test(unittest.TestCase):
         self.assertGreater(info["unanswered"], 0)
         self.assertEqual(info["asked"], len(info["chunks"]))
         self.assertEqual(info["unit"], "hunt chunks")
-        self.assertEqual(info["incomplete_reason"], "engine failures")
+        self.assertEqual(info["incomplete_reason"],
+                         "engine failures; unreadable answers: %d"
+                         % info["unanswered"])
+
+    def test_the_report_names_the_kinds_of_the_failures(self):
+        from radarhound import engines as engines_mod
+        from radarhound.cli import main as cli_main
+        from radarhound.engines.fake import FakeEngine
+        from radarhound.output import incomplete_warning
+
+        repo = self._incomplete_repo()
+        engines_mod.register("fake", FakeEngine(responses={"*": ""}))
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            self.assertEqual(cli_main(["review"]), 1)
+        [report] = (Path(repo) / ".radarhound" / "reviews").glob("*.md")
+        warning = report.read_text(encoding="utf-8").splitlines()[0]
+        self.assertRegex(
+            warning, r"not answered \(engine failures; failed calls: \d+ x "
+            r"empty answer\)\. This is not a clean result\. Each failed call "
+            r"is in \.radarhound/calls\.jsonl")
+        # The terminal says the same as the report.
+        self.assertIn(warning, err.getvalue().splitlines())
+        payload = {"status": "incomplete", "hunt_failures": [1],
+                   "chunks": [1], "failure_kinds": {"exit 2": 1,
+                                                    "timed out": 3}}
+        self.assertIn("(engine failures; failed calls: 3 x timed out, "
+                      "1 x exit 2)", incomplete_warning(payload))
+        for kinds in (None, {}, ["x"], {"exit 2": "many"}):
+            self.assertIn("(engine failures). This is not a clean result.",
+                          incomplete_warning(dict(payload,
+                                                  failure_kinds=kinds)))
+        self.assertIn("(calls)", incomplete_warning(
+            dict(payload, budget_hit="calls")))
+        # A call that was repeated is not the cause of an unreadable answer.
+        rows = [{"reason": "unparsed"}, {"reason": "rc"}, 1]
+        payload.update(hunt_failures=rows, probe_failures=rows,
+                       failure_kinds={"timed out": 1})
+        self.assertIn("(engine failures; unreadable answers: 2; failed "
+                      "calls: 1 x timed out)", incomplete_warning(payload))
 
     def test_cli_warns_on_stderr_and_stays_exit_1(self):
         from radarhound.cli import main as cli_main

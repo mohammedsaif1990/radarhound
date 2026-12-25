@@ -73,6 +73,16 @@ change behaviour.
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).
+- An infinite number in an engine's answer, such as a line `1e999`, no longer
+  ends the run with a traceback. The entry that holds it is left out.
+- `rh feedback` counts a verdict once when it could not be saved and the
+  command is run again. Before, the lessons behind the finding could count it
+  twice. When the lessons cannot be saved, `rh learn` counts an agreement
+  later, and a distillation reads its feedback again; both were lost before.
+- An incomplete review whose engine calls failed says how they failed, for
+  example "engine failures; failed calls: 3 x timed out, 1 x exit 2", and
+  where each failed call is listed. It also counts the answers that could
+  not be read.
 - In a posted comment, the link to a file with a space or another special sign in its name works, and a line break in the name no longer ends the code text around it (part of #56).
 - A codex call that fails because the network is down is named a network error, so an offline `rh review` with codex stops after two slow calls too (#328).
 - `rh review` no longer exits 1 for a complete review when a call failed on one engine and the fallback engine answered in its place. When a complete review still exits 1, because a call of an optional step failed, it now says so and names the step (#383).

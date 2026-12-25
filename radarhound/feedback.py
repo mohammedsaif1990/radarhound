@@ -250,8 +250,8 @@ def apply_verdict(root, fp, verb, reason="", source=None,
         covered.append(member_fp)
     covered_where = [(member_fp, _where(store.get(member_fp)))
                      for member_fp in covered]
-    findings_mod.save_store(store_path, store)
     if unchanged:
+        findings_mod.save_store(store_path, store)
         # Nothing new for this finding, but a head still covers members
         # that joined its group since (they were open).
         result = {"fp": fp, "kind": kind, "status": status, "already": "same"}
@@ -267,6 +267,7 @@ def apply_verdict(root, fp, verb, reason="", source=None,
         if reason:
             entry["reason"] = reason
         save_feedback(root, items, memory_dir)
+        findings_mod.save_store(store_path, store)
         result = dict(entry)
         result.update(already="updated", status=status)
         if covered:
@@ -291,8 +292,7 @@ def apply_verdict(root, fp, verb, reason="", source=None,
     }
     if covered:
         item["group_members"] = covered
-    # Lesson counts: take back every superseded item's, add the new one's,
-    # and save once.
+    # Lesson counts: take back every superseded item's, add the new one's.
     changes = {}
     for entry in earlier:
         field = "declined" if entry.get("kind") == "declined" else "accepted"
@@ -301,18 +301,6 @@ def apply_verdict(root, fp, verb, reason="", source=None,
     field = "declined" if kind == "declined" else "accepted"
     for lesson_id in lesson_ids:
         changes[(lesson_id, field)] = changes.get((lesson_id, field), 0) + 1
-    if any(changes.values()):
-        lessons = lessons_mod.load_lessons(root, memory_dir)
-        for (lesson_id, name), delta in changes.items():
-            lesson = lessons_mod.get_lesson(lessons, lesson_id)
-            if lesson is None or not delta:
-                continue
-            try:
-                lesson[name] = max(0, int(lesson.get(name, 0)) + delta)
-            except (TypeError, ValueError):
-                lesson[name] = max(0, delta)
-        lessons_mod.check_retirement(lessons)
-        lessons_mod.save_and_regenerate(root, lessons, memory_dir)
     if earlier:
         item["replaces"] = earlier[-1].get("kind")
         if any(entry.get("distilled") for entry in earlier):
@@ -321,10 +309,18 @@ def apply_verdict(root, fp, verb, reason="", source=None,
             entry["superseded"] = True
             # A superseded item is never distilled again.
             entry["distilled"] = True
-        # One write: the earlier items superseded and the new one added.
-        save_feedback(root, items + [item], memory_dir)
-    else:
-        append_feedback(root, item, memory_dir)
+
+    def write():
+        if earlier:
+            # One write: the earlier items superseded and the new one added.
+            save_feedback(root, items + [item], memory_dir)
+        else:
+            append_feedback(root, item, memory_dir)
+
+    lessons_mod.count_with(root, changes, write, memory_dir)
+    # The finding is marked last: a verdict that was not saved leaves it as
+    # it was, and one that was saved is not counted again.
+    findings_mod.save_store(store_path, store)
     if covered:
         item = dict(item, group_members_where=covered_where)
     if released:

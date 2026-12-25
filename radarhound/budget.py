@@ -166,6 +166,8 @@ class Budget:
         self.hit = None
         self.fail_streak = 0
         self.last_failure = None
+        # How many calls failed, by kind ("timed out", "exit 2").
+        self.failure_kinds = {}
         self.no_start = None
         self.net_streak = 0
         self._net_noted_at = None
@@ -343,6 +345,10 @@ class Budget:
                 # excused, not only the first one noted (#222 review).
                 return
             if failed:
+                if error:
+                    kind = str(error).split(":", 1)[0]
+                    self.failure_kinds[kind] = (
+                        self.failure_kinds.get(kind, 0) + 1)
                 network = str(error or "").startswith("network error")
                 slow = (network and isinstance(seconds, (int, float))
                         and seconds >= NETWORK_SLOW_S)

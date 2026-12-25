@@ -553,7 +553,7 @@ def parse_matches(text, bot_count, rh_count):
             continue
         try:
             cr = int(obj["cr"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if cr < 0 or cr >= bot_count or cr in mapping:
             continue
@@ -563,7 +563,7 @@ def parse_matches(text, bot_count, rh_count):
             continue
         try:
             rh_index = int(rh)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if 0 <= rh_index < rh_count:
             mapping[cr] = rh_index
@@ -606,22 +606,16 @@ def save_learned(root, learned, memory_dir=None):
     fsutil.replace_retry(tmp, path)
 
 
-def _bump_lesson_accepted(root, lesson_ids, memory_dir=None):
+def _accept_finding(root, fp, memory_dir=None):
+    """Mark finding ``fp`` accepted and credit its lessons, both or none.
+    Raises ``KeyError`` when the store does not know it."""
+    from . import feedback as feedback_mod
     from . import lessons as lessons_mod
 
-    if not lesson_ids:
-        return
-    lessons = lessons_mod.load_lessons(root, memory_dir)
-    for lesson_id in lesson_ids:
-        lesson = lessons_mod.get_lesson(lessons, lesson_id)
-        if lesson is None:
-            continue
-        try:
-            lesson["accepted"] = int(lesson.get("accepted", 0)) + 1
-        except (TypeError, ValueError):
-            lesson["accepted"] = 1
-    lessons_mod.check_retirement(lessons)
-    lessons_mod.save_and_regenerate(root, lessons, memory_dir)
+    lessons_mod.count_with(
+        root, {(lesson_id, "accepted"): 1
+               for lesson_id in feedback_mod_load_lessons(root, fp)},
+        lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
 
 
 def _record_bot_paired(root, fp, key, memory_dir=None):
@@ -927,15 +921,12 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     _record_bot_paired(root, fp, key, memory_dir)
                 elif fp:
                     try:
-                        feedback_mod.mark_finding(root, fp, "accepted")
+                        _accept_finding(root, fp, memory_dir)
                     except KeyError:
                         pass
                     else:
                         summary["accepted"] += 1
                         _record_bot_paired(root, fp, key, memory_dir)
-                        _bump_lesson_accepted(
-                            root, feedback_mod_load_lessons(root, fp),
-                            memory_dir)
             newly_seen.add(item.get("note_id"))
             continue
         if item.get("decline_note") is not None:

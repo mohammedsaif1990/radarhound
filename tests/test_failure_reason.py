@@ -66,6 +66,15 @@ class BudgetLastFailureTest(unittest.TestCase):
         self.assertEqual(budget.check(0),
                          "engine failing: 1 calls in a row failed")
 
+    def test_every_failure_is_counted_by_its_kind(self):
+        budget = budget_mod.Budget(max_calls=40, max_minutes=30)
+        budget.note_outcome(124, 0, error="timed out: killed")
+        budget.note_outcome(0, 5)
+        budget.note_outcome(2, 0, error="exit 2: Error: secret")
+        budget.note_outcome(124, 0, error="timed out")
+        budget.note_outcome(1, 0)
+        self.assertEqual(budget.failure_kinds, {"timed out": 2, "exit 2": 1})
+
     def test_the_streak_stop_names_the_last_error(self):
         budget = budget_mod.Budget(max_calls=40, max_minutes=30,
                                    fail_streak_limit=2)

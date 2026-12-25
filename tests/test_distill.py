@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import distill as distill_mod
 from radarhound import feedback as feedback_mod
@@ -172,6 +173,28 @@ class DistillTest(unittest.TestCase):
         self.assertIn("app!301#1", old["source"])
         for item in feedback_mod.load_feedback(self.repo):
             self.assertTrue(item["distilled"])
+
+    def test_items_wait_until_their_lessons_are_saved(self):
+        lesson = _base_lesson()
+        items = [_item("accepted", "app/sync/a.py", 0)]
+        answer = "\n".join([
+            json.dumps({"op": "add", "kind": "check",
+                        "scope": ["**/sync/**"], "text": "Flush sync writes.",
+                        "items": [0]}), json.dumps({"done": True})])
+        feedback_mod.save_feedback(self.repo, items)
+        lessons_mod.save_lessons(self.repo, [lesson])
+        engine = FakeEngine(responses={"*": answer})
+        for broken in ((lessons_mod, "save_lessons"),
+                       (feedback_mod, "save_distilled")):
+            with self.subTest(broken=broken[1]):
+                with mock.patch.object(*broken, side_effect=OSError("full")):
+                    with self.assertRaises(OSError):
+                        distill_mod.run_distillation(
+                            self.repo, default_config(), engine=engine)
+                self.assertEqual(feedback_mod.load_feedback(self.repo), items)
+                self.assertEqual(lessons_mod.load_lessons(self.repo), [lesson])
+        summary, _err = self._run(items, [lesson], answer)
+        self.assertEqual((summary["distilled"], summary["added"]), (1, 1))
 
     def test_scope_keeps_the_patterns_its_findings_back(self):
         # #139: one pattern of the list matches no source file. The lesson

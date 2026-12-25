@@ -211,7 +211,7 @@ def _candidate_to_finding(obj, valid, allowed):
     try:
         line_start = int(obj["line_start"])
         line_end = int(obj["line_end"])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 1e999 is infinite
         return None
     evidence = obj["evidence"]
     if not isinstance(evidence, list):
@@ -478,7 +478,7 @@ def files_read_from_output(text):
         if isinstance(obj, dict) and obj.get("done") is True:
             try:
                 return int(obj.get("files_read", 0))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return 0
     return 0
 

@@ -2913,7 +2913,7 @@ def _token_number(value):
         return 0
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
+    if isinstance(value, float) and math.isfinite(value):
         return int(value)
     return 0
 
@@ -2955,7 +2955,7 @@ def _token_totals(calls_file, review_id):
         raw_cost = entry.get("cost_usd")
         if isinstance(raw_cost, bool):
             pass
-        elif isinstance(raw_cost, (int, float)):
+        elif isinstance(raw_cost, (int, float)) and math.isfinite(raw_cost):
             cost += float(raw_cost)
             cost_seen = True
     if with_usage == 0:
@@ -3506,6 +3506,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "grouping": grouping,
         "call_budget": call_budget,
         "minute_budget": budget.max_minutes,
+        "failure_kinds": dict(budget.failure_kinds),
         "budget_hit": budget.hit or budget.check(),
         "budget_overrun_minutes": round(budget.overrun_minutes(), 1),
         "findings": list(new_shown),
@@ -3619,6 +3620,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         "scope_choice": scope_choice_str,
         "calls": calls,
         "budget_hit": merged.get("budget_hit"),
+        "failure_kinds": merged["failure_kinds"],
         "mr": None,
         "pr": pr_number,
         "posted_url": posted_url,
@@ -4761,6 +4763,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     )
     if variants:
         payload["variants"] = variants
+    payload["failure_kinds"] = dict(budget.failure_kinds)
     payload["command"] = _finish_command(payload, rerun_flags)
     payload["decided"] = list(cfg.decided)
     payload["decided_file"] = decided and str(decided)
@@ -4908,6 +4911,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         "scope_choice": _scope_choice_str,
         "calls": calls,
         "budget_hit": budget_hit,
+        "failure_kinds": payload["failure_kinds"],
         "mr": mr_number,
         "pr": pr_number,
         "posted_url": posted_url,
@@ -5439,6 +5443,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
     if _unread:
         _eval_notes.append(_unread)
     _add_classifier_note(_eval_notes)
+    payload["failure_kinds"] = dict(budget.failure_kinds)
     if _eval_notes:
         payload["engine_notes"] = list(_eval_notes)
     try:
