@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -103,6 +104,8 @@ class CompareTest(unittest.TestCase):
         before = sorted(path.name for path in self.reviews.iterdir())
         code, out, _err = self._run({"one": one, "two": two})
         self.assertEqual(code, 0, out)
+        # The minutes: on a busy machine a call takes more than none.
+        out = re.sub("[0-9]+[.][0-9] [|]", "0.0 |", out)
         self.assertIn("Review 20260101-000000-abc: 3 findings checked again",
                       out)
         self.assertIn("| claude (the review) | 1 | 1 | 1 |", out)

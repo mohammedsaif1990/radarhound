@@ -75,8 +75,10 @@ def load_review(root, review_id=None):
     return None
 
 
-def _judge(findings, review, name, engine, cfg, snap, root, call_id):
-    """What one engine says: its answers by finding number, and its cost."""
+def _judge(findings, review, name, engine, cfg, snap, root, call_id,
+           note=None):
+    """What one engine says: its answers by finding number, and its cost.
+    ``note`` is a paragraph on these findings for the task."""
     from . import budget as budget_mod
     from . import review as review_mod
     from .passes import verify as verify_mod
@@ -95,7 +97,7 @@ def _judge(findings, review, name, engine, cfg, snap, root, call_id):
         findings, (review.get("decision") or {}).get("depth"), engine, name,
         cfg, snap, budget, str(calls_file), call_id,
         context={"title": title} if title else None,
-        base_sha=review.get("base_sha"))
+        base_sha=review.get("base_sha"), note=note)
     seconds = time.monotonic() - started
     answers = {}
     for item in kept:
@@ -103,7 +105,8 @@ def _judge(findings, review, name, engine, cfg, snap, root, call_id):
     for item in refuted:
         answers[item["finding"]["number"]] = ("REFUTED", item["reason"])
     tokens = review_mod._token_totals(calls_file, call_id) or {}
-    return {"name": name, "answers": answers, "minutes": seconds / 60.0,
+    return {"name": name, "answers": answers, "kept": kept,
+            "minutes": seconds / 60.0,
             "calls": len(records), "cost": tokens.get("cost_usd"),
             "failed": sum(1 for item in records if item.get("failed")),
             "stopped": budget.hit}
