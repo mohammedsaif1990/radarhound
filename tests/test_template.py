@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from radarhound.engines import failure_reason
 from radarhound.engines.template import (
     EngineError,
     SHIPPED_ENGINES,
@@ -193,6 +194,26 @@ class TemplateRunTest(unittest.TestCase):
         params = {"timeout_s": 60, "inline_max_chars": 30000}
         params.update(kwargs)
         return TemplateEngine("t", spec, **params)
+
+    def _reason(self, *lines):
+        code = "import sys\n" + "".join(
+            "print(%r, file=sys.stderr)\n" % line for line in lines
+        ) + "sys.exit(1)"
+        result = self._engine(code).run("task", self.tmp, "readonly")
+        return failure_reason(result)
+
+    def test_a_named_error_beats_an_object_printed_last(self):
+        frames = ["    at frame%d (gemini.js:1)" % i for i in range(200)]
+        reason = self._reason(
+            "TerminalQuotaError: daily quota used up", *frames,
+            "An unexpected critical error occurred:[object Object]")
+        self.assertEqual(
+            reason, "exit 1: TerminalQuotaError: daily quota used up")
+
+    def test_a_last_line_that_says_something_stays(self):
+        self.assertEqual(
+            self._reason("ValueError: tried again", "fatal: no model"),
+            "exit 1: fatal: no model")
 
     def test_cwd_is_workdir(self):
         engine = self._engine("import os; print(os.getcwd())")
