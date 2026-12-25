@@ -40,6 +40,7 @@ change behaviour.
 - `rh eval --engine PASS=ENGINE` scores another engine on the answer key for this run only. The findings are matched with the key by the verify engine of the config in every run, and `rh stats` leaves such a run out (#90).
 - `rh compare --verify claude,codex` checks the findings of a stored review again with each of these verify engines and prints their verdicts, time and cost side by side (#90).
 - `rh threads --pr N` (GitHub) and `rh threads --mr N` (GitLab) check the review threads that nobody has resolved, from colleagues and other review bots, against the code of today, and print which ones hold, with the reason and the link. They write nothing to the request. Threads and replies of people who do not belong to the repository are left out unless you add `--all` (#93).
+- A new defect and an older copy of it stay separate findings with their own verdicts, and each names the other: the report and the posted comment say "Older copies of this defect at" with the places (#56).
 - A public evaluation set in `evals/`: 16 small invented changes, one for each defect shape that Radarhound is known to miss, and two correct ones. `python evals/build.py <folder>` turns it into a git repository and an answer key for `rh eval`, so anyone can measure a change to the prompts (#18).
 - `rh review --decided <file>` takes facts that the repository does not show, one per line, such as a job that is already gone from the server. The verifier can settle a finding with one of them, and the report and the posted comment list each such finding with the statement (#25).
 
@@ -69,6 +70,7 @@ change behaviour.
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).
+- In a posted comment, the link to a file with a space or another special sign in its name works, and a line break in the name no longer ends the code text around it (part of #56).
 - A codex call that fails because the network is down is named a network error, so an offline `rh review` with codex stops after two slow calls too (#328).
 - `rh review` no longer exits 1 for a complete review when a call failed on one engine and the fallback engine answered in its place. When a complete review still exits 1, because a call of an optional step failed, it now says so and names the step (#383).
 - An `@word` in a finding, such as a decorator or a package scope, is no
