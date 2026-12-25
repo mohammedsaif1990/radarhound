@@ -70,6 +70,9 @@ change behaviour.
 
 ### Fixed
 
+- A finding no longer cites another claim of its probe by a number that the
+  report does not show: it names that claim's file and line. The verifier is
+  also told to keep one defect to one finding (#449).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

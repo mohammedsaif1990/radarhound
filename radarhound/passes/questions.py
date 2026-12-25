@@ -8,6 +8,7 @@ access.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -36,6 +37,27 @@ def load_probe_group_prefix():
     """Return the shipped group probe prompt prefix."""
     from .. import bundled
     return bundled.text("probe_group_prefix.md")
+
+
+_CLAIM_NUMBER = re.compile(r"\b(?:the )?claim #?(\d+)\b", re.IGNORECASE)
+
+
+def _name_claims(finding, claims):
+    """Put the place of claim N where ``finding`` cites it by number: the
+    report does not show the numbers of a probe's claims (#449). ``claims``
+    are the claims of that probe, in the order it numbered them."""
+    def place(match):
+        number = int(match.group(1))
+        if not 1 <= number <= len(claims):
+            return match.group(0)
+        claim = claims[number - 1]
+        return "%s claim about %s:%s" % (
+            "The" if match.group(0)[0].isupper() else "the",
+            claim.get("file"), claim.get("line"))
+
+    for key in ("title", "body", "trigger"):
+        if isinstance(finding.get(key), str):
+            finding[key] = _CLAIM_NUMBER.sub(place, finding[key])
 
 
 def _probe_group_max(cfg):
@@ -2369,6 +2391,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 _number = int(_finding.get("chunk", 0) or 0)
             except (TypeError, ValueError):
                 continue
+            if (1 <= _number <= len(_group_lists)
+                    and len(_group_lists[_number - 1]) > 1):
+                _name_claims(_finding, _group_lists[_number - 1])
             _by_group.setdefault(_number, []).append(_finding)
         _rank_to_group = {}
         _rank_to_pos = {}
