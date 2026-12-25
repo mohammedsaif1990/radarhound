@@ -113,6 +113,11 @@ EVIDENCE_RULES = (
     "- \"This does not compile\", or a tool refuses it: that takes a build "
     "log, a CI result, or the rule of the version the repository uses. A "
     "warning is not a failure. With none of these the finding is UNSURE.\n"
+    # #422
+    "- \"The test does not mock X\", so X really runs: follow what its "
+    "mocks return through the code up to that call. When a returned value "
+    "ends the function before X, the finding is REFUTED; cite the line that "
+    "ends it.\n"
     # #365
     "- State that is lost on a restart, a rotation or another configuration "
     "change: read the file that declares how the component handles it (a "
