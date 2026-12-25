@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from radarhound import github as github_mod
 from radarhound import output as output_mod
 from radarhound import resume as resume_mod
 
@@ -155,6 +156,27 @@ class CitedLessonsTest(unittest.TestCase):
             self.assertIn("- L29: t29", text)
             self.assertNotIn("rh lessons replace", text)
             self.assertNotIn("Cites: ", text)
+
+    def test_the_posted_comment_names_the_day_but_not_the_words(self):
+        payload = _payload("contradicts L108 and L29")[0]
+        payload["findings"][0]["trigger"] = "as L7 says, see L40"
+        payload["lesson_texts"] = {
+            "L7": "t7", "L29": "t29", "L30": "t30", "L108": "t108"}
+        payload["lesson_facts"] = {"L29": "2026-11-02", "L108": ""}
+        body = github_mod.comment_body(payload, "o/r", "a" * 40)
+        self.assertIn(
+            "\n\n_Cites lessons that the reviewer keeps for this project: "
+            "L7, L29 (a fact of 2026-11-02), L108 (a fact of an unknown "
+            "day)._", body)
+        for words in ("t7", "t29", "t108", "L30"):
+            self.assertNotIn(words, body)
+        for texts, facts in ((None, {}), (["L29"], {}), ({}, None),
+                             ({"L30": "t30"}, ["L30"])):
+            payload["lesson_texts"], payload["lesson_facts"] = texts, facts
+            self.assertNotIn("Cites lessons", github_mod.comment_body(payload))
+        payload["lesson_texts"], payload["lesson_facts"] = {"L29": ""}, ["L29"]
+        self.assertIn("for this project: L29._",
+                      github_mod.comment_body(payload))
 
     def test_bad_lessons_are_skipped(self):
         payload, _scope_ = _payload("the L29 class")
