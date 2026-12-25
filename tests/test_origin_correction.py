@@ -433,6 +433,11 @@ class BaseCauseTest(unittest.TestCase):
                 ("if self.value is None: return None",
                  "if self.other is None: return None", False),
                 ("    return x", "    return x", False),
+                ("return computeTotal(items)", "return compute_total(items)",
+                 True),
+                # The same line counts from twelve characters.
+                ("x = fn(1, 2)", "x = fn(1, 2)", True),
+                ("x = fn(1,2)", "x = fn(1,2)", False),
                 ("}", "}", False)):
             self.assertEqual(
                 findings_mod._reads_alike(old, ["", new]), alike, (old, new))

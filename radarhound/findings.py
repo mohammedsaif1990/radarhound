@@ -277,8 +277,11 @@ _CODE_WORDS = frozenset(
 
 
 def _code_names(line):
-    """The names of three or more characters that a line of code uses."""
-    return set(re.findall(r"[A-Za-z_]\w{2,}", line)) - _CODE_WORDS
+    """The names of three or more characters that a line of code uses, with
+    case and underscores left out, so that a change of style still matches."""
+    return {name.replace("_", "").lower()
+            for name in re.findall(r"[A-Za-z_]\w{2,}", line)
+            if name not in _CODE_WORDS}
 
 
 def _reads_alike(old, new_lines):
