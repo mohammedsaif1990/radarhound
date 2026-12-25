@@ -81,7 +81,7 @@ class WorkerEntryExportTest(unittest.TestCase):
             {"src/index.ts": HEAD})
         found = self._found(repo, "src/index.ts")
         self.assertEqual(
-            [(f["line_start"], f["title"].split(" exports ")[1].split()[0])
+            [(f["line_start"], f["title"].split("`")[1])
              for f in found],
             [(2, "GREETING"), (3, "LIMIT"), (4, "ON"), (5, "TAG")])
         self.assertEqual(found[0]["severity"], "Major")
@@ -103,7 +103,7 @@ class WorkerEntryExportTest(unittest.TestCase):
                 "export const REAL = 3 /* ms */;\n")})
         found = self._found(repo, "src/index.ts")
         self.assertEqual(
-            [f["title"].split(" exports ")[1].split()[0] for f in found],
+            [f["title"].split("`")[1] for f in found],
             ["REAL"])
 
     def test_only_a_main_of_the_worker_is_an_entry(self):
@@ -137,7 +137,7 @@ class WorkerEntryExportTest(unittest.TestCase):
             files=[ChangedFile(path=path, added=1, deleted=0, status=status,
                                old_path=None) for status, path in files],
             incremental=True)
-        return [f["title"].split(" exports ")[1].split()[0]
+        return [f["title"].split("`")[1]
                 for f in workers.entry_export_findings(repo, scope)]
 
     def _commit(self, repo, files):
@@ -189,6 +189,46 @@ class WorkerEntryExportTest(unittest.TestCase):
         self.assertEqual(self._since(repo, "main", [
             ("A", "src/worker.ts"), ("D", "src/index.ts"),
             ("M", "wrangler.toml")]), ["NEW"])
+
+    def test_a_renamed_entry_keeps_its_old_values(self):
+        old = "export const OLD = 'x';\n"
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": old},
+            {"wrangler.toml": 'main = "src/worker.ts"\n'})
+        _git(repo, "mv", "src/index.ts", "src/worker.ts")
+        self._commit(repo, {"src/worker.ts": old + "export const NEW = 1;\n"})
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
+            files=[ChangedFile(path="src/worker.ts", added=1, deleted=0,
+                               status="R", old_path="src/index.ts")],
+            incremental=False)
+        self.assertEqual(
+            [f["title"].split("`")[1]
+             for f in workers.entry_export_findings(repo, scope)], ["NEW"])
+
+    def test_every_way_to_write_a_number_is_plain(self):
+        values = ("0xFF", "0b101", "0o17", "10n", ".5", "+1", "1e-3",
+                  "1E+3", "1.", "-2.5e10")
+        head = "".join("export const N%d = %s;\n" % pair
+                       for pair in enumerate(values))
+        head += "export const TEXT = 1e3.toString();\n"
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": BASE},
+            {"src/index.ts": BASE + head})
+        self.assertEqual(
+            [f["title"].split("`")[1]
+             for f in self._found(repo, "src/index.ts")],
+            ["N%d" % number for number in range(len(values))])
+
+    def test_the_line_is_the_one_in_the_file(self):
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": "\n"},
+            {"src/index.ts": "/* one\n   two */\nconst t = `a\nb`;\n"
+                             "export const NAME = 'x';\n"})
+        self.assertEqual(
+            [f["line_start"]
+             for f in self._found(repo, "src/index.ts")], [5])
 
     def test_another_worker_s_deleted_entry_gives_no_old_values(self):
         text = "export const NAME = 'x';\n"
@@ -294,7 +334,7 @@ class WorkerEntryExportTest(unittest.TestCase):
             {"wrangler.toml": 'main = "src/index.ts"\n', "src/index.ts": BASE},
             {"src/index.ts": BASE + 'export const NAME = "x";\n'})
         payload, report = self._review(repo)
-        self.assertIn("exports NAME as a plain value", report)
+        self.assertIn("exports `NAME` as a plain value", report)
         self.assertEqual(
             [f["file"] for f in payload["findings"] if f.get("no_model")],
             ["src/index.ts"])

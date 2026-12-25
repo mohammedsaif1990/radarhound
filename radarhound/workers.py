@@ -21,7 +21,9 @@ _SOURCE = (".js", ".mjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
 #: A string, or a comma before a closing bracket, which a JSONC config may
 #: hold; a comma inside a string is part of it.
 _STRING_OR_COMMA = re.compile(r'''("(?:[^"\\\n]|\\.)*")|,(?=\s*[}\]])''')
-_NUMBER = r"-?\d[\d_.]*(?:e\d+)?"
+#: A number or a bigint, in each way JavaScript writes one.
+_NUMBER = (r"[-+]?(?:0[xX][\da-fA-F_]+n?|0[bB][01_]+n?|0[oO][0-7_]+n?"
+           r"|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][-+]?\d+)?n?)")
 _VALUE = (
     r"""(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`"""
     r"|%s(?:[ \t]*\*[ \t]*%s)*|true|false)" % (_NUMBER, _NUMBER))
@@ -132,13 +134,13 @@ def entry_export_findings(root, scope):
                 "cost": "quick",
                 "call": "fix now",
                 "title": "The Worker will not start: its entry file exports "
-                         "%s as a plain value" % name,
+                         "`%s` as a plain value" % name,
                 "trigger": "Starting the Worker with this file as its main.",
                 "body": "The Workers runtime takes every named export of the "
                         "entry module for a handler or a class, so a string, "
                         "number or boolean stops the server from starting. "
                         "The type check and a dry run do not see it. Move "
-                        "%s to another module and import it here." % name,
+                        "`%s` to another module and import it here." % name,
                 "evidence": ["export of %s" % name, path],
                 "no_model": True,
             })
