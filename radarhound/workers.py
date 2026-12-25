@@ -17,7 +17,7 @@ from . import gitutil
 from .structure import _only_code, _show_text
 
 _CONFIGS = ("wrangler.toml", "wrangler.json", "wrangler.jsonc")
-_SOURCE = (".js", ".mjs", ".jsx", ".ts", ".mts", ".tsx")
+_SOURCE = (".js", ".mjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
 #: A string, or a comma before a closing bracket, which a JSONC config may
 #: hold; a comma inside a string is part of it.
 _STRING_OR_COMMA = re.compile(r'''("(?:[^"\\\n]|\\.)*")|,(?=\s*[}\]])''')
@@ -54,16 +54,17 @@ def _mains(path, text):
 
 
 def _entries(root, sha):
-    """The entry files that the Worker configs at ``sha`` name."""
+    """``{entry file: folder of its config}`` of the Worker configs at
+    ``sha``."""
     listing = gitutil.run(
         ["ls-tree", "-r", "--name-only", "-z", sha], cwd=root)
-    entries = set()
+    entries = {}
     for path in listing.split("\0"):
         if posixpath.basename(path) not in _CONFIGS:
             continue
         for main in _mains(path, _show_text(root, sha, path)):
-            entries.add(posixpath.normpath(
-                posixpath.join(posixpath.dirname(path), main)))
+            folder = posixpath.dirname(path)
+            entries[posixpath.normpath(posixpath.join(folder, main))] = folder
     return entries
 
 
@@ -88,13 +89,14 @@ def entry_export_findings(root, scope):
             posixpath.basename(item.path) in _CONFIGS for item in files):
         return []
     entries = _entries(root, scope.head_sha)
-    # What stood before is what stood at the start of this review's range,
-    # which in an incremental review is the last reviewed commit.
-    starts = getattr(scope, "starts", None) or {}
-    old_entries = _entries(root, scope.range_from) if entries else set()
-    if entries and starts:
-        # The base was merged in since: its Workers are not new either.
-        old_entries |= _entries(root, scope.base_sha)
+    # What stood before is what stood at the start of this review's range
+    # (in an incremental review the last reviewed commit) or at its base,
+    # which may have been merged in since.
+    before_shas = [scope.range_from, scope.base_sha]
+    old_entries = {}
+    if entries:
+        for sha in before_shas:
+            old_entries.update(_entries(root, sha))
     findings = []
     for path in sorted(entries):
         item = changed.get(path)
@@ -106,12 +108,12 @@ def entry_export_findings(root, scope):
             sources = [old]
         elif item is not None and item.status == "A":
             # An entry that moved and changed too much to be told as moved.
-            sources = [gone.path for gone in files
-                       if gone.status == "D" and gone.path in old_entries]
+            sources = [gone.path for gone in files if gone.status == "D"
+                       and old_entries.get(gone.path) == entries[path]]
         before = {}
         for source in sources:
-            before.update(_plain_exports(_show_text(
-                root, starts.get(source, scope.range_from), source)))
+            for sha in before_shas:
+                before.update(_plain_exports(_show_text(root, sha, source)))
         now = _plain_exports(_show_text(root, scope.head_sha, path))
         for name, line in now.items():
             if name in before:

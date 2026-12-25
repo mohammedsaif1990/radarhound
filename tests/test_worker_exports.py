@@ -12,6 +12,7 @@ from unittest import mock
 
 from radarhound import canary as canary_mod
 from radarhound import compare as compare_mod
+from radarhound import findings as findings_mod
 from radarhound import review as review_mod
 from radarhound import workers
 from radarhound.engines.fake import FakeEngine
@@ -128,14 +129,14 @@ class WorkerEntryExportTest(unittest.TestCase):
                 {"src/prod.ts": "export const NAME = 'x';\n"})
             self.assertEqual(len(self._found(repo, "src/prod.ts")), 1, text)
 
-    def _since(self, repo, start, files, starts=None):
+    def _since(self, repo, start, files):
         """The names found by an incremental review from ``start``."""
         scope = Scope(
             base_sha=_git(repo, "rev-parse", "main"),
             head_sha=_git(repo, "rev-parse", "HEAD"), range_from=start,
             files=[ChangedFile(path=path, added=1, deleted=0, status=status,
                                old_path=None) for status, path in files],
-            incremental=True, starts=starts or {})
+            incremental=True)
         return [f["title"].split(" exports ")[1].split()[0]
                 for f in workers.entry_export_findings(repo, scope)]
 
@@ -169,16 +170,13 @@ class WorkerEntryExportTest(unittest.TestCase):
         reviewed = self._commit(repo, {"src/index.ts": BASE})
         _git(repo, "checkout", "-q", "feat")
         # The Worker came in with the base, and no file of it changed.
-        self.assertEqual(self._since(
-            repo, reviewed, [("M", "src/util.ts")],
-            starts={"src/util.ts": reviewed}), [])
-        # A file of it did change: its diff starts from the merged tree.
-        merged = _git(repo, "rev-parse", "HEAD")
+        self.assertEqual(
+            self._since(repo, reviewed, [("M", "src/util.ts")]), [])
+        # A file of it did change: only what the base lacks is new.
         self._commit(
             repo, {"src/index.ts": greeting + "export const OTHER = 1;\n"})
-        self.assertEqual(self._since(
-            repo, reviewed, [("M", "src/index.ts")],
-            starts={"src/index.ts": merged}), ["OTHER"])
+        self.assertEqual(
+            self._since(repo, reviewed, [("M", "src/index.ts")]), ["OTHER"])
 
     def test_a_moved_entry_shown_as_a_new_file_keeps_its_old_values(self):
         old = "export const OLD = 'x';\n"
@@ -191,6 +189,42 @@ class WorkerEntryExportTest(unittest.TestCase):
         self.assertEqual(self._since(repo, "main", [
             ("A", "src/worker.ts"), ("D", "src/index.ts"),
             ("M", "wrangler.toml")]), ["NEW"])
+
+    def test_another_worker_s_deleted_entry_gives_no_old_values(self):
+        text = "export const NAME = 'x';\n"
+        repo = self._repo(
+            {"a/wrangler.toml": 'main = "x.ts"\n', "a/x.ts": text},
+            {"b/wrangler.toml": 'main = "y.ts"\n', "b/y.ts": text})
+        _git(repo, "rm", "-q", "-r", "a")
+        _git(repo, "commit", "-m", "remove the other Worker")
+        self.assertEqual(self._since(repo, "main", [
+            ("A", "b/y.ts"), ("A", "b/wrangler.toml"), ("D", "a/x.ts"),
+            ("D", "a/wrangler.toml")]), ["NAME"])
+
+    def test_a_cts_entry_is_read(self):
+        repo = self._repo(
+            {"wrangler.toml": 'main = "src/index.cts"\n',
+             "src/index.cts": BASE},
+            {"src/index.cts": BASE + 'export const NAME = "x";\n'})
+        self.assertEqual(len(self._found(repo, "src/index.cts")), 1)
+
+    def test_a_later_review_asks_no_engine_about_it(self):
+        snap = Path(tempfile.mkdtemp(prefix="rh-test-worker-store-"))
+        self.addCleanup(shutil.rmtree, str(snap), True)
+        (snap / "a.ts").write_text(
+            'export const NAME = "x";\n', encoding="utf-8")
+        store = snap / "findings.jsonl"
+        found = {"file": "a.ts", "line_start": 1, "severity": "Major",
+                 "kind": "code"}
+        findings_mod.apply_review(store, "r1", [
+            dict(found, title="read from the text", no_model=True),
+            dict(found, title="said by an engine")], {"a.ts"}, snap)
+        carried = findings_mod.apply_review(
+            store, "r2", [], {"a.ts"}, snap, carry_from={"r1"})["carried"]
+        # A touched finding is what a later review sends to the engine.
+        self.assertEqual(
+            sorted((item["title"], item["touched"]) for item in carried),
+            [("read from the text", False), ("said by an engine", True)])
 
     def test_a_config_with_a_mark_or_an_odd_env_is_still_read(self):
         mark = chr(0xFEFF)
