@@ -924,6 +924,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     ``note`` goes into the task, ``stage`` names the calls in the log.
     """
     from .. import calllog as calllog_mod
+    from .. import progress
     from . import same_line as same_line_mod
     from .hunt import engine_defaults as hunt_engine_defaults
 
@@ -1027,7 +1028,10 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
         batches that have not started (#316). They are given up only when
         no call runs any more: one that still runs may succeed."""
         running = {}
+        ended = 0
         while planned or running:
+            progress.note(
+                "verify", ended, ended + len(running) + len(planned))
             while planned and len(running) < workers:
                 reason = budget.failing()
                 if reason is not None and running:
@@ -1044,6 +1048,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 future = pool.submit(_run_batch, task)
                 running[future] = (number, batch, task)
             done, _ = wait(running, return_when=FIRST_COMPLETED)
+            ended += len(done)
             for future in sorted(done, key=lambda item: running[item][0]):
                 yield running.pop(future) + (future,)
 
@@ -1156,6 +1161,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                 _queue_retry(number, missing)
     finally:
         pool.shutdown(wait=True)
+        progress.clear()
     # A finding still without a verdict, after its retry or with none
     # allowed, makes its batch count as failed (#352).
     for number, left in unanswered.items():

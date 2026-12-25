@@ -1250,7 +1250,8 @@ def _question_outcome(question, rank, payload):
         return "; ".join(parts)
     why = question.get("no_defect_why")
     if why:
-        return "no defect: %s" % why
+        warning = bad_cites_line(dict(question, body=why))
+        return "no defect: %s%s" % (why, " [%s]" % warning if warning else "")
     if question.get("probe_findings"):
         return ("found, but not listed on its own (merged into another "
                 "finding, pre-existing or filtered out)")

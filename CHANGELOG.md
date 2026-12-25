@@ -48,6 +48,7 @@ change behaviour.
 
 ### Changed
 
+- A running review prints a line on stderr every three minutes with the time, the step and how many of its engine calls are done, so a long one no longer looks hung (#437).
 - `rh review` in a new worktree no longer asks for `rh canary` again: it takes over a passing result from another worktree of the same repository, when the engine command is the same and the result is at most 30 days old (#329).
 - A review stops at the first engine call whose process cannot start for
   lack of memory, and says so: "engine cannot start: out of memory". Before,
@@ -78,6 +79,7 @@ change behaviour.
 - An `@word` in a finding, such as a decorator or a package scope, is no
   longer posted as a mention that notifies the user or group of that name
   (#388).
+- In the list of checked questions, a "no defect" whose reason cites a line past the end of a file says so, as a finding does (#434).
 - A finding that names a line of a file the engine knows only from the diff, such as a new test file, shows the line of that file. Before, it could show the line of the engine's task text, which is past the end of the file (#397).
 - `rh setup` no longer changes `.gitignore`: it keeps `.radarhound/` out of git in `.git/info/exclude`, as it says. `rh init` still adds its two lines in a repository that `rh setup` did not prepare (#423).
 - `rh init` no longer ends with an error on a `.gitignore` that is not UTF-8; it adds its lines and keeps the rest byte for byte.

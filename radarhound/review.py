@@ -3346,9 +3346,15 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                     continue
                 try:
                     metas_by_rank[rank] = dict(
-                        getattr(chunk, "hunt", {}) or {})
+                        getattr(chunk, "hunt", {}) or {},
+                        file=(by_rank.get(rank) or {}).get("file"))
                 except Exception:
                     pass
+            try:
+                findings_mod.flag_question_citations(
+                    metas_by_rank.values(), snap)
+            except Exception:
+                pass
             try:
                 findings_mod.relocate_diff_positions(
                     new_probe_findings,
@@ -3471,6 +3477,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
             entry["probe_status"] = meta.get("status")
             why = meta.get("no_defect_why")
             entry["no_defect_why"] = str(why) if why else None
+            entry["bad_cites"] = meta.get("bad_cites")
         if rank in metas_by_rank:
             entry["probe_findings"] = sum(
                 1 for finding in new_probe_findings
@@ -4541,6 +4548,10 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             findings_mod.flag_bad_citations(kept, snap, diff_text_by_file)
         except Exception:
             pass
+        try:
+            findings_mod.flag_question_citations(questions_list, snap)
+        except Exception:
+            pass
         findings_mod.annotate_calls(kept)
         kept, history_dropped = _drop_history_findings(kept, cfg)
         structure_pins = 0
@@ -5108,13 +5119,14 @@ def run_review(repo=None, base=None, head=None, full=False, dry_run=False,
                   % (_pid2, _when2, _holder2),
                   file=sys.stderr)
             raise SystemExit(3)
+    from . import progress
     from . import running as running_mod
     from . import sleepwatch
 
     running_path = running_mod.register(root, payload.get("target"),
                                         limit_s=limit_s)
     try:
-        with sleepwatch.SleepWatch() as _sleep_watch:
+        with sleepwatch.SleepWatch() as _sleep_watch, progress.Progress():
             return _run_review_impl(
                 repo=repo, base=base, head=head, full=full,
                 dry_run=dry_run, engines=engines,

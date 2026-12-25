@@ -1338,6 +1338,19 @@ def flag_bad_citations(findings, snapshot_dir, diff_text_by_file=None):
             finding.pop("bad_cites", None)
     return flagged
 
+def flag_question_citations(questions, snapshot_dir):
+    """Give each question ``bad_cites`` when the reason that closed it
+    cites a line past the end of a file, as :func:`flag_bad_citations`
+    does for a finding (#434)."""
+    closed = [(item, {"file": item.get("file"),
+                      "body": item.get("no_defect_why")})
+              for item in questions or []
+              if isinstance(item, dict) and item.get("no_defect_why")]
+    flag_bad_citations([reason for _item, reason in closed], snapshot_dir)
+    for item, reason in closed:
+        if reason.get("bad_cites"):
+            item["bad_cites"] = reason["bad_cites"]
+
 
 def _drop_bad_evidence(finding, file_path, line_count, reader,
                        added_by_path=None):
