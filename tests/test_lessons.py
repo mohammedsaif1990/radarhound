@@ -257,6 +257,21 @@ class LessonsCliTest(unittest.TestCase):
     def test_show_unknown_id_exits_2(self):
         self.assertEqual(self._run(["lessons", "show", "L9"])[0], 2)
 
+    def test_retire_keeps_a_reason_and_wants_one(self):
+        self._run(["lessons", "add", "--kind", "fact", "--text", "Old."])
+        self._run(["lessons", "replace", "L1", "--text", "New."])
+        before = lessons_mod.load_lessons(self.repo)
+        for lesson_id, reason, why in (
+                ("L1", "other", "retired lesson: L1"),
+                ("L2", " ", "--reason is empty")):
+            err = io.StringIO()
+            with self.subTest(why), redirect_stderr(err):
+                code, _out = self._run(
+                    ["lessons", "retire", lesson_id, "--reason", reason])
+                self.assertEqual(code, 2)
+                self.assertIn(why, err.getvalue())
+        self.assertEqual(lessons_mod.load_lessons(self.repo), before)
+
     def test_retire_unknown_id_exits_2(self):
         self.assertEqual(
             self._run(["lessons", "retire", "L9",

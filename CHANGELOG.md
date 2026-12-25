@@ -79,6 +79,9 @@ change behaviour.
   (#388).
 - A finding that names a line of a file the engine knows only from the diff, such as a new test file, shows the line of that file. Before, it could show the line of the engine's task text, which is past the end of the file (#397).
 - `rh setup` no longer changes `.gitignore`: it keeps `.radarhound/` out of git in `.git/info/exclude`, as it says. `rh init` still adds its two lines in a repository that `rh setup` did not prepare (#423).
+- `rh init` no longer ends with an error on a `.gitignore` that is not UTF-8; it adds its lines and keeps the rest byte for byte.
+- When `rh setup` cannot write `.git/info/exclude`, the file keeps its lines, and the message names the files that may show up in `git status` (follow-up of #423).
+- `rh lessons retire` refuses a lesson that is retired already, so its reason and the name of the lesson that replaced it stay. It refuses an empty reason too: that made the lesson active again while the command said "retired" (follow-up of #363).
 - `rh slash install` refuses a `--prefix` that is no plain name, such as `../x`, and it and `rh setup` leave a command or skill file alone that is not UTF-8 instead of ending with an error (#13).
 - `rh canary` shows the exit code and the engine's own error line when a call fails, for example for a model without a subscription, and no longer counts a step that never ran as "write blocked" or "shell blocked" (#427).
 - The check that predicts which source-text tests a change breaks reads what the assertion wants: `assertFalse(text.contains("x"))`, `.that(text.contains("x")).isFalse()` and `!text.contains("x")` want the text absent. A `contains` whose assertion it cannot read, such as one in an `if` or in a lambda, gives no finding (#367).

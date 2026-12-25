@@ -32,15 +32,19 @@ def _posix_keys(handle):
     import termios
     import tty
 
+    held = []
+
     def read():
-        data = os.read(handle, 1)
+        data = held.pop() if held else os.read(handle, 1)
         if data == b"\x1b":
             # The Esc key sends one byte. Other keys send more at once, up to
-            # a letter or a tilde; read them all, or a digit is left over.
+            # a letter or a tilde; read them all, or a digit is left over. A
+            # control byte is no part of them: it is the next key.
             while ((len(data) < 3 or not 64 <= data[-1] < 127)
                    and select.select([handle], [], [], 0.05)[0]):
                 more = os.read(handle, 1)
-                if not more:
+                if not more or not 32 <= more[0] < 127:
+                    held.append(more)
                     break
                 data += more
         return _POSIX.get(data, data.decode("ascii", "replace"))
