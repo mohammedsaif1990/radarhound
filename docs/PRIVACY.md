@@ -34,6 +34,10 @@ code when the reviews are posted in public. The key counts only in a config
 file that git does not have, so a repository cannot name folders of your
 computer.
 
+The facts in the file you give with `--decided` go to the provider of the
+verify engine with the findings. They are kept in the local report, and a
+posted comment quotes each one that settled a finding.
+
 ## What is stored
 
 Everything Radarhound writes about a review stays in the `.radarhound/` folder

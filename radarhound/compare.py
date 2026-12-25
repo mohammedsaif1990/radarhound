@@ -32,7 +32,8 @@ def _items(review, key):
 def stored_findings(review):
     """``[(finding, verdict, reason)]`` of a review, refuted ones too.
 
-    A finding of the structure check is left out: no engine judged it.
+    A finding of the structure check is left out: no engine judged it. So is
+    one that a statement settled: the engines would not see the statement.
     """
     chunk_of = {}
     for number, chunk in enumerate(_items(review, "chunks"), 1):
@@ -42,7 +43,8 @@ def stored_findings(review):
               for item in _items(review, "findings")
               if not item.get("structure_pin")]
     judged += [(item.get("finding"), "REFUTED", item.get("reason"))
-               for item in _items(review, "refuted")]
+               for item in _items(review, "refuted")
+               if not item.get("decided")]
     out = []
     for item, verdict, reason in judged:
         if not isinstance(item, dict) or verdict not in VERDICTS:

@@ -40,6 +40,7 @@ change behaviour.
 - `rh eval --engine PASS=ENGINE` scores another engine on the answer key for this run only. The findings are matched with the key by the verify engine of the config in every run, and `rh stats` leaves such a run out (#90).
 - `rh compare --verify claude,codex` checks the findings of a stored review again with each of these verify engines and prints their verdicts, time and cost side by side (#90).
 - A public evaluation set in `evals/`: 16 small invented changes, one for each defect shape that Radarhound is known to miss, and two correct ones. `python evals/build.py <folder>` turns it into a git repository and an answer key for `rh eval`, so anyone can measure a change to the prompts (#18).
+- `rh review --decided <file>` takes facts that the repository does not show, one per line, such as a job that is already gone from the server. The verifier can settle a finding with one of them, and the report and the posted comment list each such finding with the statement (#25).
 
 ### Changed
 

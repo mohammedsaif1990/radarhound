@@ -2134,6 +2134,8 @@ def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
             old = entry.get("finding") if isinstance(entry, dict) else None
             if not isinstance(old, dict) or not entry.get("reason"):
                 continue
+            if entry.get("decided"):
+                continue  # a statement of that run settled it, not the code
             claims[_claim_key(old)] = {
                 "file": _norm_path(old.get("file")),
                 "line_start": _int_line(old),
