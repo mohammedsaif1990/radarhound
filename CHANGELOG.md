@@ -8,6 +8,7 @@ change behaviour.
 
 ### Security
 
+- The `gemini` engine now runs with a policy file that allows reading only, and no tool at all in the calls that need none. With the earlier command (`gemini -p`), in a folder that Gemini CLI trusted, a headless run could give itself more tools and run shell commands. The engine now also reads the files of the snapshot, takes long tasks on stdin and runs in a folder that was not trusted yet. An engine call whose packaged file is missing fails instead of running without it (#16).
 - The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The classifier call of `router = "b"` runs in an empty folder and no longer in your checkout. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
 
 ### Added

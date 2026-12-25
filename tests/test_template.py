@@ -1,11 +1,14 @@
 """Template engines: argv, pairs, cwd, inline, ANSI, errors, timeout."""
 
+import fnmatch
 import shutil
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
+import radarhound
 from radarhound.engines.template import (
     EngineError,
     SHIPPED_ENGINES,
@@ -266,7 +269,81 @@ class TemplateRunTest(unittest.TestCase):
             "anthropic/claude-sonnet-5-5",
         )
         self.assertEqual(SHIPPED_ENGINES["claude"]["tools"], "readonly")
-        self.assertTrue(SHIPPED_ENGINES["gemini"]["untested"])
+        self.assertTrue(SHIPPED_ENGINES["gemini"]["experimental"])
+        self.assertFalse(SHIPPED_ENGINES["gemini"]["untested"])
+        self.assertTrue(SHIPPED_ENGINES["qwen"]["untested"])
+
+
+class GeminiPolicyTest(unittest.TestCase):
+    """Gemini CLI gets a policy that denies every tool but reading (#16)."""
+
+    READERS = {"read_file", "read_many_files", "grep_search", "glob",
+               "list_directory"}
+
+    def _policy(self, name):
+        resources = Path(radarhound.__file__).parent / "resources"
+        with open(resources / name, "rb") as handle:
+            return tomllib.load(handle)["rule"]
+
+    def test_each_form_gets_its_policy_and_the_task_on_stdin(self):
+        engine = TemplateEngine("gemini", shipped_default("gemini"))
+        for tools, policy in (("readonly", "gemini-readonly.toml"),
+                              ("none", "gemini-notools.toml")):
+            with self.subTest(tools=tools), \
+                    tempfile.TemporaryDirectory() as folder:
+                argv, stdin_text, _env = engine.build_command(
+                    "the task", Path(folder), tools)
+                path = Path(argv[argv.index("--policy") + 1])
+                self.assertEqual(path.name, policy)
+                self.assertTrue(path.is_file())
+                self.assertIn("--skip-trust", argv)
+                self.assertEqual(argv[argv.index("--extensions") + 1], "none")
+                self.assertNotIn("--model", argv)
+                self.assertNotIn("-p", argv)
+                if tools == "none":
+                    self.assertEqual(stdin_text, "the task")
+                else:
+                    self.assertIn("Read the file .rh/", stdin_text)
+
+    def test_the_policies_allow_reading_at_most(self):
+        for name, allowed in (("gemini-readonly.toml", self.READERS),
+                              ("gemini-notools.toml", set())):
+            with self.subTest(policy=name):
+                rules = self._policy(name)
+                denied = [rule for rule in rules if rule["decision"] == "deny"]
+                self.assertEqual(
+                    sorted((rule["toolName"], rule.get("mcpName", ""))
+                           for rule in denied),
+                    [("*", ""), ("*", "*")])
+                granted = set()
+                for rule in rules:
+                    if rule["decision"] == "deny":
+                        continue
+                    self.assertEqual(rule["decision"], "allow")
+                    self.assertGreater(
+                        rule["priority"],
+                        max(other["priority"] for other in denied))
+                    granted.update(rule["toolName"])
+                self.assertEqual(granted, allowed)
+
+    def test_a_missing_policy_file_stops_the_call(self):
+        spec = shipped_default("gemini")
+        spec["cmd_tools"] = ["gemini", "--policy", "{resource:no-such.toml}"]
+        engine = TemplateEngine("gemini", spec)
+        with tempfile.TemporaryDirectory() as folder, \
+                self.assertRaisesRegex(EngineError, "no-such.toml"):
+            engine.build_command("the task", Path(folder), "readonly")
+
+    def test_every_resource_is_packaged(self):
+        root = Path(radarhound.__file__).parent
+        with open(root.parent / "pyproject.toml", "rb") as handle:
+            globs = tomllib.load(handle)["tool"]["setuptools"][
+                "package-data"]["radarhound.resources"]
+        missing = [path.name for path in (root / "resources").iterdir()
+                   if path.is_file() and path.suffix != ".py"
+                   and not any(fnmatch.fnmatch(path.name, glob)
+                               for glob in globs)]
+        self.assertEqual(missing, [])
 
 
 if __name__ == "__main__":
