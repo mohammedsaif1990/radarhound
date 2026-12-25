@@ -4710,6 +4710,9 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 shown_ids.add(lesson.get("id"))
         if shown_ids:
             _count_lesson_hits(root, shown_ids, memory_dir)
+    except OSError as exc:
+        print("radarhound: the lesson hits of this review were not counted: "
+              "%s" % exc, file=sys.stderr)
     except Exception:
         pass
 

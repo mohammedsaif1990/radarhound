@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -25,6 +26,16 @@ LOCK_WAIT_S = 30
 #: How long Windows may refuse to open a lock file that is being removed. A
 #: refusal that lasts longer is about permissions.
 DENIED_WAIT_S = 2
+
+#: What a lock call raises while another holds the file, or while its holder
+#: removes it.
+_CONTENDED = (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK,
+              errno.ESTALE)
+#: What a lock call raises on a file system that keeps no locks, such as a
+#: network share without a lock service.
+_NO_LOCKS = (errno.ENOLCK, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP)
+
+_UNLOCKED = set()  # lock files named on stderr as not lockable
 
 _HELD = threading.local()
 
@@ -61,14 +72,29 @@ else:
 
 def _open_locked(path):
     """The descriptor of the locked file ``path``, or None while another
-    holder has it."""
+    holder has it. Where the file system keeps no locks the descriptor is
+    returned unlocked and stderr says so. Any other error is raised."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
     try:
-        _lock_now(fd)
+        try:
+            _lock_now(fd)
+        except OSError as exc:
+            if exc.errno not in _NO_LOCKS:
+                raise
+            if path not in _UNLOCKED:
+                _UNLOCKED.add(path)
+                print("radarhound: %s cannot be locked (%s); do not run two "
+                      "commands at once here" % (path, exc.strerror),
+                      file=sys.stderr)
+            return fd
         if os.path.samestat(os.fstat(fd), os.stat(path)):
             return fd
-    except OSError:
-        pass
+    except FileNotFoundError:
+        pass  # its holder removed it
+    except OSError as exc:
+        if exc.errno not in _CONTENDED:
+            os.close(fd)
+            raise
     os.close(fd)
     return None
 

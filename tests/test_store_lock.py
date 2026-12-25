@@ -1,6 +1,7 @@
 """Two commands at once must not lose a verdict (#448)."""
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -136,6 +137,56 @@ class FileLockTest(StoreCase):
             with fsutil.file_lock(self.memory_lock, 20):
                 pass
         self.assertEqual(len(calls), 7)
+
+    def _raising(self, code, times=1000):
+        """``_lock_now`` that raises ``code`` ``times`` times, then locks."""
+        real, calls = fsutil._lock_now, []
+
+        def lock_now(fd):
+            calls.append(fd)
+            if len(calls) <= times:
+                raise OSError(code, os.strerror(code))
+            real(fd)
+
+        return mock.patch.object(fsutil, "_lock_now", lock_now), calls
+
+    def test_an_error_no_holder_explains_is_raised(self):
+        patch, calls = self._raising(errno.EIO)
+        with patch, self.assertRaises(OSError) as caught:
+            with fsutil.file_lock(self.memory_lock, 0.2):
+                pass
+        self.assertNotIsInstance(caught.exception, fsutil.LockTimeout)
+        self.assertEqual((caught.exception.errno, len(calls)), (errno.EIO, 1))
+
+    def test_a_file_system_without_locks_is_written_with_a_note(self):
+        for code in (errno.ENOLCK, errno.ENOSYS, errno.ENOTSUP,
+                     errno.EOPNOTSUPP):
+            patch, calls = self._raising(code)
+            err, entered = io.StringIO(), []
+            with self.subTest(code=code), patch, redirect_stderr(err), \
+                    mock.patch.object(fsutil, "_UNLOCKED", set()):
+                for _ in range(2):
+                    with fsutil.file_lock(self.memory_lock, 0.2):
+                        entered.append(True)
+                self.assertEqual((entered, len(calls)), ([True, True], 2))
+                self.assertEqual(err.getvalue().count("cannot be locked"), 1)
+
+    def test_a_busy_lock_is_still_waited_for(self):
+        for code in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK,
+                     errno.EDEADLK, errno.ESTALE):
+            patch, calls = self._raising(code)
+            with self.subTest(code=code), patch, \
+                    mock.patch.object(fsutil, "DENIED_WAIT_S", 0.05), \
+                    self.assertRaises(fsutil.LockTimeout):
+                with fsutil.file_lock(self.memory_lock, 0.2):
+                    pass
+            self.assertGreaterEqual(len(calls), 2)
+
+    def test_a_lock_file_removed_by_its_holder_is_opened_again(self):
+        patch, calls = self._raising(errno.ENOENT, times=1)
+        with patch, fsutil.file_lock(self.memory_lock, 20):
+            pass
+        self.assertEqual(len(calls), 2)
 
     def test_it_holds_against_another_process_until_that_ends(self):
         code = ("import sys, time\n"
