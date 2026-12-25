@@ -1987,6 +1987,10 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
         rest = "/projects/customer-portal/src/main/handlers/orders/x.py"
         self.assertEqual(
             engines_mod._scrub("at C:/Users/Jane Doe" + rest), "at ~" + rest)
+        back = rest.replace("/", chr(92))
+        self.assertEqual(
+            engines_mod._scrub("at C:" + chr(92) + "Users" + chr(92)
+                               + "Jane Doe" + back), "at ~" + back)
         # The words after a home folder are not taken for its name.
         self.assertEqual(
             engines_mod._scrub("/home/jane: cannot open src/a.py"),
@@ -2000,6 +2004,30 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
 
         for name in ("+page", "+layout", "+server", "+error"):
             path = "at src/routes/orders/history/details/%s.ts:12" % name
+            self.assertEqual(engines_mod._scrub(path), path)
+
+    def test_a_slashed_secret_before_an_extension_is_masked(self):
+        from radarhound import engines as engines_mod
+
+        for secret, ext in (
+                ("AbCdEf12GhIjKl34MnOp/QrStUvWx56YzAb78Cd", ".json"),
+                ("wKtrmQZnpBRVD/J4XCVBN/hTqWsdLMNOPQRSTUV", ".txt"),
+                ("abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd", ".py")):
+            self.assertEqual(engines_mod._scrub("wrote " + secret + ext),
+                             "wrote ***" + ext)
+        # A path stays: its words are long, or it has no digit or no capital.
+        for path in (
+                "app/src/main/java/com/example/v2/OrderRepositoryImpl.kt",
+                "app/src/main/java/io/acme/ui/db/os/UserDaoImpl.kt",
+                "src/db/v2/io/s3/os/v1/ui/x9/go/ab/cd/ef.py"):
+            self.assertEqual(engines_mod._scrub("at " + path), "at " + path)
+
+    def test_more_kinds_of_source_file_are_named(self):
+        from radarhound import engines as engines_mod
+
+        for ext in ("cc", "cjs", "dart", "hpp", "lua", "mjs", "scala",
+                    "svelte", "vue"):
+            path = "at src/routes/orders/history/details/+page.%s:12" % ext
             self.assertEqual(engines_mod._scrub(path), path)
 
     def test_a_long_secret_is_still_masked(self):

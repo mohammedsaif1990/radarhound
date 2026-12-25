@@ -72,8 +72,9 @@ def mask_private(text):
 
 # What follows a run that is the name of a source file, not a secret (#453).
 _SOURCE_END = re.compile(
-    r"(?:\.\w{1,16})?\.(?:c|cpp|cs|css|go|gradle|h|html|java|js|json|jsx|kt|kts"
-    r"|md|php|py|rb|rs|sh|sql|swift|toml|ts|tsx|txt|xml|yaml|yml)"
+    r"(?:\.\w{1,16})?\.(?:c|cc|cjs|cpp|cs|css|dart|go|gradle|h|hpp|html|java"
+    r"|js|json|jsx|kt|kts|lua|md|mjs|php|py|rb|rs|scala|sh|sql|svelte|swift"
+    r"|toml|ts|tsx|txt|vue|xml|yaml|yml)"
     r"(?![\w-]|\.\w)")
 
 
@@ -81,11 +82,24 @@ _SOURCE_END = re.compile(
 _ROUTE_PLUS = re.compile(r"(?<=/)\+(?=(?:page|layout|server|error)\b)")
 
 
+# The words of a run: small or capitalised letters, capitals, or digits.
+_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
+
+
+def _looks_random(run):
+    """True for a run with a digit and a capital whose words average under
+    3.4 characters, as in a base64 secret. A path is made of longer words."""
+    words = _WORD.findall(run)
+    return (any(char.isdigit() for char in run)
+            and any(char.isupper() for char in run)
+            and sum(map(len, words)) < 3.4 * len(words))
+
+
 def _long_run(found):
     """``***`` for a run long enough to be a secret. The path of a source
     file stays, but for each part that can be a secret itself: a long folder
-    name, and a long file name with a digit. A run in a URL is masked
-    whole."""
+    name, and a long file name with a digit. A run in a URL is masked whole,
+    and so is a path that still looks random."""
     run = found.group(0)
     if ("=" in run or "+" in _ROUTE_PLUS.sub("", run)
             or not _SOURCE_END.match(found.string, found.end())
@@ -94,8 +108,9 @@ def _long_run(found):
     *folders, name = run.split("/")
     if len(name) >= 32 and any(char.isdigit() for char in name):
         name = "***"
-    return "/".join(["***" if len(part) >= 32 else part for part in folders]
-                    + [name])
+    shown = "/".join(["***" if len(part) >= 32 else part for part in folders]
+                     + [name])
+    return "***" if _looks_random(shown) else shown
 
 
 def _scrub(line):
