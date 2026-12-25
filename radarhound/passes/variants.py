@@ -167,6 +167,8 @@ def find_variants(findings, reviews, store_path, engine, engine_name, cfg,
         record["failed"] = True
     except Exception as exc:
         why = str(exc) or type(exc).__name__
+        for record in records:
+            record["failed"] = True
     print("radarhound: the look for variants of one problem was skipped "
           "(%s)" % (why or "unparsed"), file=sys.stderr)
     return None, records

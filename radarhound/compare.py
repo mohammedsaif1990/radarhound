@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -193,8 +194,8 @@ def run(root, cfg, names, review_id=None, engines=None):
     if review is None:
         return refuse("no stored review%s with findings to compare"
                       % (" " + review_id if review_id else ""))
-    head = review.get("head_sha")
-    if not head:
+    head = str(review.get("head_sha"))
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head):
         return refuse("review %s names no commit" % review.get("id"))
     entries = canary_mod.read_canary(root)
     built = []

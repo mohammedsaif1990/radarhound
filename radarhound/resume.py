@@ -511,7 +511,14 @@ def merge_tokens(source, resumed, calls):
 
 
 def merge_grouping(*groupings):
-    """Merge grouping dicts: findings/groups summed, ran ORed."""
+    """Merge grouping dicts: findings/groups summed, ran ORed. The reason is
+    the last one that the report shows, else that of the last part."""
+    from .output import QUIET_GROUPING
+
+    reasons = [""] + [str(group.get("reason") or "")
+                      for group in groupings if isinstance(group, dict)]
+    reason = ([text for text in reasons if text not in QUIET_GROUPING]
+              or reasons)[-1]
     findings = sum(int(_num((group or {}).get("findings"))) or 0
                    for group in groupings if isinstance(group, dict))
     groups = sum(int(_num((group or {}).get("groups"))) or 0
@@ -519,7 +526,7 @@ def merge_grouping(*groupings):
     ran = any(bool((group or {}).get("ran")) for group in groupings
               if isinstance(group, dict))
     return {"ran": bool(ran), "findings": int(findings),
-            "groups": int(groups)}
+            "groups": int(groups), "reason": reason}
 
 
 def _union_by_fp(*lists):

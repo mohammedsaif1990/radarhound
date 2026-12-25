@@ -13,6 +13,7 @@ from unittest import mock
 
 from radarhound import budget as budget_mod
 from radarhound import config as config_mod
+from radarhound import resume as resume_mod
 from radarhound.chunking import Chunk
 from radarhound.engines.fake import FakeEngine
 from radarhound.passes import group as group_mod
@@ -242,6 +243,21 @@ class GroupNoCallTest(unittest.TestCase):
         self.assertEqual(fake.calls, [])
 
 
+class GroupReasonTest(unittest.TestCase):
+    def test_a_resumed_review_keeps_the_reason_of_either_part(self):
+        ran = {"ran": True, "findings": 3, "groups": 2, "reason": ""}
+        over = {"ran": False, "findings": 9, "groups": 9, "reason": "budget"}
+        few = {"ran": False, "findings": 1, "groups": 1,
+               "reason": "fewer than 2"}
+        for parts, reason in (((ran, over), "budget"),
+                              ((over, few), "budget"),
+                              ((ran, few), "fewer than 2"),
+                              ((None, ran), "")):
+            with self.subTest(parts=parts):
+                self.assertEqual(
+                    resume_mod.merge_grouping(*parts)["reason"], reason)
+
+
 class GroupFailureTest(unittest.TestCase):
     def test_unparsed_answer_keeps_kind_only(self):
         cfg = config_mod.default_config()
@@ -256,6 +272,7 @@ class GroupFailureTest(unittest.TestCase):
                 str(tmp / "calls.jsonl"), "r1")
         self.assertIn("finding groups skipped", err.getvalue())
         self.assertFalse(info["ran"])
+        self.assertEqual(info["reason"], "unparsed")
         self.assertTrue(all("kind" in item for item in findings))
         self.assertTrue(all("group" not in item for item in findings))
 
@@ -276,6 +293,20 @@ class GroupRenderTest(unittest.TestCase):
             None, {"hunt": "fake", "verify": "fake"}, 2.5,
             grouping=grouping,
         ), output_mod, chunks, scope
+
+    def test_the_report_says_what_was_not_grouped(self):
+        for ran, reason, said in (
+                (False, "budget", "\nFinding groups skipped: budget\n"),
+                (True, "budget", "\nGrouped: 4 findings into 3\nFinding groups "
+                                 "skipped for a part of the review: budget\n"),
+                (False, "off", ""), (False, "fewer than 2", "")):
+            payload, output_mod, chunks, scope = self._payload(
+                _four_findings(), {"ran": ran, "findings": 4, "groups": 3,
+                                   "reason": reason})
+            with self.subTest(ran=ran, reason=reason):
+                text = output_mod.render_markdown(payload, chunks, scope)
+                self.assertIn(said, text)
+                self.assertEqual("groups skipped" in text, bool(said))
 
     def test_grouped_sections(self):
         from radarhound import output as output_mod

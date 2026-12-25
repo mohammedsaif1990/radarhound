@@ -3437,10 +3437,13 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 verify_name, cfg, _snap2, budget, calls_file, review_id,
                 raw_dir=raw_dir, head_sha=scope.head_sha)
     except Exception as exc:
+        from .engines import raised_reason
+
         print("radarhound: finding groups skipped (%s)" % exc,
               file=sys.stderr)
         _grouped, grouping, group_calls = list(new_shown), {
-            "ran": False, "findings": 0, "groups": 0}, []
+            "ran": False, "findings": 0, "groups": 0,
+            "reason": raised_reason(exc)}, []
     calls.extend((group_calls or []) + variant_calls)
     try:
         findings_mod.record_groups(

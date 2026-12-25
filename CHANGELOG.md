@@ -84,6 +84,8 @@ change behaviour.
 - `rh lessons retire` refuses a lesson that is retired already, so its reason and the name of the lesson that replaced it stay. It refuses an empty reason too: that made the lesson active again while the command said "retired" (follow-up of #363).
 - `rh slash install` refuses a `--prefix` that is no plain name, such as `../x`, and it and `rh setup` leave a command or skill file alone that is not UTF-8 instead of ending with an error (#13).
 - `rh canary` shows the exit code and the engine's own error line when a call fails, for example for a model without a subscription, and no longer counts a step that never ran as "write blocked" or "shell blocked" (#427).
+- The report says why findings were not put into groups, for example `Finding groups skipped: budget`; before, only the terminal said so, and for some reasons nothing did.
+- `rh eval` stops with one line, and keeps the repeats that are finished, when git cannot check out a commit, instead of a traceback.
 - The check that predicts which source-text tests a change breaks reads what the assertion wants: `assertFalse(text.contains("x"))`, `.that(text.contains("x")).isFalse()` and `!text.contains("x")` want the text absent. A `contains` whose assertion it cannot read, such as one in an `if` or in a lambda, gives no finding (#367).
 - `rh review --mr N` prints one line and exits 2 when `glab` cannot read the
   merge request, instead of a traceback (#10).
