@@ -421,8 +421,9 @@ class GroupWiringB9hTest(unittest.TestCase):
         out = self._run(self._three_claims(), [(group_answer, 0)])
         got = [f for f in out["findings"] if f.get("question") == 2]
         two = "the claims about a.py:1 and a.py:9"
+        either = "the claims about a.py:1 or a.py:9"
         self.assertEqual(got[0]["body"],
-                         "Unlike %s, %s and %s." % (two, two, two))
+                         "Unlike %s, %s and %s." % (either, two, either))
         self.assertEqual(got[0]["trigger"],
                          "See the claims about a.py:1, a.py:5 and a.py:9.")
 

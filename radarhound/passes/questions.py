@@ -63,9 +63,12 @@ def _name_claims(text, claims):
         if len(places) > 1:
             places = [", ".join(places[:-1]), places[-1]]
         before = match.string[:match.start()].rstrip()
+        # An alternative stays one: "claims 1 or 3" is not both.
+        word = "or" if re.search(r"\bor\b", match.group(0), re.I) else "and"
         return "%s %s about %s" % (
             "the" if before and before[-1] not in ".!?" else "The",
-            "claim" if len(cited) == 1 else "claims", " and ".join(places))
+            "claim" if len(cited) == 1 else "claims",
+            (" %s " % word).join(places))
 
     if not isinstance(text, str):
         return text
