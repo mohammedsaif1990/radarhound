@@ -70,7 +70,7 @@ change behaviour.
 
 ### Fixed
 
-- A long file path is no longer printed as `***` in the notes of a report and in failure reasons. A run of 32 or more characters that a source file extension follows is read as a path; a folder name that long in it, a file name that long with a digit, a run in a URL, and a path with a digit, a capital and very short words, as a base64 secret has, stay masked. The home folder of another user is also shortened when its name has a space (#453).
+- A report's notes name the files a verifier could not read in full, not as `***`. In failure reasons a long path of a file that is there stays too; any other run of 32 or more characters is still masked (#453). The home folder of another user is also shortened when its name has a space.
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

@@ -307,7 +307,7 @@ def _note_path(path):
     read as bold."""
     from .engines import _scrub
 
-    text = _scrub(" ".join(str(path or "").split()))
+    text = _scrub(" ".join(str(path or "").split()), path=True)
     return text.replace("_", "\\_").replace("*", "\\*")
 
 

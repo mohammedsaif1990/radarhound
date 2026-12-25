@@ -11,6 +11,7 @@ calls file and review id).
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,52 +71,33 @@ def mask_private(text):
                        mask_home(text))
 
 
-# What follows a run that is the name of a source file, not a secret (#453).
-_SOURCE_END = re.compile(
-    r"(?:\.\w{1,16})?\.(?:c|cc|cjs|cpp|cs|css|dart|go|gradle|h|hpp|html|java"
-    r"|js|json|jsx|kt|kts|lua|md|mjs|php|py|rb|rs|scala|sh|sql|svelte|swift"
-    r"|toml|ts|tsx|txt|vue|xml|yaml|yml)"
-    r"(?![\w-]|\.\w)")
-
-
-# The "+" of a SvelteKit route file, which is no sign of base64.
-_ROUTE_PLUS = re.compile(r"(?<=/)\+(?=(?:page|layout|server|error)\b)")
-
-
-# The words of a run: small or capitalised letters, capitals, or digits.
-_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
-
-
-def _looks_random(run):
-    """True for a run with a digit and a capital whose words average under
-    3.4 characters, as in a base64 secret. A path is made of longer words."""
-    words = _WORD.findall(run)
-    return (any(char.isdigit() for char in run)
-            and any(char.isupper() for char in run)
-            and sum(map(len, words)) < 3.4 * len(words))
+# The extensions right after a run: ".py", ".test.tsx".
+_EXTENSIONS = re.compile(r"(?:\.\w+)+")
 
 
 def _long_run(found):
-    """``***`` for a run long enough to be a secret. The path of a source
-    file stays, but for each part that can be a secret itself: a long folder
-    name, and a long file name with a digit. A run in a URL is masked whole,
-    and so is a path that still looks random."""
+    """``***`` for a run long enough to be a secret, unless the run and the
+    extensions after it name a file that is here (#453): the text alone does
+    not tell a path from a secret."""
     run = found.group(0)
-    if ("=" in run or "+" in _ROUTE_PLUS.sub("", run)
-            or not _SOURCE_END.match(found.string, found.end())
-            or "://" in found.string[:found.end()].split()[-1]):
-        return "***"
-    *folders, name = run.split("/")
-    if len(name) >= 32 and any(char.isdigit() for char in name):
-        name = "***"
-    shown = "/".join(["***" if len(part) >= 32 else part for part in folders]
-                     + [name])
-    return "***" if _looks_random(shown) else shown
+    extensions = _EXTENSIONS.match(found.string, found.end())
+    if extensions and os.path.isfile(run + extensions.group(0)):
+        return run
+    return "***"
 
 
-def _scrub(line):
+def _long_part(found):
+    """The rule for a field that holds a path (#453): only a part of it that
+    has 32 or more characters and a digit is masked."""
+    return "/".join(
+        "***" if len(part) >= 32 and any(c.isdigit() for c in part) else part
+        for part in found.group(0).split("/"))
+
+
+def _scrub(line, path=False):
     """Mask what must not leave the machine in a posted comment: keys and
-    tokens, the user's home folder, and @mentions; and keep Markdown out."""
+    tokens, the user's home folder, and @mentions; and keep Markdown out.
+    ``path``: the line is a field that holds a path."""
     import re
 
     text = mask_home(str(line))
@@ -124,7 +106,8 @@ def _scrub(line):
                   r"(\s*[:=]\s*|\s+)\S+", r"\1\2***", text)
     text = re.sub(r"\b(sk|pk|rk|ghp|gho|ghs|ghu|glpat|xox[abpr])[-_]"
                   r"[A-Za-z0-9_\-]{6,}", r"\1-***", text)
-    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", _long_run, text)
+    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}",
+                  _long_part if path else _long_run, text)
     # A name with spaces counts only when a folder follows it.
     text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s:]+"
                   r"(?:(?: (?-i:[A-Z])[^\\/\s:]*){1,3}(?=[\\/]))?",

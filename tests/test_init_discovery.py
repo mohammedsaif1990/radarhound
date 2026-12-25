@@ -1950,47 +1950,69 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
             # The shared scrub for engine failures masks it too.
             self.assertNotIn("Users", engines_mod._scrub(doubled))
 
-    def test_a_long_source_path_is_not_taken_for_a_secret(self):
+    def test_a_long_path_of_a_file_that_is_here_stays(self):
         # #453: "at ***.kt:13" named no file.
         from radarhound import engines as engines_mod
 
-        for path in (
-                "app/src/main/java/com/example/thing/OrderRepositoryImpl.kt:13",
-                "radarhound/resources/probe_group_prefix.md",
-                "web/components/orders/OrderHistoryTablePaginated.test.tsx"):
-            self.assertEqual(engines_mod._scrub("at " + path), "at " + path)
-        # Another user's home folder in such a path is still shortened.
-        self.assertEqual(
-            engines_mod._scrub(
-                "at /home/someone/projects/service/app/handlers.py"),
-            "at ~/projects/service/app/handlers.py")
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(folder), True)
+        kept = "app/src/main/java/com/example/thing/OrderRepositoryImpl"
+        (folder / kept).parent.mkdir(parents=True)
+        for name in (".kt", ".test.tsx"):
+            (folder / (kept + name)).write_text("", encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+        for text in ("at %s.kt:13" % kept, "see %s.kt." % kept,
+                     "in %s.test.tsx)" % kept):
+            self.assertEqual(engines_mod._scrub(text), text)
+        # A file that is not here, and a run with no extension, are masked.
+        self.assertEqual(engines_mod._scrub("at %s.java:13" % kept),
+                         "at ***.java:13")
+        self.assertEqual(engines_mod._scrub("in %s now" % kept), "in *** now")
 
-    def test_a_long_file_name_with_a_digit_is_masked(self):
+    def test_a_secret_before_an_extension_is_masked(self):
         from radarhound import engines as engines_mod
 
+        secret = "abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd"
+        for text, want in (
+                (secret, "***"),
+                (secret + ".py", "***.py"),
+                (secret + ".json. Retry", "***.json. Retry"),
+                (secret + "=.py", "***.py"),
+                ("https://host/api/v1/keys/of/the/service/config.json",
+                 "https://***.json"),
+                ("%s.ts.net" % secret, "***.ts.net")):
+            self.assertEqual(engines_mod._scrub("refused " + text),
+                             "refused " + want)
+
+    def test_a_path_field_of_a_note_stays(self):
+        from radarhound import engines as engines_mod
+        from radarhound import output as output_mod
+
+        path = "web/components/orders/history/OrderHistoryTablePaginated.tsx"
+        self.assertEqual(output_mod._note_path(path + ":13"), path + ":13")
         token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb90cd"
         for text, want in (
-                ("%s.json" % token, "***.json"),
-                ("%s.tunnel.sh:443" % token, "***.tunnel.sh:443"),
-                ("lib/%s.py" % token, "lib/***.py"),
-                # From 32 characters on, for a file as for a folder.
+                # Another user's home folder is still shortened.
+                ("/home/someone/projects/service/app/handlers.py",
+                 "~/projects/service/app/handlers.py"),
+                # A part of 32 or more characters with a digit is masked.
+                ("api/%s/config.json" % token, "api/***/config.json"),
                 ("lib/a1%s.py" % ("b" * 29), "lib/a1%s.py" % ("b" * 29)),
                 ("lib/a1%s.py" % ("b" * 30), "lib/***.py"),
-                ("%s/x.py" % ("a" * 31), "%s/x.py" % ("a" * 31)),
-                ("%s/x.py" % ("a" * 32), "***/x.py")):
-            self.assertEqual(engines_mod._scrub("read " + text),
-                             "read " + want)
+                ("lib/%s.py" % ("a" * 40), "lib/%s.py" % ("a" * 40))):
+            self.assertEqual(engines_mod._scrub(text, path=True), want)
 
     def test_a_home_folder_with_a_space_is_shortened(self):
         from radarhound import engines as engines_mod
 
-        rest = "/projects/customer-portal/src/main/handlers/orders/x.py"
         self.assertEqual(
-            engines_mod._scrub("at C:/Users/Jane Doe" + rest), "at ~" + rest)
-        back = rest.replace("/", chr(92))
+            engines_mod._scrub("at C:/Users/Jane Doe/work/x.py"),
+            "at ~/work/x.py")
+        back = chr(92)
         self.assertEqual(
-            engines_mod._scrub("at C:" + chr(92) + "Users" + chr(92)
-                               + "Jane Doe" + back), "at ~" + back)
+            engines_mod._scrub(back.join(["at C:", "Users", "Jane Doe", "x"])),
+            "at ~" + back + "x")
         # The words after a home folder are not taken for its name.
         self.assertEqual(
             engines_mod._scrub("/home/jane: cannot open src/a.py"),
@@ -1998,78 +2020,6 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
         self.assertEqual(
             engines_mod._scrub("/home/jane and see src/a.py"),
             "~ and see src/a.py")
-
-    def test_a_route_file_with_a_plus_is_named(self):
-        from radarhound import engines as engines_mod
-
-        for name in ("+page", "+layout", "+server", "+error"):
-            path = "at src/routes/orders/history/details/%s.ts:12" % name
-            self.assertEqual(engines_mod._scrub(path), path)
-
-    def test_a_slashed_secret_before_an_extension_is_masked(self):
-        from radarhound import engines as engines_mod
-
-        for secret, ext in (
-                ("AbCdEf12GhIjKl34MnOp/QrStUvWx56YzAb78Cd", ".json"),
-                ("wKtrmQZnpBRVD/J4XCVBN/hTqWsdLMNOPQRSTUV", ".txt"),
-                ("abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd", ".py")):
-            self.assertEqual(engines_mod._scrub("wrote " + secret + ext),
-                             "wrote ***" + ext)
-        # A path stays: its words are long, or it has no digit or no capital.
-        for path in (
-                "app/src/main/java/com/example/v2/OrderRepositoryImpl.kt",
-                "app/src/main/java/io/acme/ui/db/os/UserDaoImpl.kt",
-                "src/db/v2/io/s3/os/v1/ui/x9/go/ab/cd/ef.py"):
-            self.assertEqual(engines_mod._scrub("at " + path), "at " + path)
-
-    def test_more_kinds_of_source_file_are_named(self):
-        from radarhound import engines as engines_mod
-
-        for ext in ("cc", "cjs", "dart", "hpp", "lua", "mjs", "scala",
-                    "svelte", "vue"):
-            path = "at src/routes/orders/history/details/+page.%s:12" % ext
-            self.assertEqual(engines_mod._scrub(path), path)
-
-    def test_a_long_secret_is_still_masked(self):
-        from radarhound import engines as engines_mod
-
-        secret = "abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd"
-        for text, want in (
-                (secret, "***"),
-                (secret + ". Retry", "***. Retry"),
-                (secret + ".py-old", "***.py-old"),
-                (secret + ".example.com", "***.example.com"),
-                (secret + "+x.py", "***.py"),
-                (secret + "=.py", "***.py")):
-            self.assertEqual(engines_mod._scrub("refused " + text),
-                             "refused " + want)
-
-    def test_a_secret_beside_a_file_name_is_still_masked(self):
-        from radarhound import engines as engines_mod
-
-        token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb90cd"
-        for text, want in (
-                ("api/%s/config.json" % token, "api/***/config.json"),
-                ("%s/%s/a/config.json" % (token, token),
-                 "***/***/a/config.json"),
-                ("https://host/api/v1/keys/of/the/service/config.json",
-                 "https://***.json"),
-                ("https://host/%s.json" % token, "https://***.json"),
-                ("%s.ts.net" % token, "***.ts.net"),
-                ("%s.sh.example.com" % token, "***.sh.example.com")):
-            self.assertEqual(engines_mod._scrub("GET " + text),
-                             "GET " + want)
-
-    def test_a_source_path_that_ends_a_sentence_stays(self):
-        from radarhound import engines as engines_mod
-
-        for text in (
-                "see app/src/main/java/com/example/OrderRepository.kt.",
-                "no route at https://host, "
-                "see app/src/main/java/com/example/OrderRepository.kt",
-                "app/src/main/java/com/example/OrderRepository.test.ts)",
-                "app/AbstractOrderRepositoryFactoryImplementation.kt"):
-            self.assertEqual(engines_mod._scrub(text), text)
 
     def test_timeout_raise_and_call_log_error(self):
         # #138: "timed out" and "could not run", like the review calls,
