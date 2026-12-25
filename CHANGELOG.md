@@ -70,7 +70,7 @@ change behaviour.
 
 ### Fixed
 
-- A report's notes name the files a verifier could not read in full, not as `***`. In failure reasons a long path of a file that is there stays too; any other run of 32 or more characters is still masked (#453). The home folder of another user is also shortened when its name has a space.
+- A report's notes name the files a verifier could not read in full, not as `***`, when the name ends in an extension. In failure reasons a long path of a file that is there stays too; any other run of 32 or more characters is still masked (#453). The home folder of another user is also shortened when its name has a space.
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

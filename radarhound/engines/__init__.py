@@ -87,8 +87,11 @@ def _long_run(found):
 
 
 def _long_part(found):
-    """The rule for a field that holds a path (#453): only a part of it that
-    has 32 or more characters and a digit is masked."""
+    """The rule for a field that holds a path (#453): in a run that ends in
+    an extension, only a part that has 32 or more characters and a digit is
+    masked. A run without one is not taken for a file."""
+    if not _EXTENSIONS.match(found.string, found.end()):
+        return "***"
     return "/".join(
         "***" if len(part) >= 32 and any(c.isdigit() for c in part) else part
         for part in found.group(0).split("/"))

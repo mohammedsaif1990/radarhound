@@ -1993,6 +1993,9 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
         self.assertEqual(output_mod._note_path(path + ":13"), path + ":13")
         token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb90cd"
         for text, want in (
+                # A run with no extension is not a file: a token with short
+                # parts stays masked in a path field too.
+                ("abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd", "***"),
                 # Another user's home folder is still shortened.
                 ("/home/someone/projects/service/app/handlers.py",
                  "~/projects/service/app/handlers.py"),
@@ -2020,6 +2023,14 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
         self.assertEqual(
             engines_mod._scrub("/home/jane and see src/a.py"),
             "~ and see src/a.py")
+        # A capitalised word with no folder after it stays, and a name takes
+        # at most three words after its first.
+        for text, want in (
+                ("/home/jane Then stop", "~ Then stop"),
+                ("/home/Ann Bo Cy Di/x", "~/x"),
+                ("/home/jane Could Not Open The Src/a.py",
+                 "~ Could Not Open The Src/a.py")):
+            self.assertEqual(engines_mod._scrub(text), want)
 
     def test_timeout_raise_and_call_log_error(self):
         # #138: "timed out" and "could not run", like the review calls,
