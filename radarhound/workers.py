@@ -48,7 +48,7 @@ def _mains(path, text):
                 lambda match: match.group(1) or "",
                 _only_code(text, js=True, strings=True)))
         env = data.get("env")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return []
     tables = [data] + (list(env.values()) if isinstance(env, dict) else [])
     return [table["main"] for table in tables

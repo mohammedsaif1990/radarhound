@@ -2288,6 +2288,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         record["cost"] = finding.get("cost")
         record["why_call"] = finding.get("why_call")
         record["call"] = finding.get("call")
+        if finding.get("no_model"):
+            record["no_model"] = True
+        else:
+            record.pop("no_model", None)
         merged = sorted(set(record.get("lessons") or []) | set(incoming_lessons))
         record["lessons"] = merged
         status = record.get("status", "open")

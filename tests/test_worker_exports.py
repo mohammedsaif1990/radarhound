@@ -12,10 +12,12 @@ from unittest import mock
 
 from radarhound import canary as canary_mod
 from radarhound import compare as compare_mod
+from radarhound import config as config_mod
 from radarhound import findings as findings_mod
 from radarhound import review as review_mod
 from radarhound import workers
 from radarhound.engines.fake import FakeEngine
+from radarhound.passes import variants as variants_mod
 from radarhound.scope import ChangedFile, Scope
 
 BASE = "export const OLD = 'was here';\nexport default { fetch() {} };\n"
@@ -265,6 +267,33 @@ class WorkerEntryExportTest(unittest.TestCase):
         self.assertEqual(
             sorted((item["title"], item["touched"]) for item in carried),
             [("read from the text", False), ("said by an engine", True)])
+
+    def test_the_look_for_variants_leaves_it_out(self):
+        item = {"file": "a.ts", "verdict": "CONFIRMED",
+                "origin": "introduced"}
+        self.assertEqual(variants_mod._code_findings(
+            [dict(item, no_model=True), item], config_mod.Config()), [item])
+
+    def test_the_record_follows_who_raised_it_last(self):
+        snap = Path(tempfile.mkdtemp(prefix="rh-test-worker-record-"))
+        self.addCleanup(shutil.rmtree, str(snap), True)
+        (snap / "a.ts").write_text(
+            'export const NAME = "x";\n', encoding="utf-8")
+        store = snap / "findings.jsonl"
+        found = {"file": "a.ts", "line_start": 1, "severity": "Major",
+                 "kind": "code", "title": "T"}
+        # The check, then an engine, then the check again.
+        for number, more in enumerate(
+                ({"no_model": True}, {}, {"no_model": True}), 1):
+            findings_mod.apply_review(
+                store, "r%d" % number, [dict(found, **more)], {"a.ts"}, snap)
+            self.assertEqual(
+                [record.get("no_model", False)
+                 for record in findings_mod.load_store(store).values()],
+                ["no_model" in more])
+
+    def test_a_config_nested_too_deep_is_skipped(self):
+        self.assertEqual(workers._mains("wrangler.json", "[" * 100000), [])
 
     def test_a_config_with_a_mark_or_an_odd_env_is_still_read(self):
         mark = chr(0xFEFF)
