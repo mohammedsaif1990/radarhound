@@ -8,6 +8,7 @@ entry in ``Rules.errors`` and that source is skipped.
 
 from __future__ import annotations
 
+import posixpath
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -20,6 +21,8 @@ class Rules:
     guidelines: list = field(default_factory=list)
     errors: list = field(default_factory=list)
     profile: str = ""
+    # Rules files that the reviewed change edits.
+    edited: list = field(default_factory=list)
 
 
 class _Parsed(dict):
@@ -372,8 +375,49 @@ def _enabled_flag(value):
     return True
 
 
-def load_profile(base_dir, cfg):
-    """Read ``.radarhound/project.md`` under ``base_dir`` or ""."""
+PROFILE_PATH = ".radarhound/project.md"
+
+
+def _tree(repo, commit):
+    """``{path: (mode, blob sha)}`` of ``commit``. Raises GitError."""
+    from . import gitutil
+
+    out = gitutil.run(
+        ["ls-tree", "-r", "-z", "--full-tree", commit], cwd=repo)
+    entries = {}
+    for piece in out.split("\0"):
+        meta, _, path = piece.partition("\t")
+        fields = meta.split()
+        if path and len(fields) == 3 and fields[1] == "blob":
+            entries[path] = (fields[0], fields[2])
+    return entries
+
+
+def _blob(repo, tree, path):
+    """Text of ``path`` in ``tree``, or None. A symbolic link is followed
+    inside the tree only, so it cannot name a file of the computer."""
+    from . import gitutil
+
+    for _hop in range(5):
+        entry = tree.get(path)
+        if entry is None:
+            return None
+        text = gitutil.run(["cat-file", "blob", entry[1]], cwd=repo)
+        if entry[0] != "120000":
+            return text
+        path = posixpath.normpath(
+            posixpath.join(posixpath.dirname(path), text))
+    return None
+
+
+def load_profile(base_dir, cfg, base=None):
+    """Read ``.radarhound/project.md`` under ``base_dir`` or "".
+
+    With ``base`` (the commit the reviewed change starts from), a profile
+    that git has is read as that commit holds it, so that a change cannot
+    give the reviewer its own instructions. A file git does not have is
+    the user's own and is read where it is.
+    """
     try:
         if not bool(getattr(cfg, "project_profile", True)):
             return ""
@@ -390,10 +434,28 @@ def load_profile(base_dir, cfg):
     except Exception:
         return ""
     try:
-        if not path.exists():
-            return ""
-        text = path.read_text(encoding="utf-8", errors="replace")
+        committed, text = False, None
+        if base:
+            from . import gitutil
+
+            try:
+                tree = _tree(base_dir, base)
+                held = [name for name in tree if name.lower() == PROFILE_PATH]
+                committed = bool(held) or bool(gitutil.run(
+                    ["ls-files", "--", ":(icase)" + PROFILE_PATH],
+                    cwd=base_dir).strip())
+                if held:
+                    text = _blob(base_dir, tree, held[0])
+            except gitutil.GitError:
+                # No repository, so no change that could hold the file.
+                committed = (Path(base_dir) / ".git").exists()
+        if not committed:
+            if not path.exists():
+                return ""
+            text = path.read_text(encoding="utf-8", errors="replace")
     except Exception:
+        return ""
+    if text is None:
         return ""
     if len(text) <= max_chars:
         return text
@@ -404,10 +466,16 @@ def load_profile(base_dir, cfg):
     return cut
 
 
-def load_rules(repo_dir, cfg, root=None):
-    """Load project rules from ``repo_dir`` using ``cfg``. Never raises."""
+def load_rules(repo_dir, cfg, root=None, base=None, head=None):
+    """Load project rules from ``repo_dir`` using ``cfg``. Never raises.
+
+    With ``base`` the rules files are read as that commit holds them, not
+    from ``repo_dir``: the change under review must not set the rules it
+    is reviewed by. With ``head`` too, ``Rules.edited`` names the rules
+    files that the change touches.
+    """
     try:
-        profile = load_profile(root or repo_dir, cfg)
+        profile = load_profile(root or repo_dir, cfg, base=base)
     except Exception:
         profile = ""
     rules = Rules(path_instructions=[], guidelines=[], errors=[], profile=profile)
@@ -433,22 +501,38 @@ def load_rules(repo_dir, cfg, root=None):
     except Exception:
         norm_extra = []
 
+    tree = None
+    if base:
+        try:
+            tree = _tree(repo, base)
+        except Exception as exc:
+            rules.errors.append(
+                "rules: cannot read the base commit (%s); no rules files "
+                "used" % exc)
+            return rules
+
     yaml_patterns: list = []
+    yaml_name = None
     try:
         if use_yaml:
             yaml_name = str(getattr(
                 cfg, "rules_yaml_file", ".review-rules.yaml")
                 or ".review-rules.yaml")
             yaml_path = Path(repo) / yaml_name
+            # A file outside the repository is not part of the change.
+            from_base = tree is not None and not Path(yaml_name).is_absolute()
+            tree_name = posixpath.normpath(yaml_name.replace("\\", "/"))
             exists = False
             try:
-                exists = yaml_path.exists()
+                exists = (tree_name in tree if from_base
+                          else yaml_path.exists())
             except Exception:
                 exists = False
             if exists:
                 try:
-                    text = yaml_path.read_text(
-                        encoding="utf-8", errors="replace")
+                    text = (_blob(repo, tree, tree_name) if from_base
+                            else yaml_path.read_text(
+                                encoding="utf-8", errors="replace"))
                 except Exception as exc:
                     rules.errors.append(
                         "rules: cannot read %s (%s)" % (yaml_name, exc))
@@ -526,6 +610,9 @@ def load_rules(repo_dir, cfg, root=None):
         rules.errors.append("rules: load failed (%s)" % exc)
 
     combined = list(yaml_patterns) + list(norm_extra)
+    if tree is not None and head:
+        rules.edited = _edited_rules(repo, base, head, cfg, yaml_name,
+                                     combined)
     if not combined and not rules.path_instructions:
         return rules
     try:
@@ -534,7 +621,8 @@ def load_rules(repo_dir, cfg, root=None):
         config_mod = None
     try:
         from .passes import hunt as hunt_mod
-        snapshot_files = hunt_mod.snapshot_files(str(repo))
+        snapshot_files = (list(tree) if tree is not None
+                          else hunt_mod.snapshot_files(str(repo)))
     except Exception as exc:
         rules.errors.append("rules: cannot list snapshot files (%s)" % exc)
         return rules
@@ -569,8 +657,13 @@ def load_rules(repo_dir, cfg, root=None):
                 continue
             seen.add(relpath)
             try:
-                body = (Path(repo) / relpath).read_text(
-                    encoding="utf-8", errors="replace")
+                if tree is not None:
+                    body = _blob(repo, tree, relpath)
+                    if body is None:
+                        continue
+                else:
+                    body = (Path(repo) / relpath).read_text(
+                        encoding="utf-8", errors="replace")
             except FileNotFoundError:
                 continue
             except OSError as exc:
@@ -583,6 +676,27 @@ def load_rules(repo_dir, cfg, root=None):
                 continue
             rules.guidelines.append((relpath, body))
     return rules
+
+
+def _edited_rules(repo, base, head, cfg, yaml_name, patterns):
+    """The files between ``base`` and ``head`` that set review rules."""
+    from . import config as config_mod
+    from . import gitutil
+
+    try:
+        out = gitutil.run(
+            ["diff", "--name-only", "--no-renames", "-z", base, head],
+            cwd=repo)
+    except gitutil.GitError:
+        return []
+    own = set()
+    if yaml_name:
+        own.add(posixpath.normpath(yaml_name.replace("\\", "/")))
+    profile = bool(getattr(cfg, "project_profile", True))
+    return [path for path in out.split("\0") if path and (
+        path in own
+        or (profile and path.lower() == PROFILE_PATH)
+        or any(config_mod.match_glob(path, str(pat)) for pat in patterns))]
 
 
 def rules_for_chunk(rules, chunk_files, max_chars):

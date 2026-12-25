@@ -3368,11 +3368,13 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
             try:
                 if bool(getattr(cfg, "project_rules", True)):
                     rules_obj = rules_mod.load_rules(
-                        snap, cfg, root=root)
+                        snap, cfg, root=root, base=scope.base_sha,
+                        head=scope.head_sha)
                 else:
                     rules_obj = rules_mod.Rules(
                         [], [], [],
-                        profile=rules_mod.load_profile(root, cfg))
+                        profile=rules_mod.load_profile(
+                            root, cfg, base=scope.base_sha))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
             _strip_agent_files(snap, cfg)
@@ -4519,20 +4521,25 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         from . import rules as rules_mod
         try:
             if bool(getattr(cfg, "project_rules", True)):
-                rules_obj = rules_mod.load_rules(snap, cfg, root=root)
+                rules_obj = rules_mod.load_rules(
+                    snap, cfg, root=root, base=scope.base_sha,
+                    head=scope.head_sha)
             else:
                 rules_obj = rules_mod.Rules(
-                    [], [], [], profile=rules_mod.load_profile(root, cfg))
+                    [], [], [], profile=rules_mod.load_profile(
+                        root, cfg, base=scope.base_sha))
         except Exception:
             try:
                 rules_obj = rules_mod.Rules(
-                    [], [], [], profile=rules_mod.load_profile(root, cfg))
+                    [], [], [], profile=rules_mod.load_profile(
+                        root, cfg, base=scope.base_sha))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
         try:
             rules_errors = list(getattr(rules_obj, "errors", []) or [])
         except Exception:
             rules_errors = []
+        rules_changed = list(getattr(rules_obj, "edited", []) or [])
         agent_files = _strip_agent_files(snap, cfg)
         if _effective_hunt_mode == "questions":
             from .passes import questions as questions_mod
@@ -4825,6 +4832,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         payload["doc_missing_refs_total"] = doc_missing_total
     if agent_files:
         payload["agent_files"] = agent_files
+    if rules_changed:
+        payload["rules_changed"] = rules_changed
     # What a bare "L29" in a verdict or finding is (#226).
     _lesson_texts = output_mod.cited_lessons(payload, all_lessons)
     if _lesson_texts:
@@ -5348,14 +5357,18 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
         from . import rules as rules_mod
         try:
             if bool(getattr(cfg, "project_rules", True)):
-                rules_obj = rules_mod.load_rules(snap, cfg, root=root)
+                rules_obj = rules_mod.load_rules(
+                    snap, cfg, root=root, base=scope.base_sha,
+                    head=scope.head_sha)
             else:
                 rules_obj = rules_mod.Rules(
-                    [], [], [], profile=rules_mod.load_profile(root, cfg))
+                    [], [], [], profile=rules_mod.load_profile(
+                        root, cfg, base=scope.base_sha))
         except Exception:
             try:
                 rules_obj = rules_mod.Rules(
-                    [], [], [], profile=rules_mod.load_profile(root, cfg))
+                    [], [], [], profile=rules_mod.load_profile(
+                        root, cfg, base=scope.base_sha))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
         if not use_profile:

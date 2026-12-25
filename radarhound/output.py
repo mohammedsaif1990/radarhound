@@ -1314,6 +1314,19 @@ def variants_lines(variants):
     return lines + [""]
 
 
+def _rules_changed_line(paths):
+    """Say that the change edits rules files it was not reviewed by."""
+    if not paths:
+        return ""
+    names = ["".join(c if c.isprintable() and c != "`" else "?"
+                     for c in str(path)) for path in paths]
+    shown = ", ".join("`%s`" % name for name in names[:5])
+    if len(names) > 5:
+        shown += " and %d more" % (len(names) - 5)
+    return ("Review rules: this change edits %s; the review followed the "
+            "rules of the base commit" % shown)
+
+
 def render_markdown(payload, chunks, scope):
     """Render the ``reviews/<id>.md`` text for a payload."""
     lines = []
@@ -1412,6 +1425,9 @@ def render_markdown(payload, chunks, scope):
     _agent_files_text = _agent_files_line(payload.get("agent_files"))
     if _agent_files_text:
         lines.append(_agent_files_text)
+    _rules_changed_text = _rules_changed_line(payload.get("rules_changed"))
+    if _rules_changed_text:
+        lines.append(_rules_changed_text)
     try:
         _tokens_value = payload.get("tokens")
     except Exception:
