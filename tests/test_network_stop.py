@@ -55,7 +55,8 @@ class NetworkReasonTest(unittest.TestCase):
             with self.subTest(text=text, tail=tail):
                 reason = failure_reason(
                     EngineResult(text=text, rc=1, stderr_tail=tail))
-                self.assertEqual(reason.split(":")[0], "network error")
+                self.assertEqual(
+                    reason, "network error" + (": " + tail if tail else ""))
 
     def test_a_codex_stream_that_ends_early_is_not_one(self):
         line = ("ERROR: stream disconnected before completion: stream "

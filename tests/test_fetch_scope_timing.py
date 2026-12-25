@@ -497,8 +497,10 @@ class ScopeCarryTest(unittest.TestCase):
         from radarhound import findings as findings_mod
         from radarhound import output as output_mod
         save = output_mod.write_review
+        gone = []
 
-        def full(*_args):
+        def full(_folder, _review_id, payload, *_rest):
+            gone.extend(item["title"] for item in payload["carried_gone"])
             raise OSError("disk full")
 
         steps = [save, full]
@@ -514,6 +516,7 @@ class ScopeCarryTest(unittest.TestCase):
         self.assertEqual([(item["title"], item["status"])
                           for item in store.values()],
                          [("Leak on error", "open")])
+        self.assertEqual(gone, ["Leak on error"])
 
     def test_the_new_findings_are_grouped_before_the_earlier_are_checked(
             self):

@@ -102,7 +102,12 @@ class JobTest(unittest.TestCase):
                 self.reviews.clear()
                 _code, checked, _out = self.ci(option)
                 self.assertEqual((checked, len(self.reviews)), ([], 1))
+                self.assertTrue(cli.build_parser().parse_args(
+                    self.reviews[0]).dry_run)
+        self.reviews.clear()
         self.assertIn("claude", self.ci("--d")[1])
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.build_parser().parse_args(self.reviews[0])
 
     def test_a_failed_check_names_the_key_and_leaves_the_rest_to_the_review(self):
         self.review_ends = SystemExit(3)

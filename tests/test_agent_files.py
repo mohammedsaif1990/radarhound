@@ -343,8 +343,8 @@ class ReviewAgentFilesTest(_RepoTest):
                 engines={"fake": FakeEngine(responses=self._respond)})
         self.assertIsNotNone(info["json"])
         self.assertEqual(strip.call_count, 2)
-        self.assertIn("radarhound: finding groups skipped (cannot remove ",
-                      err.getvalue())
+        self.assertIn("radarhound: finding groups skipped (cannot remove "
+                      "%s)" % Path.home(), err.getvalue())
         self.assertIn("\nFinding groups skipped: could not run: "
                       "cannot remove ~\n",
                       Path(info["md"]).read_text(encoding="utf-8"))
@@ -372,11 +372,14 @@ class ProfileAgentFilesTest(_RepoTest):
         self.assertEqual(self.seen, [[".rh-agent-files"]])
 
     def test_no_profile_call_when_a_file_cannot_be_moved(self):
-        with mock.patch.object(snapshot_mod, "strip_agent_files",
-                               side_effect=OSError("cannot remove x")):
-            answer = self._profile()
-        self.assertEqual(answer, (
-            "", {}, "profile: skipped (agent files: cannot remove x)"))
+        for error in (OSError, ValueError):
+            with self.subTest(error=error), mock.patch.object(
+                    snapshot_mod, "strip_agent_files",
+                    side_effect=error("cannot remove x")):
+                answer = self._profile()
+                self.assertEqual(answer, (
+                    "", {}, "profile: skipped (agent files: cannot remove "
+                            "x)"))
         self.assertEqual(self.seen, [])
 
 

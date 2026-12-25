@@ -379,14 +379,23 @@ class ReversesTest(unittest.TestCase):
         self.assertEqual(
             sorted(entry["line_start"] for entry in near["earlier"]),
             [56, 65, 66, 67, 68, 69])
+        near["earlier_relation"] = {old_fp: "reverses"}
+        out = findings_mod.apply_review(
+            self.store, "r3", [near], ["F"], self.tmp,
+            earlier_reviews={"r1", "r2"})
+        self.assertEqual(
+            [entry["fp"] for entry in out["findings"][0]["reverses"]],
+            [old_fp])
 
     def test_far_line_is_none(self):
         old_fp = self._fix_first()
         out = self._second(line=90, relation={old_fp: "reverses"})
         self.assertIsNone(out["findings"][0].get("reverses"))
 
-    def _declined_and_moved(self):
+    def _declined_and_moved(self, indent="", end="\n"):
         """Line 56 of F has a declined finding and moves to line 106."""
+        lines = [indent + "line %d" % number for number in range(1, 101)]
+        (self.tmp / "F").write_bytes((end.join(lines) + end).encode("ascii"))
         old_fp = findings_mod.apply_review(
             self.store, "r1",
             [_finding(title="Old ask", line=56, name="F")], ["F"],
@@ -394,9 +403,21 @@ class ReversesTest(unittest.TestCase):
         store = findings_mod.load_store(self.store)
         store[old_fp]["status"] = "declined"
         findings_mod.save_store(self.store, store)
-        text = (self.tmp / "F").read_text(encoding="utf-8")
-        (self.tmp / "F").write_text("new\n" * 50 + text, encoding="utf-8")
+        moved = b"new\n" * 50 + (self.tmp / "F").read_bytes()
+        (self.tmp / "F").write_bytes(moved)
         return old_fp
+
+    def test_an_indented_line_is_known_where_it_moved(self):
+        for indent, end in (("    ", "\n"), ("\t", "\r\n")):
+            with self.subTest(indent=indent, end=end):
+                self.store.unlink(missing_ok=True)
+                old_fp = self._declined_and_moved(indent, end)
+                again = _finding(title="Same ask", line=107, name="F")
+                findings_mod.attach_earlier(
+                    self.store, [again], self.tmp, {"r1"})
+                self.assertEqual(
+                    [(entry["fp"], entry["line_start"])
+                     for entry in again["earlier"]], [(old_fp, 106)])
 
     def test_a_declined_finding_is_known_where_its_line_moved(self):
         old_fp = self._declined_and_moved()

@@ -38,12 +38,17 @@ TITLE_RE = re.compile(
     "^\\*\\*([^*\\n]{8,220})\\*\\*[ \\t]*$", re.MULTILINE)
 MARKER_RE = re.compile(r"<!--\s*radarhound\s+fp=([0-9a-f]{16})\s*-->")
 FIXED_RE = re.compile(r"\bfixed\b", re.IGNORECASE)
-#: "not fixed yet", "isn't fixed", "fixed now?", "is this fixed, or not?"
+#: "not fixed yet", "isn't fixed", "fixed now?", "is this fixed, or what?",
+#: "fixed, or not?"; the verb of a question starts its clause, so "we have it
+#: fixed, can you look?" says that it is
 NOT_FIXED_RE = re.compile(
     r"(?:\b(?:not|never)\b|n['\u2019]t\b)[^.,;\n]*\bfixed\b"
     r"|\bfixed\b[^.,;!\n]*\?"
-    r"|\b(?:is|are|was|were|has|have)\s+(?:this|that|it|these|they)\b"
-    r"[^.!?\n]*\bfixed\b[^.!\n]*\?", re.IGNORECASE)
+    r"|(?:^|[-.,;:!?\n(])[ \t]*(?:@[\w-]+[ \t]+)?(?:(?:and|but|so)[ \t]+)?"
+    r"(?:is|are|was|were|has|have|do|does|did)\s+"
+    r"(?:this|that|it|these|they|you|we|i)\b(?!\s+and\s+fixed\b)"
+    r"[^.,;!?\n]*\bfixed\b[^.!\n]*\?"
+    r"|\bfixed\b[^.,;!?\n]*,\s*or\b[^.!\n]*\?", re.IGNORECASE)
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 LEARNED_FILE = "memory/learned_mrs.json"

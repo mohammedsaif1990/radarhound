@@ -277,6 +277,10 @@ class EvalRunTest(unittest.TestCase):
         self.assertIn("mean", text)
         self.assertIn("spread", text)
         self.assertIn("MR 316", text)
+        # No engine was chosen for this run.
+        self.assertNotIn("--engine", text)
+        self.assertEqual([json.loads(line)["engines"] for line in lines],
+                         [{}, {}])
         eval_dir = self.repo / ".radarhound" / "eval" / run_id
         self.assertTrue((eval_dir / "316-r1.json").is_file())
         self.assertTrue((eval_dir / "316-r2.json").is_file())

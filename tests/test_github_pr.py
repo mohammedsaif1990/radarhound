@@ -525,6 +525,8 @@ class MentionTest(unittest.TestCase):
                      "`` a ` @ann", "```x``` @ann", "```py\nx\n```\n@ann",
                      "(https://h.example/a)@ann", "<https://h.example>@ann",
                      "```\r\nx\r\n```\r\n@ann", "```\nx\n```` \n@ann",
+                     "```\r\nx\r\n``` \r\n@ann",
+                     "```\r\nx\r\n````\r\n@ann",
                      "    ```\n@ann"):
             with self.subTest(text):
                 self.assertEqual(github_mod._no_mentions(text),

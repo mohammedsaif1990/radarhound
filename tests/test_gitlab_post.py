@@ -47,9 +47,10 @@ def _engines(body):
 
 
 class FakeGlab:
-    """One merge request with its notes; ``down`` makes every write fail."""
+    """One merge request with its notes; ``down`` makes every write fail,
+    ``unreadable`` makes every write work without an answer."""
 
-    down = False
+    down = unreadable = False
 
     def __init__(self, mr_data):
         self.mr_data = mr_data
@@ -73,11 +74,11 @@ class FakeGlab:
             note = {"id": 100 + len(self.notes), "body": fields["body"],
                     "author": {"username": "Reviewer"}, "system": False}
             self.notes.append(note)
-            return note
+            return None if self.unreadable else note
         for note in self.notes:
             if method == "PUT" and path == "%s/%d" % (NOTES, note["id"]):
                 note["body"] = fields["body"]
-                return note
+                return None if self.unreadable else note
         raise AssertionError("unexpected write: %s %s" % (method, path))
 
 
@@ -285,6 +286,21 @@ class MergeRequestPostTest(unittest.TestCase):
         self._review(post=True, scope_choice="latest")
         self.assertEqual(len(self.client.notes), 2)
         self.assertFalse(pending.exists())
+
+    def test_a_post_without_a_readable_answer_is_not_posted_again(self):
+        self.client.unreadable = True
+        self._review(post=True)
+        self._push("more.py", "y = 2\n")
+        for _run in range(2):
+            info, _err = self._review(post=True, scope_choice="latest",
+                                      again=True)
+            self.assertIsNone(info["post_error"])
+            self.assertIsNone(info["posted_url"])
+            self.assertEqual(len(self.client.notes), 2)
+        self.assertEqual([method for method, _path in self.client.writes],
+                         ["POST", "POST"])
+        self.assertFalse((self.repo / ".radarhound"
+                          / "post-pending.json").exists())
 
     def test_a_failed_post_keeps_the_review(self):
         self.client.down = True

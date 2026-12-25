@@ -13,6 +13,7 @@ from unittest import mock
 
 from radarhound import banner
 from radarhound import cli
+from radarhound import gitutil
 from radarhound import setup as setup_mod
 
 
@@ -204,6 +205,22 @@ class SetupTest(unittest.TestCase):
         self.assertIn(".claude/commands/rh-*.md may show up in git status",
                       out)
         self.assertFalse((self.root / ".gitignore").exists())
+
+    def test_an_exclude_file_that_cannot_be_written_gives_none(self):
+        failures = {
+            "git": mock.patch.object(
+                gitutil, "run", side_effect=gitutil.GitError("no git")),
+            "folder": mock.patch.object(
+                Path, "mkdir", side_effect=PermissionError("locked")),
+            "file": mock.patch.object(
+                Path, "write_text", side_effect=OSError("disk full")),
+        }
+        for name, failure in failures.items():
+            with self.subTest(name), failure:
+                self.assertIsNone(
+                    setup_mod.exclude_paths(self.root, ["mine/"]))
+        self.assertEqual(setup_mod.exclude_paths(self.root, ["mine/"]),
+                         ["mine/"])
 
     def test_a_config_that_cannot_be_written_is_named(self):
         # The branch name comes from the repository: it is not put into a

@@ -135,6 +135,10 @@ class ReadDirsTest(unittest.TestCase):
         self.assertEqual(self._argv("claude", "none", ["/a"]),
                          self._argv("claude", "none", []))
         self.assertIsNone(self._argv("codex", "readonly", ["/a"]))
+        # A shipped engine whose name is not that of its program.
+        self.assertEqual(self._argv("claude-opus", "readonly", ["/a"]),
+                         self._argv("claude-opus", "readonly", [])
+                         + ["--add-dir", "/a"])
 
     def test_the_program_decides_and_not_the_name_of_the_engine(self):
         self.assertIsNone(self._argv(
