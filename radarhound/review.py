@@ -140,15 +140,20 @@ def _rerun_command(memory_dir=None, **flags):
     """The ``rh review`` command with the flags of this run (#327).
 
     ``flags`` maps each flag's name to its value: True for a switch that
-    was given, None or False for a flag that was not. The command line
-    always passes a ``memory_dir``; its default is not named.
+    was given, None or False for a flag that was not, a dict for a flag
+    that is given once per ``key=value``. The command line always passes a
+    ``memory_dir``; its default is not named.
     """
     words = ["rh"]
     if memory_dir not in (None, ".radarhound/memory"):
         words.append(_flag_arg("memory_dir", memory_dir))
     words.append("review")
-    words += [_flag_arg(name, value) for name, value in flags.items()
-              if value is not None and value is not False]
+    for name, value in flags.items():
+        if isinstance(value, dict):
+            words += [_flag_arg(name, "%s=%s" % pair)
+                      for pair in value.items()]
+        elif value is not None and value is not False:
+            words.append(_flag_arg(name, value))
     return " ".join(words)
 
 
@@ -166,11 +171,12 @@ def _finish_command(payload, flags):
         # The other flags --resume refuses, or takes from this review.
         return _rerun_command(**dict(
             flags, resume=True, full=None, again=None, pre_existing=None,
-            decided=None))
+            decided=None, engine=None))
     if flags.get("resume"):
         # It cannot be resumed again: review the same range anew.
         flags = dict(flags, resume=None,
-                     full=payload.get("incremental") is False)
+                     full=payload.get("incremental") is False,
+                     engine=payload.get("engine_choice"))
     return _rerun_command(**flags)
 
 
@@ -3780,7 +3786,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         scope=scope_choice if scope_choice != "auto" else None,
         hunt_mode=hunt_mode, mode=report_mode, pre_existing=pre_existing,
         title=title, description_file=description_file, decided=decided,
-        post=post, no_fetch=no_fetch, force=force)
+        engine=engine_choice, post=post, no_fetch=no_fetch, force=force)
     start = Path(repo) if repo is not None else Path.cwd()
     root = project_mod.find_root(start)
     cfg = config_mod.load(root)

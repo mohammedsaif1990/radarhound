@@ -129,6 +129,7 @@ rh review --scope latest       # only what changed since the last review (all of
 rh review --scope commit       # only the head commit, against its first parent
 rh review --mode scout         # material findings only (default: hound, everything real)
 rh review --again --engine verify=codex   # another engine for one pass, this review only
+rh review --again --profile cross         # the engines of [engine_profiles.cross] in the config, this review only
 rh review --pr 42              # review GitHub pull request 42 (fetches it if needed)
 rh review --pr 42 --post       # ...and post the review as one comment on the PR
 rh review --pr 42 --post --scope latest   # after a push: a new comment, only if it found something
@@ -203,7 +204,7 @@ what to know before you do.
 | `rh feedback` | Accept or decline a finding, or record a miss |
 | `rh learn` | Distill feedback into lessons; import past review history; learn from a merge or pull request (`--from-gitlab N`, `--from-github N`) |
 | `rh lessons` | List, show, add, replace or retire lessons |
-| `rh eval <key.json>` | Score reviews against an answer key; `--engine verify=codex` scores another engine for one pass |
+| `rh eval <key.json>` | Score reviews against an answer key; `--engine verify=codex` scores another engine for one pass, `--profile <name>` the engines of a profile |
 | `rh compare --verify claude,codex` | Check the findings of a stored review again with other verify engines, side by side |
 | `rh threads --pr N` | Check which open review threads of a GitHub pull request (or `--mr N`, a GitLab merge request) still hold in its code |
 | `rh stats` | Report reviews, findings, time and money |
@@ -256,6 +257,7 @@ comment on every key. The ones you will touch first:
 |---|---|
 | `target_branch` | Base branch for the merge-base |
 | `hunt_engines`, `verify_engine` | Which engine runs each pass (`--engine` changes it for one review) |
+| `[engine_profiles.<name>]` | Engines for several passes under one name, for example `verify = "codex"`; `rh review --profile <name>` and `rh eval --profile <name>` use them for one run |
 | `high_risk` | Globs that always get a deep review |
 | `max_calls_per_review`, `max_minutes` | Budgets for one review |
 | `max_scope_files` | A review of more files with changed lines than this is refused unless `--force`; binary files and pure renames do not count (default 500, 0 = off) |

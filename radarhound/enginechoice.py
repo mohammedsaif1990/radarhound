@@ -2,6 +2,9 @@
 
 The config names the engine of each pass. A choice replaces it for one
 review only, or for one run of ``rh eval``; the config file is not changed.
+
+``--profile NAME`` takes several choices at once from the config table
+``[engine_profiles.NAME]``.
 """
 
 from __future__ import annotations
@@ -18,8 +21,8 @@ KEYS = {
 }
 
 
-def _fail(text, code=2):
-    print("radarhound: --engine: %s" % text, file=sys.stderr)
+def _fail(text, code=2, flag="--engine"):
+    print("radarhound: %s: %s" % (flag, text), file=sys.stderr)
     raise SystemExit(code)
 
 
@@ -37,6 +40,26 @@ def parse(items):
             _fail("the pass %s is given twice" % step)
         choice[step] = name
     return choice
+
+
+def with_profile(cfg, name, choice):
+    """``choice`` on top of the passes that the profile ``name`` sets; ends
+    the run (exit 2) when the config has no such profile or it is wrong."""
+    if name is None:
+        return choice
+    profiles = cfg.engine_profiles
+    if not isinstance(profiles, dict) or name not in profiles:
+        known = profiles if isinstance(profiles, dict) else {}
+        _fail("no profile %r in the config, which has: %s"
+              % (name, ", ".join(known) or "none"), flag="--profile")
+    profile = profiles[name]
+    if not isinstance(profile, dict) or not profile or not all(
+            step in KEYS and isinstance(engine, str) and engine
+            for step, engine in profile.items()):
+        _fail("[engine_profiles.%s] must name an engine for one or more of "
+              "the passes %s, and nothing else" % (name, ", ".join(KEYS)),
+              flag="--profile")
+    return {**profile, **choice}
 
 
 def use(root, cfg, choice, hunt_mode, injected=None):
@@ -80,5 +103,5 @@ def notes(choice, what="review"):
     """The engine note of the report that names the choice, in a list."""
     if not choice:
         return []
-    return ["chosen for this %s with --engine: %s" % (what, ", ".join(
-        "%s=%s" % pair for pair in choice.items()))]
+    return ["chosen on the command line for this %s: %s" % (
+        what, ", ".join("%s=%s" % pair for pair in choice.items()))]
