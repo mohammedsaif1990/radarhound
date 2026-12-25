@@ -9,7 +9,8 @@ If yes, report it as one finding (two only if you found a second defect in the s
 "claim" set to the claim's number. Its evidence must include at least one file:line outside the diff that you
 opened.
 Each finding is read on its own: its text describes its own defect only. A second defect gets its own finding
-line, never a sentence in another one, and a defect that another claim states goes in that claim's line only.
+line, never a sentence in another one, and a defect that another claim states goes in that claim's line only;
+for this claim write the no_defect line, with "why" set to the file and line where the defect is reported.
 The reader does not see the claim numbers: name the file and line, not "claim 2".
 If no, write one line for that claim: {"claim": N, "no_defect": true, "why": "<one sentence>", "evidence":
 ["path:line", ...]} with the lines that prove it is handled.

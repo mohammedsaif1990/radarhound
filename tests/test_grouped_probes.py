@@ -380,6 +380,52 @@ class GroupWiringB9hTest(unittest.TestCase):
         self.assertEqual(got[0]["trigger"],
                          "See claim 0, claims 2 and 7, claims 3-1.")
 
+    def test_a_cited_claim_reads_as_part_of_its_sentence(self):
+        group_answer = "\n".join([
+            _finding_line(start=5, claim=2, title="t2", extra={
+                "body": "This claim 1 skips it; see Claim 3. A claim 1 to 3 "
+                        "check is missing.",
+                "trigger": "Claims 1-3 and 2 all skip it, unlike that claim 1."
+            }),
+            _no_defect_line(1, why="why one"),
+            _no_defect_line(3, why="Handled the same way as claim 1."),
+            _done_line(),
+        ])
+        out = self._run(self._three_claims(), [(group_answer, 0)])
+        got = [f for f in out["findings"] if f.get("question") == 2]
+        every = "claims about a.py:1, a.py:5 and a.py:9"
+        self.assertEqual(
+            got[0]["body"],
+            "The claim about a.py:1 skips it; see the claim about a.py:9. "
+            "The %s check is missing." % every)
+        self.assertEqual(
+            got[0]["trigger"],
+            "The %s all skip it, unlike the claim about a.py:1." % every)
+        by_rank = {q["rank"]: q for q in out["questions"] if q.get("kept")}
+        self.assertEqual(by_rank[3]["no_defect_why"],
+                         "Handled the same way as the claim about a.py:1.")
+        self.assertIn("for this claim write the no_defect line",
+                      out["probe"].calls[0]["task"])
+
+    def test_a_claim_number_counts_within_its_own_group(self):
+        ask_lines = [
+            _qline(file="a.py", line=line, q="claim at %d" % line, risk=5)
+            for line in (1, 5, 500, 505)]
+        first = "\n".join([
+            _no_defect_line(1, why="why one"),
+            _no_defect_line(2, why="why two"),
+            _done_line(),
+        ])
+        second = "\n".join([
+            _finding_line(start=505, claim=2, title="t", extra={
+                "body": "Unlike claim 1."}),
+            _no_defect_line(1, why="why one"),
+            _done_line(),
+        ])
+        out = self._run(ask_lines, [(first, 0), (second, 0)])
+        self.assertEqual([f["body"] for f in out["findings"]],
+                         ["Unlike the claim about a.py:500."])
+
     def test_a_claim_probed_alone_keeps_its_text(self):
         ask_lines = [
             _qline(file="a.py", line=1, q="claim one text", risk=5),
