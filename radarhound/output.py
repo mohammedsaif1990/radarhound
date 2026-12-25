@@ -300,14 +300,14 @@ def _group_members(payload, head):
             and not item.get("group_head")]
 
 
-def _note_path(path, listed=False):
+def _note_path(path):
     """A path for a one-line Markdown note (#251): whitespace runs (a
     newline too) become one space, secrets and the home folder are
     masked, and ``_`` and ``*`` are escaped, so ``__init__.py`` is not
     read as bold."""
     from .engines import _scrub
 
-    text = _scrub(" ".join(str(path or "").split()), listed=listed)
+    text = _scrub(" ".join(str(path or "").split()))
     return text.replace("_", "\\_").replace("*", "\\*")
 
 
@@ -384,7 +384,7 @@ def source_unread_run_note(findings, most=3):
         if item.get("line_start"):
             where = "%s:%s" % (where, item.get("line_start"))
         named.append('"%s" at %s, wanted %s' % (
-            title or "untitled", _note_path(where, listed=True),
+            title or "untitled", _note_path(where),
             _unread_paths(item, 2) or "a dependency"))
     if len(hit) > most:
         named.append("%d more" % (len(hit) - most))

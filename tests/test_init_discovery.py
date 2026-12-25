@@ -1985,25 +1985,25 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
             self.assertEqual(engines_mod._scrub("refused " + text),
                              "refused " + want)
 
-    def test_a_finding_s_own_location_stays_in_a_note(self):
+    def test_a_note_names_a_location_only_when_the_file_is_there(self):
         from radarhound import engines as engines_mod
         from radarhound import output as output_mod
 
         path = "web/components/orders/history/OrderHistoryTablePaginated.tsx"
         token = "abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd"
-        # The heading of the finding prints this location as it is; only
-        # the run note hid which file it was.
-        note = output_mod.source_unread_run_note([{
-            "source_unread": True, "title": "t", "file": path,
-            "line_start": 13, "unread": [token + ".py"]}])
-        star = chr(92) + "*"
-        self.assertIn(" at %s:13, wanted %s.py)" % (path, star * 3), note)
-        # Keys and another user's home folder are masked there too.
-        for text, want in (
-                ("/home/someone/projects/service/app/handlers.py",
-                 "~/projects/service/app/handlers.py"),
-                ("api/ghp_%s/a.py" % ("abcdef" * 2), "api/ghp-***/a.py")):
-            self.assertEqual(engines_mod._scrub(text, listed=True), want)
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(folder), True)
+        (folder / path).parent.mkdir(parents=True)
+        (folder / path).write_text("", encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+        # A finding's file is the engine's word, and the note also names
+        # findings the comment does not list.
+        for where, shown in ((path, path), (token, (chr(92) + "*") * 3)):
+            note = output_mod.source_unread_run_note([{
+                "source_unread": True, "title": "t", "file": where,
+                "line_start": 13}])
+            self.assertIn(" at %s:13, wanted " % shown, note)
 
     def test_a_home_folder_with_a_space_is_shortened(self):
         from radarhound import engines as engines_mod

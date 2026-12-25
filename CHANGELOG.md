@@ -70,7 +70,7 @@ change behaviour.
 
 ### Fixed
 
-- A report's note no longer prints a finding's location as `***`. Elsewhere in a note or a failure reason a long path stays when the file is there; any other run of 32 or more characters is still masked (#453). The home folder of another user is also shortened when its name has a space.
+- A report's notes and failure reasons keep a long path when the file is there, so a finding's location is no longer printed as `***`; any other run of 32 or more characters is still masked (#453). The home folder of another user is also shortened when its name has a space.
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

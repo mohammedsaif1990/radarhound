@@ -86,11 +86,9 @@ def _long_run(found):
     return "***"
 
 
-def _scrub(line, listed=False):
+def _scrub(line):
     """Mask what must not leave the machine in a posted comment: keys and
-    tokens, the user's home folder, and @mentions; and keep Markdown out.
-    ``listed``: the line is where a listed finding is, which the report
-    prints as it is, so a long run in it is not masked (#453)."""
+    tokens, the user's home folder, and @mentions; and keep Markdown out."""
     import re
 
     text = mask_home(str(line))
@@ -99,8 +97,7 @@ def _scrub(line, listed=False):
                   r"(\s*[:=]\s*|\s+)\S+", r"\1\2***", text)
     text = re.sub(r"\b(sk|pk|rk|ghp|gho|ghs|ghu|glpat|xox[abpr])[-_]"
                   r"[A-Za-z0-9_\-]{6,}", r"\1-***", text)
-    if not listed:
-        text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", _long_run, text)
+    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", _long_run, text)
     # A name with spaces counts only when a folder follows it.
     text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s:]+"
                   r"(?:(?: (?-i:[A-Z])[^\\/\s:]*){1,3}(?=[\\/]))?",
