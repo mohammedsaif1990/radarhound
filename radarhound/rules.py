@@ -519,9 +519,14 @@ def load_rules(repo_dir, cfg, root=None, base=None, head=None):
                 cfg, "rules_yaml_file", ".review-rules.yaml")
                 or ".review-rules.yaml")
             yaml_path = Path(repo) / yaml_name
-            # A file outside the repository is not part of the change.
-            from_base = tree is not None and not Path(yaml_name).is_absolute()
             tree_name = posixpath.normpath(yaml_name.replace("\\", "/"))
+            # A file outside the repository is not part of the change.
+            outside = (Path(yaml_name).is_absolute() or tree_name == ".."
+                       or tree_name.startswith(("/", "../")))
+            from_base = tree is not None and not outside
+            if tree is not None and outside:
+                # From the user's checkout, not from beside the snapshot.
+                yaml_path = Path(root or repo) / yaml_name
             exists = False
             try:
                 exists = (tree_name in tree if from_base

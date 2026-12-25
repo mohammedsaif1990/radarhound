@@ -111,6 +111,15 @@ class RulesFromBaseTest(unittest.TestCase):
         rules = self._load(base, base)
         self.assertEqual(rules.guidelines, [("CLAUDE.md", "LINKED GUIDE\n")])
 
+    def test_a_rules_file_outside_the_repository_is_read(self):
+        outside = self.repo.parent / (self.repo.name + "-shared.yaml")
+        outside.write_text(YAML % "SHARED RULE", encoding="utf-8")
+        self.addCleanup(outside.unlink)
+        base = self._commit()
+        self.cfg.rules_yaml_file = "../" + outside.name
+        rules = self._load(base, base)
+        self.assertEqual(rules.path_instructions[0][1].strip(), "SHARED RULE")
+
     def test_a_committed_profile_comes_from_the_base(self):
         self._write(PROFILE, "BASE PROFILE\n")
         base = self._commit(PROFILE)
