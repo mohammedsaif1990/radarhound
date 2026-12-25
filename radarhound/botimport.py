@@ -22,11 +22,12 @@ distill (when ``distill_every`` is reached).
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import fsutil
 
 SEVERITIES = ("Critical", "Major", "Minor")
 
@@ -90,6 +91,23 @@ def _human_declined(human, decline_re):
     return stripped.startswith("Declined") or stripped.startswith("Declining")
 
 
+def _read_export(path):
+    """The entries of an export. A line that is no JSON object is left out
+    and counted on stderr; a file that cannot be read ends the command."""
+    try:
+        if not Path(path).exists():
+            raise FileNotFoundError("no such file")
+        entries, damaged = fsutil.read_json_lines(path)
+    except OSError as exc:
+        print("radarhound: cannot read %s (%s)" % (path, exc),
+              file=sys.stderr)
+        raise SystemExit(2)
+    if damaged:
+        print("radarhound: %s: left out %d line(s) that are no JSON object"
+              % (path, len(damaged)), file=sys.stderr)
+    return entries
+
+
 def import_file(root, path, cfg=None, repo=None, since=None, before=None,
                 memory_dir=None):
     """Import one review-bot history jsonl file; returns a summary dict.
@@ -114,15 +132,7 @@ def import_file(root, path, cfg=None, repo=None, since=None, before=None,
     added = 0
     unconfirmed = 0
     skipped = 0
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
+    for entry in _read_export(path):
         if entry.get("repo") != want_repo:
             continue
         try:
