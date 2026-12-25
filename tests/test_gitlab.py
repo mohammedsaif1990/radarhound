@@ -447,6 +447,66 @@ class GitLabLearnTest(unittest.TestCase):
                    for item in feedback_mod.load_feedback(self.repo)]
         self.assertEqual(sources.count("app!10#n12"), 1)
 
+    def test_a_second_run_of_the_same_request_waits_for_the_first(self):
+        # #459: both read the learned notes before either marked one.
+        import threading
+
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        record = feedback_mod.record_imported
+        second = []
+
+        def start_another(root, item, memory_dir=None):
+            if not second:
+                second.append(threading.Thread(
+                    target=gitlab_mod.learn_from_gitlab,
+                    args=(self.repo, 10, cfg),
+                    kwargs={"client": FakeClient(_page2())}))
+                second[0].start()
+                second[0].join(2)
+            return record(root, item, memory_dir=memory_dir)
+
+        with mock.patch.object(
+                feedback_mod, "record_imported", start_another):
+            gitlab_mod.learn_from_gitlab(
+                self.repo, 10, cfg, client=self.client)
+            second[0].join(60)
+        self.assertFalse(second[0].is_alive())
+        sources = [item["source"]
+                   for item in feedback_mod.load_feedback(self.repo)]
+        self.assertEqual(sorted(sources), sorted(set(sources)))
+
+    def test_a_record_and_its_mark_are_written_under_one_lock(self):
+        # #459: a wait that timed out between them left the note to be
+        # recorded again.
+        import threading
+
+        from radarhound import fsutil
+        from radarhound.config import load as load_config
+
+        record = feedback_mod.record_imported
+        free = []
+
+        def take():
+            try:
+                with feedback_mod.store_lock(self.repo, None, 0):
+                    free.append(True)
+            except fsutil.LockTimeout:
+                free.append(False)
+
+        def watched(root, item, memory_dir=None):
+            out = record(root, item, memory_dir=memory_dir)
+            other = threading.Thread(target=take)
+            other.start()
+            other.join()
+            return out
+
+        with mock.patch.object(feedback_mod, "record_imported", watched):
+            gitlab_mod.learn_from_gitlab(
+                self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertTrue(free and not any(free), free)
+
     def test_a_run_keeps_what_another_run_learned_meanwhile(self):
         from radarhound.config import load as load_config
 

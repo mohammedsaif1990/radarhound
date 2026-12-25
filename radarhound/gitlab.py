@@ -20,6 +20,7 @@ reached).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -733,8 +734,29 @@ def _says_fixed(text):
     return bool(FIXED_RE.search(text)) and not NOT_FIXED_RE.search(text)
 
 
+#: Seconds a learn run waits for another run of the same request, which
+#: may be asking the matcher engine.
+LEARN_WAIT_S = 900
+
+
 def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                        head_sha="", memory_dir=None):
+    """:func:`_learn_from_threads`, one run at a time for one request: two
+    at once both took a note as new (#459)."""
+    from . import feedback as feedback_mod
+    from . import fsutil
+
+    digest = hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:12]
+    path = feedback_mod.feedback_path(root, memory_dir).with_name(
+        "learn-%s.lock" % digest)
+    with fsutil.file_lock(path, LEARN_WAIT_S):
+        return _learn_from_threads(
+            root, cfg, discussions, name, key, reviews, where, head_sha,
+            memory_dir)
+
+
+def _learn_from_threads(root, cfg, discussions, name, key, reviews, where,
+                        head_sha, memory_dir):
     """Learn from the review threads of one merge or pull request.
 
     ``discussions`` has the shape of GitLab's API; ``github.py`` builds it
@@ -764,6 +786,12 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
             known = load_learned(root, memory_dir)
             known[key] = sorted(set(known.get(key, [])) | {note_id}, key=str)
             save_learned(root, known, memory_dir)
+
+    def imported(note_id, item):
+        # One lock for the record and its mark (#459).
+        with feedback_mod.store_lock(root, memory_dir):
+            feedback_mod.record_imported(root, item, memory_dir=memory_dir)
+            learned_one(note_id)
 
     bot_items = []
     for discussion in discussions:
@@ -970,7 +998,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
             learned_one(item.get("note_id"))
             continue
         if item.get("decline_note") is not None:
-            feedback_mod.record_imported(root, {
+            imported(item.get("note_id"), {
                 "ts": _now(),
                 "kind": "bot_declined",
                 "fp": None,
@@ -982,9 +1010,8 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                 "source": source,
                 "lessons": [],
                 "distilled": False,
-            }, memory_dir=memory_dir)
+            })
             summary["bot_declined"] += 1
-            learned_one(item.get("note_id"))
         else:
             from . import doctype as doctype_mod
 
@@ -999,7 +1026,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     prose_reason = "doc classified prose (score %d)" % (
                         prose_info[1],)
             if prose_reason:
-                feedback_mod.record_imported(root, {
+                imported(item.get("note_id"), {
                     "ts": _now(),
                     "kind": "miss",
                     "fp": None,
@@ -1011,12 +1038,11 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "source": source,
                     "lessons": [],
                     "distilled": False,
-                }, memory_dir=memory_dir)
+                })
                 summary["miss"] += 1
-                learned_one(item.get("note_id"))
                 continue
             if not reviews:
-                feedback_mod.record_imported(root, {
+                imported(item.get("note_id"), {
                     "ts": _now(),
                     "kind": "bot_accepted",
                     "fp": None,
@@ -1028,10 +1054,10 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "source": source,
                     "lessons": [],
                     "distilled": False,
-                }, memory_dir=memory_dir)
+                })
                 summary["bot_accepted"] += 1
             else:
-                feedback_mod.record_imported(root, {
+                imported(item.get("note_id"), {
                     "ts": _now(),
                     "kind": "miss",
                     "fp": None,
@@ -1043,9 +1069,8 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "source": source,
                     "lessons": [],
                     "distilled": False,
-                }, memory_dir=memory_dir)
+                })
                 summary["miss"] += 1
-            learned_one(item.get("note_id"))
     distill_summary = feedback_mod.maybe_distill(root, cfg, memory_dir)
     distill_failed = 0
     if isinstance(distill_summary, dict):
