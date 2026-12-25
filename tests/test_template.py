@@ -210,6 +210,19 @@ class TemplateRunTest(unittest.TestCase):
         self.assertEqual(
             reason, "exit 1: TerminalQuotaError: daily quota used up")
 
+    def test_the_object_line_and_color_codes_name_nothing(self):
+        reason = self._reason(
+            "\x1b[31mError [ERR_QUOTA]: daily quota used up\x1b[0m",
+            *["    at frame%d (gemini.js:1)" % i for i in range(200)],
+            "Error: [object Object]\x1b[0m")
+        self.assertEqual(
+            reason, "exit 1: Error (ERR_QUOTA): daily quota used up")
+
+    def test_an_object_with_no_named_error_keeps_its_line(self):
+        self.assertEqual(
+            self._reason("retrying", "failed: [object Object]"),
+            "exit 1: failed: (object Object)")
+
     def test_a_last_line_that_says_something_stays(self):
         self.assertEqual(
             self._reason("ValueError: tried again", "fatal: no model"),
