@@ -2244,6 +2244,8 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                 "why_call": finding.get("why_call"),
                 "call": finding.get("call"),
             }
+            if finding.get("no_model"):
+                record["no_model"] = True
             store[fp] = record
             reported = dict(finding)
             reported["fp"] = fp
@@ -2286,6 +2288,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         record["cost"] = finding.get("cost")
         record["why_call"] = finding.get("why_call")
         record["call"] = finding.get("call")
+        if finding.get("no_model"):
+            record["no_model"] = True
+        else:
+            record.pop("no_model", None)
         merged = sorted(set(record.get("lessons") or []) | set(incoming_lessons))
         record["lessons"] = merged
         status = record.get("status", "open")
@@ -2354,7 +2360,9 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                     entry = dict(record)
                     # Its file changed in this range but the finding was
                     # not raised again: it may be fixed (#119).
-                    entry["touched"] = str(record.get("file")) in scope_set
+                    # No engine is asked about a finding none raised.
+                    entry["touched"] = (str(record.get("file")) in scope_set
+                                        and not record.get("no_model"))
                     carried.append(entry)
                     break
 

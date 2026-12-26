@@ -26,6 +26,7 @@ def _code_findings(findings, cfg):
     return [item for item in findings
             if isinstance(item, dict) and item.get("verdict") == "CONFIRMED"
             and item.get("origin") != "pre-existing"
+            and not item.get("no_model")  # no engine judged it
             and finding_kind(str(item.get("file") or ""), cfg) == "code"]
 
 
