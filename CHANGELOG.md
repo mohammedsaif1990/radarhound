@@ -70,6 +70,7 @@ change behaviour.
 
 ### Fixed
 
+- A review whose `--head` is a commit that no branch points at now sees the earlier reviews of the commits in its range, as a branch review does: the verifier is shown what they declined, so a repeat of it is suppressed, and what they refuted, and their open findings are carried over. Before, each such commit counted as a branch of its own (#465).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).
