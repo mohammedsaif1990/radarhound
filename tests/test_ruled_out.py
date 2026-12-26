@@ -189,6 +189,8 @@ class ReviewTest(unittest.TestCase):
         task = self._verify_tasks(
             "Only the draft is checked", base=base, head=second)
         self.assertIn('"A rule is hidden"', task)
+        # An open finding is listed too: the status is the decline.
+        self.assertIn('"status": "declined"', task)
 
     def test_which_stored_reviews_count_by_their_head(self):
         base, first, head = self._two_commits()
