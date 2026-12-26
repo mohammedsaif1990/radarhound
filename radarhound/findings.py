@@ -598,6 +598,8 @@ def settle_deleted_files(findings, scope, repo):
     that holds the lines it cites; with none it is refuted. A finding the
     change introduced stays: there the deletion is the defect. Returns
     ``(kept, refuted, merged)``."""
+    from . import gitutil
+
     gone = {}
     for item in getattr(scope, "files", None) or []:
         if str(getattr(item, "status", "") or "").upper().startswith("D"):
@@ -613,7 +615,7 @@ def settle_deleted_files(findings, scope, repo):
             continue
         try:
             place, others, why = _live_copy(finding, old, scope, repo)
-        except Exception:
+        except (gitutil.GitError, OSError, TypeError, ValueError):
             # Not looked for is not "no copy": it stays as filed.
             place, why = None, None
         if place is None and why is None:
@@ -663,8 +665,11 @@ def _move_evidence(finding, old, scope, repo):
             named.append(base)
     names = re.compile(r"(?<![\w./\\-])(?:%s)(?![\w-]|\.\w)"
                        % "|".join(map(re.escape, named)))
-    rest = [entry for entry in evidence
-            if not names.search(str(entry).replace("\\", "/"))]
+    def plain(entry):
+        text = str(entry).replace("\\", "/")
+        return re.sub(r"(?<![\w./-])(?:\./)+", "", text)
+
+    rest = [entry for entry in evidence if not names.search(plain(entry))]
     if len(rest) != len(evidence):
         rest.insert(0, "%s:%d" % (finding["file"], finding["line_start"]))
     finding["evidence"] = rest
@@ -746,7 +751,10 @@ def _live_copy(finding, old, scope, repo):
         if len(at) == 1:
             places = [(original, at[0] + 1, at[0] + len(cited))]
     if not places:
-        return None, 0, None if cut else why
+        # A short block counts in the original alone, and that is read
+        # first: only a telling one can be in a file left unread.
+        telling = sum(map(len, block)) >= _TELLING_CHARS
+        return None, 0, None if cut and telling else why
     return places[0], len(set(places)) - 1, None
 
 

@@ -25,6 +25,7 @@ TOTAL = ("def total(rows):\n"
 TINY = "def f():\n    return 1\n"
 CFG = "DEBUG = True\nPORT = 80\n"
 RUN = "def run():\n    x = %d\n    return go(x)\n"
+EDGE = "def %s(items):\n    return items[len(items) + 1]\n"
 ONLY_HERE = ("def only_here(values):\n"
              "    return values[len(values)]\n")
 
@@ -59,7 +60,11 @@ class DeletedFileFindingsTest(unittest.TestCase):
                  "legacy/util.py": LOAD, "util.py": "y = 1\n",
                  "lone.py": "y = 9\n",
                  "svc.py": RUN % 2, "svc.py.bak-1": RUN % 1,
-                 "conf": "MODE = 1\n", "conf.py": "MODE = 1\n"}
+                 "conf": "MODE = 1\n", "conf.py": "MODE = 1\n",
+                 "more.py": TINY, "edge.py": EDGE % "first_only",
+                 "near.py": EDGE % "second",
+                 "dup.py": RUN % 2 + "\n\ndef other():\n    return go(x)\n",
+                 "dup.py.bak-1": RUN % 1, "lost.py.bak-1": RUN % 1}
         for name, text in files.items():
             (self.repo / name).parent.mkdir(exist_ok=True)
             (self.repo / name).write_text(text, encoding="utf-8")
@@ -68,7 +73,8 @@ class DeletedFileFindingsTest(unittest.TestCase):
         _git(self.repo, "checkout", "-b", "feat")
         _git(self.repo, "rm", "-q", "app.py.bak-1", "mod.py.bak-1",
              "old.py", "tiny.py", "cfg.py.bak-1", "legacy/util.py",
-             "lone.py", "svc.py.bak-1", "conf.py")
+             "lone.py", "svc.py.bak-1", "conf.py", "edge.py",
+             "dup.py.bak-1", "lost.py.bak-1")
         (self.repo / "other.py").write_text("x = 2\n", encoding="utf-8")
         _git(self.repo, "commit", "-am", "drop the old files")
         self.scope = scope_mod.resolve(self.repo, "main", "feat", False, {})
@@ -279,6 +285,40 @@ class DeletedFileFindingsTest(unittest.TestCase):
         self.assertEqual(
             output_mod._question_outcome({}, 1, {"refuted": refuted}),
             "dropped with its deleted file: Handle left open")
+
+    def test_a_programming_error_is_not_hidden(self):
+        with mock.patch.object(findings_mod, "_live_copy",
+                               side_effect=AttributeError("boom")):
+            with self.assertRaises(AttributeError):
+                self._settle(_finding("app.py.bak-1", 2))
+
+    def test_a_short_line_past_the_cap_is_still_refused(self):
+        with mock.patch.object(findings_mod, "_COPY_FILES", 1):
+            kept, refuted = self._settle(_finding("tiny.py", 2))
+        self.assertEqual(kept, [])
+        self.assertIn("too short to tell a copy by", refuted[0]["reason"])
+
+    def test_a_cap_that_every_hit_fits_in_still_refuses(self):
+        with mock.patch.object(findings_mod, "_COPY_FILES", 1):
+            kept, refuted = self._settle(_finding("edge.py", 2))
+        self.assertEqual(kept, [])
+        self.assertIn(findings_mod._NO_COPY, refuted[0]["reason"])
+
+    def test_a_line_twice_in_the_original_is_not_placed(self):
+        kept, refuted = self._settle(_finding("dup.py.bak-1", 3))
+        self.assertEqual((kept, len(refuted)), ([], 1))
+
+    def test_a_backup_of_a_file_that_is_gone_is_refused(self):
+        kept, refuted = self._settle(_finding("lost.py.bak-1", 3))
+        self.assertEqual(kept, [])
+        self.assertIn(findings_mod._NO_COPY, refuted[0]["reason"])
+
+    def test_evidence_with_a_dot_prefix_moves_too(self):
+        finding = _finding("legacy/util.py", 2)
+        finding["evidence"] = ["./legacy/util.py:2", "../legacy/util.py:2"]
+        kept, _refuted = self._settle(finding)
+        self.assertEqual(kept[0]["evidence"],
+                         ["app.py:4", "../legacy/util.py:2"])
 
     def test_a_review_files_nothing_against_a_deleted_file(self):
         from radarhound import canary as canary_mod
