@@ -46,23 +46,41 @@ class SaveDistilledTest(unittest.TestCase):
                          [False, True])
 
 
-class MergeCountersTest(unittest.TestCase):
-    def test_counts_recorded_meanwhile_are_added(self):
+class MergeRunTest(unittest.TestCase):
+    def _lesson(self, lid, text, **extra):
+        lesson = {"id": lid, "text": text, "retired": False, "accepted": 1,
+                  "miss_catches": 0, "source": ["a"]}
+        lesson.update(extra)
+        return lesson
+
+    def test_what_others_saved_meanwhile_stands(self):
         from radarhound import lessons as lessons_mod
-        start_list = [{"id": "L1", "hits": 2, "accepted": 1},
-                      {"id": "L2", "hits": 0}]
-        start = lessons_mod.counters(start_list)
-        # The distillation's own list: L1 strengthened, L3 added.
-        mine = [{"id": "L1", "hits": 2, "accepted": 2},
-                {"id": "L2", "hits": 0}, {"id": "L3", "hits": 0}]
-        # On disk meanwhile: L1 accepted once more, L2 used by a review,
-        # L3 written by someone else under the same id.
-        disk = [{"id": "L1", "hits": 2, "accepted": 2},
-                {"id": "L2", "hits": 1}, {"id": "L3", "hits": 7}]
-        lessons_mod.merge_counters(mine, start, disk)
-        self.assertEqual(mine[0]["accepted"], 3)
-        self.assertEqual(mine[1]["hits"], 1)
-        self.assertEqual(mine[2]["hits"], 0)
+        start = [self._lesson("L1", "one"), self._lesson("L2", "two"),
+                 self._lesson("L3", "three")]
+        # The run: L1 reworded, strengthened and confirmed, L2 retired,
+        # L3 reworded, two lessons added.
+        mine = [
+            self._lesson("L1", "one, mine", accepted=2, miss_catches=1,
+                         source=["a", "b"]),
+            self._lesson("L2", "two", retired="distill: stale"),
+            self._lesson("L3", "three, mine"),
+            self._lesson("L4", "mine A"), self._lesson("L5", "mine B")]
+        # On disk meanwhile: L1 reworded and counted, L3 removed, a
+        # lesson added under the id the run gave its first one.
+        disk = [
+            self._lesson("L1", "one, theirs", accepted=4, miss_catches=2,
+                         source=["a", "c"]),
+            self._lesson("L2", "two"),
+            self._lesson("L4", "added by hand")]
+        merged = lessons_mod.merge_run(mine, start, disk)
+        self.assertEqual(
+            [(item["id"], item["text"]) for item in merged],
+            [("L1", "one, theirs"), ("L2", "two"), ("L4", "added by hand"),
+             ("L5", "mine A"), ("L6", "mine B")])
+        self.assertEqual(
+            (merged[0]["accepted"], merged[0]["miss_catches"],
+             merged[0]["source"]), (5, 3, ["a", "c", "b"]))
+        self.assertEqual(merged[1]["retired"], "distill: stale")
 
 
 if __name__ == "__main__":

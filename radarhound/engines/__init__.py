@@ -11,6 +11,7 @@ calls file and review id).
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,6 +71,21 @@ def mask_private(text):
                        mask_home(text))
 
 
+# The extensions right after a run: ".py", ".test.tsx".
+_EXTENSIONS = re.compile(r"(?:\.\w+)+")
+
+
+def _long_run(found):
+    """``***`` for a run long enough to be a secret, unless the run and the
+    extensions after it name a file that is here (#453): the text alone does
+    not tell a path from a secret."""
+    run = found.group(0)
+    extensions = _EXTENSIONS.match(found.string, found.end())
+    if extensions and os.path.isfile(run + extensions.group(0)):
+        return run
+    return "***"
+
+
 def _scrub(line):
     """Mask what must not leave the machine in a posted comment: keys and
     tokens, the user's home folder, and @mentions; and keep Markdown out."""
@@ -81,8 +97,10 @@ def _scrub(line):
                   r"(\s*[:=]\s*|\s+)\S+", r"\1\2***", text)
     text = re.sub(r"\b(sk|pk|rk|ghp|gho|ghs|ghu|glpat|xox[abpr])[-_]"
                   r"[A-Za-z0-9_\-]{6,}", r"\1-***", text)
-    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", "***", text)
-    text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s]+",
+    text = re.sub(r"\b[A-Za-z0-9_\-+/]{32,}={0,2}", _long_run, text)
+    # A name with spaces counts only when a folder follows it.
+    text = re.sub(r"(?i)(?:\b[A-Z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\s:]+"
+                  r"(?:(?: (?-i:[A-Z])[^\\/\s:]*){1,3}(?=[\\/]))?",
                   "~", text)
     text = re.sub(r"(^|\s)@(?=\w)", r"\1@​", text)
     # The line lands in Markdown (report, PR comment) next to the note's
