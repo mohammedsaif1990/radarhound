@@ -402,11 +402,59 @@ class BaseCauseTest(unittest.TestCase):
     def _lines(self, counts):
         return lambda path: counts.get(path)
 
+    #: DIFF with a removed line that reads like the added line a.py:13.
+    KEPT = DIFF.replace("-two", "-total = price * quantity").replace(
+        "+eleven", "+total = round(price * quantity, 2)")
+
+    def test_a_rewritten_line_unlike_the_new_code_keeps_it_introduced(self):
+        # #454: the verifier named a line the change rewrote in another
+        # file; it was other code, so the new lines are not its past.
+        other = ("diff --git a/lib/old.py b/lib/old.py\n--- a/lib/old.py\n"
+                 "+++ b/lib/old.py\n@@ -5,1 +5,1 @@\n"
+                 "-    session = open_session(user)\n"
+                 "+    session = open_session(user, timeout)\n")
+        scope = _scope()
+        scope.files.append(SimpleNamespace(path="lib/old.py", status="M"))
+        finding = self._finding("lib/old.py:5")
+        self.assertEqual(findings_mod.correct_origins(
+            [finding], scope, {"a.py": self.KEPT, "lib/old.py": other},
+            base_lines=self._lines({"lib/old.py": 10})), 1)
+        self.assertEqual(finding["origin"], "introduced")
+        self.assertNotIn("origin_base", finding)
+
+    def test_which_removed_lines_read_like_new_ones(self):
+        for old, new, alike in (
+                ("    size = value", "    size = clamp(value, 0, limit)", True),
+                ("result = fn(x)", "        result = fn(x)", True),
+                ("send(user, order, total, money)", "send(user, order)", True),
+                ("send(user, order, total, money)", "log(user, order)", False),
+                ("rows = load(path)", "save(path)", False),
+                ("total += x", "total = y", False),
+                ("if self.value is None: return None",
+                 "if self.other is None: return None", False),
+                ("    return x", "    return x", False),
+                ("return computeTotal(items)", "return compute_total(items)",
+                 True),
+                # The same line counts from twelve characters.
+                ("x = fn(1, 2)", "x = fn(1, 2)", True),
+                ("x = fn(1,2)", "x = fn(1,2)", False),
+                # One name counts with most of the line's words and signs.
+                ("count += 1", "count += step", True),
+                ("return total", "return total * 2", True),
+                ("return computeTotal", "return compute_total", True),
+                ("count += 1", "total = count", False),
+                # A type or keyword says nothing in any case.
+                ("fun load(a: String, b: Int): Boolean",
+                 "fun save(x: String, y: Int): Boolean", False),
+                ("}", "}", False)):
+            self.assertEqual(
+                findings_mod._reads_alike(old, ["", new]), alike, (old, new))
+
     def test_a_base_line_keeps_pre_existing_and_says_where(self):
         # a.py:2 ("two") is a line the change removed.
         finding = self._finding("a.py:2")
         self.assertEqual(findings_mod.correct_origins(
-            [finding], _scope(), {"a.py": DIFF},
+            [finding], _scope(), {"a.py": self.KEPT},
             base_lines=self._lines({"a.py": 11})), 0)
         self.assertEqual(finding["origin"], "pre-existing")
         self.assertEqual(finding["origin_base"], "a.py:2")
@@ -415,12 +463,12 @@ class BaseCauseTest(unittest.TestCase):
 
     def test_a_base_in_another_old_file_counts(self):
         old = ("diff --git a/lib/old.py b/lib/old.py\n--- a/lib/old.py\n"
-               "+++ b/lib/old.py\n@@ -5,1 +4,0 @@\n-moved_away()\n")
+               "+++ b/lib/old.py\n@@ -5,1 +4,0 @@\n-total = price * quantity\n")
         scope = _scope()
         scope.files.append(SimpleNamespace(path="lib/old.py", status="M"))
         finding = self._finding("lib/old.py:4-6")
         findings_mod.correct_origins(
-            [finding], scope, {"a.py": DIFF, "lib/old.py": old},
+            [finding], scope, {"a.py": self.KEPT, "lib/old.py": old},
             base_lines=self._lines({"lib/old.py": 6}))
         self.assertEqual(finding["origin"], "pre-existing")
 
@@ -434,7 +482,7 @@ class BaseCauseTest(unittest.TestCase):
             "line zero": self._finding("a.py:0"),
         }
         count = findings_mod.correct_origins(
-            list(cases.values()), _scope(), {"a.py": DIFF},
+            list(cases.values()), _scope(), {"a.py": self.KEPT},
             base_lines=self._lines({"a.py": 11, "new.py": 3}))
         self.assertEqual(count, len(cases))
         for name, finding in cases.items():
@@ -463,7 +511,7 @@ class BaseCauseTest(unittest.TestCase):
         untouched = self._finding("a.py:9")
         elsewhere = self._finding("lib/other.py:4")
         count = findings_mod.correct_origins(
-            [untouched, elsewhere], _scope(), {"a.py": DIFF},
+            [untouched, elsewhere], _scope(), {"a.py": self.KEPT},
             base_lines=self._lines({"a.py": 11, "lib/other.py": 10}))
         self.assertEqual(count, 2)
         self.assertEqual(untouched["origin"], "introduced")
@@ -476,7 +524,7 @@ class BaseCauseTest(unittest.TestCase):
         after = self._finding("a.py:3")
         far = self._finding("a.py:4-5")
         findings_mod.correct_origins(
-            [before, after, far], _scope(), {"a.py": DIFF},
+            [before, after, far], _scope(), {"a.py": self.KEPT},
             base_lines=self._lines({"a.py": 11}))
         self.assertEqual(before["origin"], "pre-existing")
         self.assertEqual(after["origin"], "pre-existing")
@@ -503,7 +551,7 @@ class BaseCauseTest(unittest.TestCase):
         past = self._finding("a.py:10-400")
         backwards = self._finding("a.py:9-3")
         findings_mod.correct_origins(
-            [inside, past, backwards], _scope(), {"a.py": DIFF},
+            [inside, past, backwards], _scope(), {"a.py": self.KEPT},
             base_lines=self._lines({"a.py": 11}))
         self.assertEqual(inside["origin"], "pre-existing")
         self.assertEqual(past["origin"], "introduced")
@@ -512,7 +560,7 @@ class BaseCauseTest(unittest.TestCase):
     def test_without_a_line_counter_only_a_new_file_is_refused(self):
         old = self._finding("a.py:2")
         new = self._finding("new.py:1")
-        findings_mod.correct_origins([old, new], _scope(), {"a.py": DIFF})
+        findings_mod.correct_origins([old, new], _scope(), {"a.py": self.KEPT})
         self.assertEqual(old["origin"], "pre-existing")
         self.assertEqual(new["origin"], "introduced")
 

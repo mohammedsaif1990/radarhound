@@ -336,26 +336,30 @@ def add_lesson(root, kind, scope, text, source="manual",
     text = str(text or "")
     if not 1 <= len(text) <= 300:
         raise ValueError("lesson text must be 1-300 chars")
-    lessons = load_lessons(root, memory_dir)
-    record = {
-        "id": next_id(lessons),
-        "kind": kind,
-        "scope": list(scope or []),
-        "text": text,
-        "source": [source] if isinstance(source, str) else list(source or []),
-        "hits": 0,
-        "accepted": 0,
-        "declined": 0,
-        "miss_catches": 0,
-        "created": _now(),
-        "last_used": _now(),
-        "retired": False,
-    }
-    for lesson in lessons:
-        if replaces and lesson.get("id") == replaces:
-            lesson["retired"] = "replaced by %s" % record["id"]
-    lessons.append(record)
-    save_and_regenerate(root, lessons, memory_dir)
+    from . import feedback as feedback_mod
+
+    with feedback_mod.store_lock(root, memory_dir):
+        lessons = load_lessons(root, memory_dir)
+        record = {
+            "id": next_id(lessons),
+            "kind": kind,
+            "scope": list(scope or []),
+            "text": text,
+            "source": ([source] if isinstance(source, str)
+                       else list(source or [])),
+            "hits": 0,
+            "accepted": 0,
+            "declined": 0,
+            "miss_catches": 0,
+            "created": _now(),
+            "last_used": _now(),
+            "retired": False,
+        }
+        for lesson in lessons:
+            if replaces and lesson.get("id") == replaces:
+                lesson["retired"] = "replaced by %s" % record["id"]
+        lessons.append(record)
+        save_and_regenerate(root, lessons, memory_dir)
     return record
 
 
