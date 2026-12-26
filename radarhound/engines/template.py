@@ -50,7 +50,7 @@ import uuid
 from pathlib import Path
 
 from ..snapshot import AGENT_COPIES
-from . import NO_MEMORY_RC, EngineResult
+from . import NO_MEMORY_RC, EngineResult, buried_error
 
 
 class EngineError(Exception):
@@ -788,7 +788,12 @@ class TemplateEngine:
         finally:
             seconds = time.monotonic() - started
         text = strip_ansi(stdout.decode("utf-8", errors="replace")).strip()
-        err_tail = stderr.decode("utf-8", errors="replace")[-2000:]
+        err_text = stderr.decode("utf-8", errors="replace")
+        err_tail = err_text[-2000:]
+        cause = buried_error(err_text)
+        if cause:
+            # The line that names the cause can be far above the tail.
+            err_tail += "\n" + cause
         text, usage, rc = _split_output_json(text, rc)
         return EngineResult(
             text=own_paths(text), seconds=seconds, rc=rc,

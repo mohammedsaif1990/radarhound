@@ -8,6 +8,7 @@ access.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -36,6 +37,39 @@ def load_probe_group_prefix():
     """Return the shipped group probe prompt prefix."""
     from .. import bundled
     return bundled.text("probe_group_prefix.md")
+
+
+# One claim or a range of them; a list only after "claims".
+_CLAIM_NUMBER = re.compile(
+    r"\b(?:(?:the|this|that|a|an) )?"
+    r"(?:claims #?\d+(?:(?:,? and |, | & |-| to )#?\d+)*"
+    r"|claim #?\d+(?:(?:-| to )#?\d+)?)\b", re.IGNORECASE)
+_CLAIM_SPAN = re.compile(r"(\d+)(?:(?:-| to )#?(\d+))?")
+
+
+def _name_claims(text, claims):
+    """``text`` with the place of claim N where it cites it by number: the
+    report does not show the numbers of a probe's claims (#449). ``claims``
+    are the claims of that probe, in the order it numbered them."""
+    def place(match):
+        cited = {}  # claim number -> None, each once, in the order cited
+        for first, last in _CLAIM_SPAN.findall(match.group(0)):
+            low, high = int(first), int(last or first)
+            if not 1 <= low <= high <= len(claims):
+                return match.group(0)
+            cited.update(dict.fromkeys(range(low, high + 1)))
+        places = ["%s:%s" % (claims[n - 1].get("file"),
+                             claims[n - 1].get("line")) for n in cited]
+        if len(places) > 1:
+            places = [", ".join(places[:-1]), places[-1]]
+        before = match.string[:match.start()].rstrip()
+        return "%s %s about %s" % (
+            "the" if before and before[-1] not in ".!?" else "The",
+            "claim" if len(cited) == 1 else "claims", " and ".join(places))
+
+    if not isinstance(text, str):
+        return text
+    return _CLAIM_NUMBER.sub(place, text)
 
 
 def _probe_group_max(cfg):
@@ -2369,6 +2403,12 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 _number = int(_finding.get("chunk", 0) or 0)
             except (TypeError, ValueError):
                 continue
+            if (1 <= _number <= len(_group_lists)
+                    and len(_group_lists[_number - 1]) > 1):
+                for _key in ("title", "body", "trigger"):
+                    if _key in _finding:
+                        _finding[_key] = _name_claims(
+                            _finding[_key], _group_lists[_number - 1])
             _by_group.setdefault(_number, []).append(_finding)
         _rank_to_group = {}
         _rank_to_pos = {}
@@ -2438,7 +2478,8 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     _per["status"] = "ok"
                     _per["findings"] = int(len(_kept_f))
                     try:
-                        _per["no_defect_why"] = _info.get("no_defect_why")
+                        _per["no_defect_why"] = _name_claims(
+                            _info.get("no_defect_why"), _group_lists[_gi - 1])
                     except Exception:
                         _per["no_defect_why"] = None
                     try:

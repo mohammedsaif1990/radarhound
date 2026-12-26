@@ -18,6 +18,7 @@ any stripped line of that file in the head snapshot -> ``fixed``.
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import os
 import re
@@ -969,6 +970,22 @@ def save_store(path, store):
         path, [store[fp] for fp in sorted(store)], "fp")
 
 
+def store_lock(store_path, wait_s=None):
+    """Hold this from the read to the write of the findings store (#448)."""
+    return fsutil.file_lock(str(store_path) + ".lock", wait_s)
+
+
+def _with_store_lock(function):
+    """``function(store_path, ...)`` with the store locked, for the writes of
+    a review: its engine calls are paid for."""
+    @functools.wraps(function)
+    def locked(store_path, *args, **kwargs):
+        with store_lock(store_path, fsutil.PAID_WAIT_S):
+            return function(store_path, *args, **kwargs)
+    return locked
+
+
+@_with_store_lock
 def settle_carried(store_path, review_id, gone):
     """Mark the open findings fixed that the code no longer has (#268)."""
     if not gone:
@@ -986,6 +1003,7 @@ def settle_carried(store_path, review_id, gone):
     save_store(store_path, store)
 
 
+@_with_store_lock
 def record_groups(store_path, findings, review_id):
     """Store each group's other members on its head.
 
@@ -2215,6 +2233,7 @@ def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
             finding["ruled_out"] = near[:limit]
 
 
+@_with_store_lock
 def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, carry_from=None, earlier_reviews=None):
     """Fold one review's findings into the store.
 
@@ -2294,6 +2313,8 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                 "why_call": finding.get("why_call"),
                 "call": finding.get("call"),
             }
+            if finding.get("no_model"):
+                record["no_model"] = True
             store[fp] = record
             reported = dict(finding)
             reported["fp"] = fp
@@ -2336,6 +2357,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         record["cost"] = finding.get("cost")
         record["why_call"] = finding.get("why_call")
         record["call"] = finding.get("call")
+        if finding.get("no_model"):
+            record["no_model"] = True
+        else:
+            record.pop("no_model", None)
         merged = sorted(set(record.get("lessons") or []) | set(incoming_lessons))
         record["lessons"] = merged
         status = record.get("status", "open")
@@ -2404,7 +2429,9 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                     entry = dict(record)
                     # Its file changed in this range but the finding was
                     # not raised again: it may be fixed (#119).
-                    entry["touched"] = str(record.get("file")) in scope_set
+                    # No engine is asked about a finding none raised.
+                    entry["touched"] = (str(record.get("file")) in scope_set
+                                        and not record.get("no_model"))
                     carried.append(entry)
                     break
 
