@@ -22,6 +22,8 @@ LOAD = ("def load(path):\n"
 TOTAL = ("def total(rows):\n"
          "    result = sum(rows)\n"
          "    return result\n")
+TINY = "def f():\n    return 1\n"
+CFG = "DEBUG = True\nPORT = 80\n"
 ONLY_HERE = ("def only_here(values):\n"
              "    return values[len(values)]\n")
 
@@ -51,14 +53,19 @@ class DeletedFileFindingsTest(unittest.TestCase):
         files = {"app.py": "import os\n\n" + LOAD, "app.py.bak-1": LOAD,
                  "old.py": ONLY_HERE, "other.py": "x = 1\n",
                  "mod.py": TOTAL + "print(total([]))\n", "mod.py.bak-1": TOTAL,
-                 "zz.py": LOAD}
+                 "zz.py": LOAD, "tiny.py": TINY, "unrelated.py": TINY,
+                 "cfg.py": CFG, "cfg.py.bak-1": CFG,
+                 "legacy/util.py": LOAD, "util.py": "y = 1\n",
+                 "lone.py": "y = 9\n"}
         for name, text in files.items():
+            (self.repo / name).parent.mkdir(exist_ok=True)
             (self.repo / name).write_text(text, encoding="utf-8")
         _git(self.repo, "add", *files)
         _git(self.repo, "commit", "-m", "base")
         _git(self.repo, "checkout", "-b", "feat")
         _git(self.repo, "rm", "-q", "app.py.bak-1", "mod.py.bak-1",
-             "old.py")
+             "old.py", "tiny.py", "cfg.py.bak-1", "legacy/util.py",
+             "lone.py")
         (self.repo / "other.py").write_text("x = 2\n", encoding="utf-8")
         _git(self.repo, "commit", "-am", "drop the old files")
         self.scope = scope_mod.resolve(self.repo, "main", "feat", False, {})
@@ -132,6 +139,76 @@ class DeletedFileFindingsTest(unittest.TestCase):
             _kept, refuted = self._settle(_finding("app.py.bak-1", 2))
         self.assertIn("looking for a live copy failed: boom",
                       refuted[0]["reason"])
+
+    def test_an_odd_file_name_does_not_stop_the_review(self):
+        real = gitutil.run
+        odd = "%s:we\nird" % self.scope.head_sha
+
+        def run(args, **kwargs):
+            if args[0] == "grep":
+                return "%s\x001\x00x\n" % odd + real(args, **kwargs)
+            if args == ["show", odd]:
+                return "x\n"
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", run):
+            kept, refuted = self._settle(_finding("app.py.bak-1", 2))
+        self.assertEqual(refuted, [])
+        self.assertEqual(kept[0]["file"], "app.py")
+
+    def test_code_too_short_to_tell_apart_is_not_moved(self):
+        kept, refuted = self._settle(_finding("tiny.py", 2))
+        self.assertEqual(kept, [])
+        self.assertIn("too short to tell a copy by", refuted[0]["reason"])
+
+    def test_a_short_backup_still_moves_to_its_file(self):
+        kept, _refuted = self._settle(_finding("cfg.py.bak-1", 2))
+        self.assertEqual((kept[0]["file"], kept[0]["line_start"]),
+                         ("cfg.py", 2))
+
+    def test_the_deleted_file_is_read_where_its_diff_starts(self):
+        _git(self.repo, "checkout", "-q", "-b", "side", "main")
+        (self.repo / "app.py.bak-1").write_text(
+            "# one\n# two\n" + LOAD, encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "longer copy")
+        self.scope.starts["app.py.bak-1"] = _git(
+            self.repo, "rev-parse", "HEAD").strip()
+        kept, refuted = self._settle(_finding("app.py.bak-1", 4))
+        self.assertEqual(refuted, [])
+        self.assertEqual((kept[0]["file"], kept[0]["line_start"]),
+                         ("app.py", 4))
+
+    def test_a_bare_name_a_live_file_also_has_stays_in_the_evidence(self):
+        finding = _finding("legacy/util.py", 2)
+        finding["evidence"] = ["legacy/util.py:2", "util.py:1"]
+        kept, _refuted = self._settle(finding)
+        self.assertEqual(kept[0]["evidence"], ["app.py:4", "util.py:1"])
+
+    def test_a_moved_finding_does_not_absorb_an_introduced_one(self):
+        kept, _refuted, merged = findings_mod.settle_deleted_files(
+            [_finding("app.py.bak-1", 2),
+             _finding("app.py", 4, "introduced")],
+            self.scope, self.repo)
+        self.assertEqual(([f["origin"] for f in kept], merged),
+                         (["introduced"], 1))
+
+    def test_short_code_no_live_file_holds_says_no_copy(self):
+        _kept, refuted = self._settle(_finding("lone.py", 1))
+        self.assertIn("no other file at the head holds", refuted[0]["reason"])
+
+    def test_an_unreadable_file_list_keeps_the_bare_name(self):
+        real = gitutil.run
+
+        def run(args, **kwargs):
+            if args[0] == "ls-tree":
+                raise gitutil.GitError("boom", returncode=128)
+            return real(args, **kwargs)
+
+        finding = _finding("legacy/util.py", 2)
+        finding["evidence"] = ["legacy/util.py:2", "util.py:1"]
+        with mock.patch.object(gitutil, "run", run):
+            kept, _refuted = self._settle(finding)
+        self.assertEqual(kept[0]["evidence"], ["app.py:4", "util.py:1"])
 
     def test_a_review_files_nothing_against_a_deleted_file(self):
         from radarhound import canary as canary_mod

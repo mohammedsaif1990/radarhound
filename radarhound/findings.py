@@ -560,7 +560,7 @@ def settle_deleted_files(findings, scope, repo):
             continue
         finding["moved_from"] = "%s:%s" % (old, finding.get("line_start"))
         finding["file"], finding["line_start"], finding["line_end"] = place
-        _move_evidence(finding, old)
+        _move_evidence(finding, old, scope, repo)
         note = ("Filed first against %s, which this change deletes; the "
                 "same code is here." % old)
         if others:
@@ -570,18 +570,33 @@ def settle_deleted_files(findings, scope, repo):
         kept.append(finding)
         moved = True
     if moved:
-        kept, merged = dedupe(kept)
+        # Moved ones go last, so none absorbs a finding already filed there.
+        kept, merged = dedupe(sorted(kept, key=lambda f: "moved_from" in f))
     return kept, refuted, merged
 
 
-def _move_evidence(finding, old):
+def _move_evidence(finding, old, scope, repo):
     """Evidence that names the deleted file ``old`` would be read against
-    the live one: the finding's new place stands for those entries."""
+    the live one: the finding's new place stands for those entries. Its
+    bare name counts only when no file at the head has that name."""
+    from . import gitutil
+
     evidence = finding.get("evidence")
     if not isinstance(evidence, list):
         return
-    names = re.compile(r"(?<![\w./\\-])(?:%s|%s)(?![\w-]|\.\w)" % (
-        re.escape(old), re.escape(old.rpartition("/")[2])))
+    named = [old]
+    base = old.rpartition("/")[2]
+    if base != old:
+        try:
+            listed = gitutil.run(
+                ["ls-tree", "-r", "-z", "--name-only", scope.head_sha],
+                cwd=repo)
+        except gitutil.GitError:
+            listed = base  # not known to be free, so it stays
+        if base not in {path.rpartition("/")[2] for path in listed.split("\0")}:
+            named.append(base)
+    names = re.compile(r"(?<![\w./\\-])(?:%s)(?![\w-]|\.\w)"
+                       % "|".join(map(re.escape, named)))
     rest = [entry for entry in evidence if not names.search(str(entry))]
     if len(rest) != len(evidence):
         rest.insert(0, "%s:%d" % (finding["file"], finding["line_start"]))
@@ -605,7 +620,7 @@ def _live_copy(finding, old, scope, repo):
     try:
         start = int(finding.get("line_start") or 0)
         end = max(start, int(finding.get("line_end") or start))
-        lines = read(scope.range_from, old)
+        lines = read(scope.start_of(old), old)
         if not 1 <= start <= len(lines):
             return None, 0, "it cites no line of that file to look for"
         end = min(end, len(lines))
@@ -625,11 +640,9 @@ def _live_copy(finding, old, scope, repo):
             if exc.returncode != 1:  # 1: no match
                 raise
             found = ""
-        hits = []
-        for row in found.split("\n"):
-            parts = row.split("\0")
-            if len(parts) > 2:
-                hits.append((parts[0].split(":", 1)[1], int(parts[1])))
+        # A file name may hold a newline, so a row is not one line.
+        hits = [(path, int(number)) for path, number in re.findall(
+            re.escape(scope.head_sha) + r":([^\0]+)\0(\d+)\0", found)]
         # A backup copy is named after its live file; then the same folder.
         folder = old.rpartition("/")[0]
         hits.sort(key=lambda hit: (not old.startswith(hit[0]),
@@ -645,8 +658,13 @@ def _live_copy(finding, old, scope, repo):
                 places.append((path, top, top + end - start))
     except (TypeError, ValueError, gitutil.GitError) as exc:
         return None, 0, "looking for a live copy failed: %s" % exc
+    why = _NO_COPY
+    if places and sum(map(len, block)) < _TELLING_CHARS:
+        # Too little to tell a copy by: only a backup's own file counts.
+        places = [place for place in places if old.startswith(place[0])]
+        why = "the code it cites is too short to tell a copy by"
     if not places:
-        return None, 0, _NO_COPY
+        return None, 0, why
     return places[0], len(set(places)) - 1, None
 
 
