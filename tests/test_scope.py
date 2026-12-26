@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from radarhound import scope
 
@@ -81,15 +82,45 @@ class ScopeTest(unittest.TestCase):
             scope.resolve(self.repo, "nope", "feat", False, {})
         self.assertIn("--base 'nope' is not", str(raised.exception))
 
-    def test_unrelated_histories_keep_git_s_own_error(self):
-        # The friendly message is only for a base that does not exist.
+    def _no_merge_base(self, shallow):
+        """The error of a head that shares no commit with main."""
         from radarhound import gitutil
 
         _git(self.repo, "checkout", "--orphan", "orphan")
-        _commit(self.repo, "z.txt", "z\n")
+        head = _commit(self.repo, "z.txt", "z\n")
+        if shallow:
+            (self.repo / ".git" / "shallow").write_bytes(
+                (head + "\n").encode("ascii"))
         with self.assertRaises(gitutil.GitError) as raised:
             scope.resolve(self.repo, "main", "orphan", False, {})
-        self.assertNotIn("is not a branch", str(raised.exception))
+        text = str(raised.exception)
+        self.assertIn("no merge base of --base 'main' and the head orphan "
+                      "(%s)" % head[:7], text)
+        return text
+
+    def test_unrelated_histories_are_named(self):
+        text = self._no_merge_base(shallow=False)
+        self.assertIn("may share no history", text)
+        self.assertNotIn("--unshallow", text)
+
+    def test_no_merge_base_in_a_shallow_clone_names_the_fix(self):
+        self.assertIn("git fetch --unshallow",
+                      self._no_merge_base(shallow=True))
+
+    def test_another_merge_base_failure_keeps_git_s_own_error(self):
+        from radarhound import gitutil
+
+        real = gitutil.run
+
+        def run(args, **kwargs):
+            if args[0] == "merge-base":
+                raise gitutil.GitError("boom", returncode=128)
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", run):
+            with self.assertRaises(gitutil.GitError) as raised:
+                scope.resolve(self.repo, "main", "HEAD", False, {})
+        self.assertEqual(str(raised.exception), "boom")
 
     def test_incremental_range_and_full_flag(self):
         _git(self.repo, "checkout", "-b", "feat")

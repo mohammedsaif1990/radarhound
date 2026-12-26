@@ -427,7 +427,8 @@ def maybe_distill(root, cfg=None, memory_dir=None):
 
     Returns the distill summary dict when a run happened, else False.
     When the run had failed batches the caller (``rh learn`` / ``rh
-    feedback``) exits 4 after printing the summary.
+    feedback``) exits 4 after printing the summary. False too while another
+    distillation runs: a later call takes up the items.
     """
     from . import config as config_mod
 
@@ -443,7 +444,8 @@ def maybe_distill(root, cfg=None, memory_dir=None):
         return False
     from . import distill as distill_mod
 
-    summary = distill_mod.run_distillation(root, cfg, memory_dir=memory_dir)
+    summary = distill_mod.run_distillation(
+        root, cfg, memory_dir=memory_dir, skip_if_busy=True)
     return summary
 
 
