@@ -9,14 +9,19 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import findings as findings_mod
+from radarhound import gitutil
 from radarhound import scope as scope_mod
 from radarhound.engines.fake import FakeEngine
 
 LOAD = ("def load(path):\n"
         "    handle = open(path, encoding='utf-8')\n"
         "    return handle.read()\n")
+TOTAL = ("def total(rows):\n"
+         "    result = sum(rows)\n"
+         "    return result\n")
 ONLY_HERE = ("def only_here(values):\n"
              "    return values[len(values)]\n")
 
@@ -44,20 +49,23 @@ class DeletedFileFindingsTest(unittest.TestCase):
         _git(self.repo, "config", "user.name", "RH Test")
         _git(self.repo, "config", "user.email", "rh-test@example.com")
         files = {"app.py": "import os\n\n" + LOAD, "app.py.bak-1": LOAD,
-                 "old.py": ONLY_HERE, "other.py": "x = 1\n"}
+                 "old.py": ONLY_HERE, "other.py": "x = 1\n",
+                 "mod.py": TOTAL + "print(total([]))\n", "mod.py.bak-1": TOTAL,
+                 "zz.py": LOAD}
         for name, text in files.items():
             (self.repo / name).write_text(text, encoding="utf-8")
         _git(self.repo, "add", *files)
         _git(self.repo, "commit", "-m", "base")
         _git(self.repo, "checkout", "-b", "feat")
-        _git(self.repo, "rm", "-q", "app.py.bak-1", "old.py")
+        _git(self.repo, "rm", "-q", "app.py.bak-1", "mod.py.bak-1",
+             "old.py")
         (self.repo / "other.py").write_text("x = 2\n", encoding="utf-8")
         _git(self.repo, "commit", "-am", "drop the old files")
         self.scope = scope_mod.resolve(self.repo, "main", "feat", False, {})
 
     def _settle(self, finding):
         return findings_mod.settle_deleted_files(
-            [finding], self.scope, self.repo)
+            [finding], self.scope, self.repo)[:2]
 
     def test_a_deleted_copy_moves_to_the_live_file(self):
         kept, refuted = self._settle(_finding("app.py.bak-1", 2))
@@ -84,6 +92,46 @@ class DeletedFileFindingsTest(unittest.TestCase):
         kept, refuted = self._settle(finding)
         self.assertEqual((kept, refuted), ([finding], []))
         self.assertEqual(finding["file"], "old.py")
+
+    def test_a_copy_followed_by_more_code_is_found(self):
+        kept, refuted = self._settle(_finding("mod.py.bak-1", 3))
+        self.assertEqual(refuted, [])
+        self.assertEqual((kept[0]["file"], kept[0]["line_start"]),
+                         ("mod.py", 3))
+
+    def test_evidence_in_the_deleted_file_moves_too(self):
+        finding = _finding("app.py.bak-1", 2)
+        finding["evidence"] = ["app.py.bak-1:2", "other.py:1"]
+        kept, _refuted = self._settle(finding)
+        self.assertEqual(kept[0]["evidence"], ["app.py:4", "other.py:1"])
+
+    def test_a_merge_with_the_same_finding_is_counted(self):
+        kept, refuted, merged = findings_mod.settle_deleted_files(
+            [_finding("app.py", 4), _finding("app.py.bak-1", 2)],
+            self.scope, self.repo)
+        self.assertEqual((len(kept), refuted, merged), (1, [], 1))
+
+    def test_several_places_are_said(self):
+        kept, _refuted = self._settle(_finding("app.py.bak-1", 2))
+        self.assertEqual(kept[0]["file"], "app.py")
+        self.assertIn("Other places that hold it: 1.", kept[0]["body"])
+
+    def test_a_finding_with_no_line_says_so(self):
+        _kept, refuted = self._settle(_finding("old.py", 0))
+        self.assertIn("cites no line", refuted[0]["reason"])
+
+    def test_a_failed_search_says_so(self):
+        real = gitutil.run
+
+        def run(args, **kwargs):
+            if args[0] == "grep":
+                raise gitutil.GitError("boom", returncode=128)
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", run):
+            _kept, refuted = self._settle(_finding("app.py.bak-1", 2))
+        self.assertIn("looking for a live copy failed: boom",
+                      refuted[0]["reason"])
 
     def test_a_review_files_nothing_against_a_deleted_file(self):
         from radarhound import canary as canary_mod
