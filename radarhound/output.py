@@ -314,27 +314,34 @@ def _note_path(path):
 
 def _unread_name(path):
     """A path the verifier says it could not read, as a note names it. The
-    mask for tokens keeps a long path only when the file is there, and a
-    file the verifier could not read often is not (#482): a relative path
-    under a folder that is here is then masked part by part."""
+    token mask hides a long path of a file that is not there (#482): the
+    note then keeps the leading folders that are in the checkout and says
+    the file is not."""
+    from .project import find_root
+
     name = _note_path(path)
-    text = str(path).strip()
-    file = re.sub(r"(:\d+(-\d+)?)+$", "", text)
+    file = re.sub(r"(:\d+(-\d+)?)+$", "", str(path).strip())
     parts = file.split("/")
     # Only a plain relative path is looked up: a network path would open a
-    # connection, and mask_home sees only a whole path.
+    # connection.
     if (r"\*\*\*" not in name or "\\" in file or ":" in file
-            or any(part in ("", ".", "..") for part in parts)
-            or os.path.isfile(file)):
+            or any(part in ("", ".", "..") for part in parts)):
+        return name
+    try:
+        root = str(find_root())
+    except Exception:
+        root = "."
+    if os.path.isfile(os.path.join(root, *parts)):
         return name
     here = 0
     while (here < len(parts) - 1
-            and os.path.isdir("/".join(parts[:here + 1]))):
+            and os.path.isdir(os.path.join(root, *parts[:here + 1]))):
         here += 1
-    # A secret with "/" can start with a folder's name, so the parts that
-    # are not here must read as words: no digit.
-    if here and not re.search(r"\d", "/".join(parts[here:])):
-        name = "/".join(_note_path(part) for part in text.split("/"))
+    # Nothing more of the path is printed than the folders on disk: any
+    # other part could be a secret.
+    if here:
+        name = "/".join([_note_path(part) for part in parts[:here]]
+                        + [r"\*\*\*" + name.rsplit(r"\*\*\*", 1)[1]])
     return name + " (not in this checkout)"
 
 
