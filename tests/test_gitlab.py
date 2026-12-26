@@ -334,6 +334,60 @@ class GitLabLearnTest(unittest.TestCase):
             lessons_mod.load_lessons(self.repo), "L2")
         self.assertEqual(lesson["accepted"], 1)
 
+    def test_a_run_that_fails_part_way_records_no_item_twice(self):
+        from radarhound import fsutil
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        record = feedback_mod.record_imported
+        calls = []
+
+        def held(root, item, memory_dir=None):
+            calls.append(item["source"])
+            if len(calls) == 2:
+                raise fsutil.LockTimeout("held")
+            return record(root, item, memory_dir=memory_dir)
+
+        with mock.patch.object(feedback_mod, "record_imported", held):
+            with self.assertRaises(fsutil.LockTimeout):
+                gitlab_mod.learn_from_gitlab(
+                    self.repo, 10, cfg, client=self.client)
+        self.assertEqual(
+            gitlab_mod.load_learned(self.repo).get("%s!10" % PROJECT),
+            [11, 12, 21])
+        gitlab_mod.learn_from_gitlab(self.repo, 10, cfg, client=self.client)
+        sources = [item["source"]
+                   for item in feedback_mod.load_feedback(self.repo)]
+        self.assertEqual(sources.count("app!10#n12"), 1)
+
+    def test_a_run_keeps_what_another_run_learned_meanwhile(self):
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        record = feedback_mod.record_imported
+        save = gitlab_mod.save_learned
+        lock = self.repo / ".radarhound" / "memory" / "store.lock"
+        locked = []
+
+        def other_run(root, item, memory_dir=None):
+            learned = gitlab_mod.load_learned(root, memory_dir)
+            learned["other!11"] = [99]
+            save(root, learned, memory_dir)
+            return record(root, item, memory_dir=memory_dir)
+
+        def watched(root, learned, memory_dir=None):
+            locked.append(lock.exists())
+            save(root, learned, memory_dir)
+
+        with mock.patch.object(feedback_mod, "record_imported", other_run), \
+                mock.patch.object(gitlab_mod, "save_learned", watched):
+            gitlab_mod.learn_from_gitlab(
+                self.repo, 10, cfg, client=self.client)
+        learned = gitlab_mod.load_learned(self.repo)
+        self.assertEqual(learned.get("other!11"), [99])
+        self.assertEqual(learned["%s!10" % PROJECT], [11, 12, 13, 21])
+        self.assertTrue(locked and all(locked), locked)
+
     def test_second_run_adds_nothing(self):
         from radarhound.config import load as load_config
 

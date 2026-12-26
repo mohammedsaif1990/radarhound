@@ -177,6 +177,26 @@ def _network_failure(line, answer=""):
         return False
 
 
+# No part runs over a line end or gives characters back one at a time, so a
+# long run of blank lines or spaces is read once.
+_NAMED_ERROR = re.compile(
+    r"(?m)^[^\S\n]*((?:[A-Z]\w*)?(?:Error|Exception)(?: \[\w+\])?: +\S.*)$")
+
+
+def buried_error(stderr):
+    """The last ``SomeError: message`` line of ``stderr`` when its last
+    line is an object printed as text, which names nothing, else ""
+    (#451). Color codes are not part of the text."""
+    from .template import strip_ansi
+
+    stderr = strip_ansi(stderr).rstrip()
+    if not stderr.endswith("[object Object]"):
+        return ""
+    found = [line.rstrip() for line in _NAMED_ERROR.findall(stderr)]
+    found = [line for line in found if not line.endswith("[object Object]")]
+    return found[-1] if found else ""
+
+
 def _error_line(tail):
     """The line of ``tail`` that names the error: the last one with a
     word in it, or the last message of an error object that an engine
