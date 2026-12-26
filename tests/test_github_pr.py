@@ -409,6 +409,19 @@ class PullRequestReviewTest(unittest.TestCase):
         self.assertIn("HTTP 403", info["post_error"])
         self.assertIn("the review is saved", err)
 
+    def test_no_merge_base_names_the_cause_and_the_fix(self):
+        _git(self.repo, "checkout", "-q", "--orphan", "alone")
+        _git(self.repo, "commit", "-q", "-m", "shares no history")
+        self.head = _git(self.repo, "rev-parse", "HEAD").strip()
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            github_mod.resolve_pr(
+                self.repo, FakeGh(self._pr()), "acme/widget", 7)
+        self.assertEqual(raised.exception.code, 2)
+        for text in ("no merge base for pull request #7", self.base_tip[:7],
+                     self.head[:7], "git fetch --unshallow"):
+            self.assertIn(text, err.getvalue())
+
     def test_pr_and_mr_together_or_post_alone_exit_2(self):
         from radarhound.review import run_review
 

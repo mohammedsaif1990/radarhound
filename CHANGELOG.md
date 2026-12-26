@@ -70,6 +70,7 @@ change behaviour.
 
 ### Fixed
 
+- `rh review --pr` no longer ends with git's error alone when git finds no merge base of the pull request: it names the two commits and says what to do in a shallow clone (#470).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).
