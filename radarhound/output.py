@@ -1270,9 +1270,12 @@ def _question_outcome(question, rank, payload):
                 word(finding), where, finding.get("title", "")))
     stated = [entry.get("finding") for entry in payload.get("refuted") or []
               if isinstance(entry, dict) and entry.get("decided")]
+    dropped = [entry.get("finding") for entry in payload.get("refuted") or []
+               if isinstance(entry, dict) and entry.get("deleted_file")]
     for finding in mine("refuted"):
         parts.append("%s: %s" % (
             "settled by a statement you gave" if finding in stated
+            else "dropped with its deleted file" if finding in dropped
             else "refuted", finding.get("title", "")))
     if parts:
         return "; ".join(parts)
@@ -2298,10 +2301,17 @@ def render_markdown(payload, chunks, scope):
         lines += ["## Settled by a statement you gave", "",
                   "Left out because of the statement, not because of the "
                   "code: check that it is right.", ""] + _stated + [""]
+    _gone = [pair for pair in _refuted_pairs(payload)
+             if pair[0].get("deleted_file")]
+    if _gone:
+        lines += ["## Dropped with a deleted file", ""] + [
+            "- %s (%s): %s" % (finding.get("title", ""), _where(finding),
+                               entry.get("reason", ""))
+            for entry, finding in _gone] + [""]
     lines.append("## Refuted by the verifier")
     lines.append("")
     _refuted = [pair for pair in _refuted_pairs(payload)
-                if not pair[0].get("decided")]
+                if not (pair[0].get("decided") or pair[0].get("deleted_file"))]
     if _refuted:
         for entry, finding in _refuted:
             reason = entry.get("reason", "")
