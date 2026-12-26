@@ -4569,6 +4569,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         except Exception as exc:
             print("radarhound: structure pins failed: %s" % exc,
                   file=sys.stderr)
+        try:
+            from . import workers as workers_mod
+            kept.extend(workers_mod.entry_export_findings(root, scope))
+        except Exception as exc:
+            print("radarhound: worker entry check failed: %s" % exc,
+                  file=sys.stderr)
+            _engine_notes.append(
+                "worker entry check failed (%s)" % type(exc).__name__)
         findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
         _pre_range = "%s..%s" % (scope.range_from, scope.head_sha)
         if not _pre_existing_on:
