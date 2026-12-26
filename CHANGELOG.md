@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- The note that names what the verifier could not read printed a long path of a missing file as `***`. A relative path that starts in a folder of the checkout now stays readable, part by part, so a part of token length is still masked, and a masked or kept long path of a missing file says it is not in the checkout (#482).
+
 ## [0.1.22] - 2026-12-26
 
 ### Security

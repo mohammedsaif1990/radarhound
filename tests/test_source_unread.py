@@ -1,6 +1,9 @@
 """#207: a verdict whose verifier could not read source it wanted says so
 in the report."""
 
+import os
+import shutil
+import tempfile
 import unittest
 
 from radarhound import github as github_mod
@@ -19,6 +22,43 @@ def _finding(**extra):
 
 
 class SourceUnreadTest(unittest.TestCase):
+    def _line(self, *unread):
+        """The note for ``unread``, written from a checkout that has one
+        folder, ``app/Http``."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        os.makedirs(os.path.join(folder, "app", "Http"))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+        return output_mod.source_unread_line(_finding(unread=list(unread)))
+
+    def test_a_long_path_that_is_not_there_is_named(self):
+        # #482: "wanted ***.php" did not say which file was missing.
+        path = "app/Http/Controllers/Missing/LongNameMissingController.php"
+        self.assertIn("(%s (not in this checkout))" % path, self._line(path))
+        self.assertIn("(%s:12 (not in this checkout))" % path,
+                      self._line(path + ":12"))
+
+    def test_a_token_in_a_missing_path_is_still_masked(self):
+        token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb"
+        line = self._line("app/%s.php" % token)
+        self.assertNotIn(token, line)
+        self.assertIn("(app/\\*\\*\\*.php (not in this checkout))", line)
+
+    def test_a_long_run_outside_the_checkout_is_still_masked(self):
+        path = "vendor/abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd.php"
+        line = self._line(path)
+        self.assertNotIn("GhIjKl34", line)
+        self.assertIn("(\\*\\*\\*.php (not in this checkout))", line)
+
+    def test_another_user_s_folder_stays_hidden(self):
+        line = self._line(
+            "C:/Users/Jane Doe/work/app/Http/Controllers/LongNameHere.php")
+        self.assertNotIn("Jane", line)
+
+    def test_a_short_missing_path_gets_no_words(self):
+        self.assertIn("(lib/db.go)", self._line("lib/db.go"))
+
     def test_the_verifier_s_own_words_are_recognised(self):
         for text in ("I could not read the Go module cache",
                      "I couldn't open site-packages/requests/api.py",

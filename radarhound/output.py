@@ -11,6 +11,7 @@ grouped Critical/Major/Minor, then "Still open",
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -311,6 +312,24 @@ def _note_path(path):
     return text.replace("_", "\\_").replace("*", "\\*")
 
 
+def _unread_name(path):
+    """A path the verifier says it could not read, as a note names it. The
+    mask for tokens keeps a long path only when the file is there, and a
+    file the verifier could not read often is not (#482): a relative path
+    that starts in a folder that is here is masked part by part."""
+    name = _note_path(path)
+    text = str(path).strip()
+    if (r"\*\*\*" not in name
+            or os.path.isfile(re.sub(r"(:\d+(-\d+)?)+$", "", text))):
+        return name
+    parts = text.split("/")
+    # Never a drive or "..": mask_home sees only a whole path.
+    if (parts[0] not in ("", ".", "..") and ":" not in parts[0]
+            and ".." not in parts and os.path.isdir(parts[0])):
+        name = "/".join(_note_path(part) for part in parts)
+    return name + " (not in this checkout)"
+
+
 def _unread_paths(finding, most=3):
     """What the verifier says it could not read, masked for a posted
     comment (#251): up to ``most`` paths and "N more", or "" when it named
@@ -318,7 +337,7 @@ def _unread_paths(finding, most=3):
     paths = finding.get("unread") if isinstance(finding, dict) else None
     if not isinstance(paths, list):
         return ""
-    names = [_note_path(path) for path in paths if str(path or "").strip()]
+    names = [_unread_name(path) for path in paths if str(path or "").strip()]
     if not names:
         return ""
     text = ", ".join(names[:most])
