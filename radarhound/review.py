@@ -3395,6 +3395,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 kept, scope, diff_text_by_file,
                 base_lines=findings_mod.base_line_counter(
                     root, getattr(scope, "base_sha", None)))
+            kept, gone = findings_mod.settle_deleted_files(kept, scope, root)
+            refuted.extend(gone)
             try:
                 findings_mod.flag_bad_citations(kept, snap,
                                                 diff_text_by_file)
@@ -4546,6 +4548,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             kept, scope, diff_text_by_file,
             base_lines=findings_mod.base_line_counter(
                 root, getattr(scope, "base_sha", None)))
+        kept, gone = findings_mod.settle_deleted_files(kept, scope, root)
+        refuted.extend(gone)
         try:
             findings_mod.flag_bad_citations(kept, snap, diff_text_by_file)
         except Exception:
@@ -5375,6 +5379,8 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
             kept, scope, diff_text_by_file,
             base_lines=findings_mod.base_line_counter(
                 root, getattr(scope, "base_sha", None)))
+        kept, gone = findings_mod.settle_deleted_files(kept, scope, root)
+        refuted.extend(gone)
         try:
             findings_mod.flag_bad_citations(kept, snap, diff_text_by_file)
         except Exception:

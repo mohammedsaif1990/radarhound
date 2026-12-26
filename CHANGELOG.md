@@ -70,6 +70,7 @@ change behaviour.
 
 ### Fixed
 
+- A review no longer files old code against a file the reviewed change deletes: such a finding moves to a file at the head that holds the lines it cites, and with none it is listed as refuted (#474).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

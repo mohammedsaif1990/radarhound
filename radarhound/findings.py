@@ -529,6 +529,97 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     return corrected
 
 
+# Cited lines this short together take their neighbours to tell them apart.
+_TELLING_CHARS = 30
+
+
+def settle_deleted_files(findings, scope, repo):
+    """Old code in a file the change deletes is not in the reviewed tree
+    (#474). Such a ``pre-existing`` finding moves to a file at the head
+    that holds the lines it cites; with none it is refuted. A finding the
+    change introduced stays: there the deletion is the defect. Returns
+    ``(kept, refuted)``."""
+    gone = {}
+    for item in getattr(scope, "files", None) or []:
+        if str(getattr(item, "status", "") or "").upper().startswith("D"):
+            gone[_norm_path(item.path)] = str(item.path)
+    kept, refuted, moved = [], [], False
+    for finding in findings or []:
+        old = None
+        if (isinstance(finding, dict)
+                and finding.get("origin") == "pre-existing"):
+            old = gone.get(_norm_path(finding.get("file")))
+        if old is None:
+            kept.append(finding)
+            continue
+        place = _live_copy(finding, old, scope, repo)
+        if place is None:
+            refuted.append({"finding": finding, "reason":
+                            "this change deletes its file, and no other "
+                            "file at the head holds the code it cites"})
+            continue
+        finding["moved_from"] = "%s:%s" % (old, finding.get("line_start"))
+        finding["file"], finding["line_start"], finding["line_end"] = place
+        finding["body"] = ("%s\n\nFiled first against %s, which this change "
+                           "deletes; the same code is here."
+                           % (finding.get("body") or "", old)).strip()
+        kept.append(finding)
+        moved = True
+    if moved:
+        kept = dedupe(kept)[0]
+    return kept, refuted
+
+
+def _live_copy(finding, old, scope, repo):
+    """``(path, line_start, line_end)`` at the head of the lines ``finding``
+    cites in the deleted file ``old``, or None."""
+    from . import gitutil
+
+    def read(rev, path):
+        text = gitutil.run(["show", "%s:%s" % (rev, path)], cwd=repo)
+        return [line.strip() for line in text.split("\n")]
+
+    try:
+        start = int(finding.get("line_start") or 0)
+        end = max(start, int(finding.get("line_end") or start))
+        lines = read(scope.range_from, old)
+        if not 1 <= start <= len(lines):
+            return None
+        end = min(end, len(lines))
+        low, high = start - 1, end
+        while (sum(map(len, lines[low:high])) < _TELLING_CHARS
+               and (low > 0 or high < len(lines))):
+            low, high = max(low - 1, 0), min(high + 1, len(lines))
+        block = lines[low:high]
+        probe = max(block, key=len)
+        if not probe:
+            return None
+        found = gitutil.run(
+            ["grep", "-n", "-z", "-I", "-F", "-e", probe, scope.head_sha,
+             "--"], cwd=repo)
+        hits = []
+        for row in found.split("\n"):
+            parts = row.split("\0")
+            if len(parts) > 2:
+                hits.append((parts[0].split(":", 1)[1], int(parts[1])))
+        # A backup copy is named after its live file; then the same folder.
+        folder = old.rpartition("/")[0]
+        hits.sort(key=lambda hit: (not old.startswith(hit[0]),
+                                   hit[0].rpartition("/")[0] != folder, hit))
+        offset = block.index(probe)
+        texts = {}
+        for path, number in hits:
+            if path not in texts:
+                texts[path] = read(scope.head_sha, path)
+            first = number - 1 - offset
+            if first >= 0 and texts[path][first:first + len(block)] == block:
+                top = first + start - low
+                return path, top, top + end - start
+    except (TypeError, ValueError, gitutil.GitError):
+        return None
+    return None
+
+
 def mark_changed_lines(findings, scope, diff_text_by_file):
     """Set ``in_diff`` on every finding that cites a line (#360): True when
     the change added one of the cited lines, False when it added none. No
