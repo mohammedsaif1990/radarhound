@@ -70,6 +70,7 @@ change behaviour.
 
 ### Fixed
 
+- A local review no longer ends with git's error alone when git finds no merge base of the base and the head: it names both, and says how to deepen a shallow clone or that the two may share no history (#473).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

@@ -361,7 +361,22 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
                 "%s is not a branch, tag or commit in this clone; "
                 "branches: %s; %s" % (what, config_mod.branch_list(repo), fix),
                 stderr=exc.stderr, returncode=exc.returncode) from exc
-        raise
+        if exc.returncode != 1:
+            raise
+        # git exits 1, with no text, when the two share no commit (#473).
+        complete = gitutil.run(["rev-parse", "--is-shallow-repository"],
+                               cwd=repo).strip() == "false"
+        hint = ("this clone is not shallow, so the two may share no history: "
+                "check that the base is the branch the head was cut from"
+                if complete else
+                "a shallow clone may not reach it: run git fetch --unshallow, "
+                "then the review again")
+        what = ("target_branch %r" % base if from_config
+                else "--base %r" % base)
+        raise gitutil.GitError(
+            "git found no merge base of %s and the head %s (%s); %s"
+            % (what, head_ref, head_sha[:7], hint),
+            stderr=exc.stderr, returncode=exc.returncode) from exc
 
     stored = state or {}
     if key is None:
