@@ -13,6 +13,8 @@ then a line with the engine calls made and the path of ``lessons.md``.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import json
 import shutil
 import sys
@@ -490,18 +492,33 @@ def _distill_error(result, done=True):
     return None if done else "the answer had no done line"
 
 
-def run_distillation(root, cfg=None, engine=None, memory_dir=None):
+def run_distillation(root, cfg=None, engine=None, memory_dir=None,
+                     skip_if_busy=False):
     """Distill all undistilled feedback items; returns a summary dict.
-    Listed by ``rh running`` while it runs (#191 review)."""
+    Listed by ``rh running`` while it runs (#191 review).
+
+    One distillation runs at a time, because two would learn the same items
+    twice (#452). A second one waits for the first. With ``skip_if_busy`` it
+    returns False at once and leaves the items to a later run."""
+    from . import lessons as lessons_mod
     from . import running as running_mod
 
-    running_path = running_mod.register(root, "distilling lessons",
-                                        limit_s=3600.0)
-    try:
-        return _run_distillation(root, cfg=cfg, engine=engine,
-                                 memory_dir=memory_dir)
-    finally:
-        running_mod.unregister(running_path)
+    turn = lessons_mod._memory_base(root, memory_dir) / "distill.lock"
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(fsutil.file_lock(
+                turn, 0 if skip_if_busy else fsutil.PAID_WAIT_S))
+        except fsutil.LockTimeout:
+            if not skip_if_busy:
+                raise
+            return False
+        running_path = running_mod.register(root, "distilling lessons",
+                                            limit_s=3600.0)
+        try:
+            return _run_distillation(root, cfg=cfg, engine=engine,
+                                     memory_dir=memory_dir)
+        finally:
+            running_mod.unregister(running_path)
 
 
 def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
@@ -524,7 +541,7 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
     items = feedback_mod.load_feedback(root, memory_dir)
     pending = [item for item in items if not item.get("distilled", False)]
     lessons = lessons_mod.load_lessons(root, memory_dir)
-    start_counts = lessons_mod.counters(lessons)
+    as_read = copy.deepcopy(lessons)
     total_added = total_strengthened = total_edited = total_skipped = 0
     total_dropped = 0
     dropped_by_reason = {}
@@ -613,8 +630,8 @@ def _run_distillation(root, cfg=None, engine=None, memory_dir=None):
             shutil.rmtree(workdir, ignore_errors=True)
     # A long wait: the engine calls are paid, and giving up loses them.
     with feedback_mod.store_lock(root, memory_dir, fsutil.PAID_WAIT_S):
-        lessons_mod.merge_counters(
-            lessons, start_counts,
+        lessons = lessons_mod.merge_run(
+            lessons, as_read,
             lessons_mod.load_lessons(root, memory_dir))
         lessons_mod.check_retirement(lessons)
         # An item counts as distilled only when its lessons are saved.

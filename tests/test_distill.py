@@ -174,6 +174,34 @@ class DistillTest(unittest.TestCase):
         for item in feedback_mod.load_feedback(self.repo):
             self.assertTrue(item["distilled"])
 
+    def test_a_lesson_changed_while_it_runs_stays_changed(self):
+        # #452: the save at the end wrote the list read at the start.
+        feedback_mod.save_feedback(
+            self.repo, [_item("accepted", "app/sync/a.py", 0)])
+        lessons_mod.save_lessons(self.repo, [_base_lesson()])
+        answer = "\n".join([
+            json.dumps({"op": "add", "kind": "check",
+                        "scope": ["**/sync/**"], "text": "Flush sync writes.",
+                        "items": [0]}), json.dumps({"done": True})])
+
+        def meanwhile(*_args):
+            lessons = lessons_mod.load_lessons(self.repo)
+            lessons[0]["retired"] = "by hand"
+            lessons.append(_base_lesson("L2", text="Added by hand."))
+            lessons_mod.save_lessons(self.repo, lessons)
+            return answer
+
+        with redirect_stderr(io.StringIO()):
+            distill_mod.run_distillation(
+                self.repo, default_config(),
+                engine=FakeEngine(responses=meanwhile))
+        loaded = lessons_mod.load_lessons(self.repo)
+        self.assertEqual(
+            [(item["id"], item["text"], item["retired"]) for item in loaded],
+            [("L1", "Watch it.", "by hand"),
+             ("L2", "Added by hand.", False),
+             ("L3", "Flush sync writes.", False)])
+
     def test_items_wait_until_their_lessons_are_saved(self):
         lesson = _base_lesson()
         items = [_item("accepted", "app/sync/a.py", 0)]

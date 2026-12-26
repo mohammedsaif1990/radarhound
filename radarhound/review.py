@@ -588,12 +588,29 @@ def append_pre_existing_md(root, review_id, range_str, findings, snapshot):
     return len(blocks)
 
 
-def _branch_reviews(reviews_dir, state_key):
+def _range_commits(root, scope):
+    """The commits of the reviewed range; none when git cannot say."""
+    from . import gitutil
+
+    try:
+        return set(gitutil.run(
+            ["rev-list", "%s..%s" % (scope.base_sha, scope.head_sha)],
+            cwd=root).split())
+    except gitutil.GitError:
+        return set()
+
+
+def _branch_reviews(reviews_dir, state_key, root=None, scope=None):
     """``{review id: the stored review}`` for every review of
     ``state_key`` (the branch), oldest first; the ids alone name its
     earlier reviews. An id starts with its second; after that comes a
     commit, which says nothing about the order, so the file's time does. A
-    file that vanishes in the meantime is left out."""
+    file that vanishes in the meantime is left out.
+
+    A head given as a commit that no one branch points at leaves that
+    commit id as the key, and the next commit has another one (#465).
+    With ``root`` and ``scope``, such a review, this one or a stored one,
+    also counts when its head is a commit of the reviewed range."""
     def age(path):
         try:
             return path.name[:15], path.stat().st_mtime_ns
@@ -605,13 +622,19 @@ def _branch_reviews(reviews_dir, state_key):
         paths = sorted(Path(reviews_dir).glob("*.json"), key=age)
     except OSError:
         return out
+    commits = _range_commits(root, scope) if scope is not None else set()
+    unnamed = scope is not None and state_key == scope.head_sha
     for path in paths:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if (isinstance(data, dict) and data.get("branch") == state_key
-                and data.get("id")):
+        if not isinstance(data, dict) or not data.get("id"):
+            continue
+        head = data.get("head_sha")
+        if data.get("branch") == state_key or (
+                isinstance(head, str) and head in commits
+                and (unnamed or data.get("branch") == head)):
             out[str(data["id"])] = data
     return out
 
@@ -3392,7 +3415,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 snapshot_dir=snap)
             kept_new, _dropped = resume_mod.filter_new_findings(
                 new_probe_findings, exclusion, snapshot_dir=snap)
-            _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+            _earlier_reviews = _branch_reviews(
+                reviews_dir, state_key, root, scope)
             _branch_review_ids = set(_earlier_reviews)
             try:
                 findings_mod.attach_ruled_out(kept_new, _earlier_reviews)
@@ -4548,7 +4572,8 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 "cited lines were not mapped from the diff to the file "
                 "(%s)" % type(exc).__name__)
         deduped_findings, deduped_count = findings_mod.dedupe(hunt_findings)
-        _earlier_reviews = _branch_reviews(reviews_dir, state_key)
+        _earlier_reviews = _branch_reviews(
+            reviews_dir, state_key, root, scope)
         _branch_review_ids = set(_earlier_reviews)
         try:
             findings_mod.attach_ruled_out(deduped_findings, _earlier_reviews)
@@ -4591,6 +4616,14 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         except Exception as exc:
             print("radarhound: structure pins failed: %s" % exc,
                   file=sys.stderr)
+        try:
+            from . import workers as workers_mod
+            kept.extend(workers_mod.entry_export_findings(root, scope))
+        except Exception as exc:
+            print("radarhound: worker entry check failed: %s" % exc,
+                  file=sys.stderr)
+            _engine_notes.append(
+                "worker entry check failed (%s)" % type(exc).__name__)
         findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
         _pre_range = "%s..%s" % (scope.range_from, scope.head_sha)
         if not _pre_existing_on:

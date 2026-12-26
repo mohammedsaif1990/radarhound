@@ -130,7 +130,7 @@ def get_lesson(lessons, lesson_id):
     return None
 
 
-COUNTERS = ("hits", "accepted", "declined")
+COUNTERS = ("hits", "accepted", "declined", "miss_catches")
 
 
 def _count(lesson, name):
@@ -140,31 +140,42 @@ def _count(lesson, name):
         return 0
 
 
-def counters(lessons):
-    """``{id: {counter: n}}``: the counts a long run started from."""
-    return {lesson.get("id"): {name: _count(lesson, name)
-                               for name in COUNTERS}
-            for lesson in lessons or [] if lesson.get("id")}
+def merge_run(lessons, start, disk):
+    """The lessons to save after a long run (#452).
 
-
-def merge_counters(lessons, start, disk):
-    """Add to ``lessons`` the counts others recorded since ``start`` (#74).
-
-    A distillation holds the lessons for minutes while ``rh feedback``,
-    ``rh learn`` or a review bump counters on disk; saving its own list
-    would undo those. For each lesson known at the start and on disk, the
-    change on disk since the start is added."""
-    on_disk = {lesson.get("id"): lesson for lesson in disk or []
-               if lesson.get("id")}
+    ``start`` has the lessons as the run read them, ``lessons`` what the run
+    made of them and ``disk`` what is there now. A distillation holds the
+    lessons for minutes while commands add, retire, edit and count them
+    (#74), so what is on disk stands and only what the run changed is added
+    to it: its new lessons, under a free id, its counts, its sources, and
+    each other field nobody else changed."""
+    before = {lesson.get("id"): lesson for lesson in start or []}
+    merged = [dict(lesson) for lesson in disk or []]
+    on_disk = {lesson.get("id"): lesson for lesson in merged}
     for lesson in lessons or []:
         lid = lesson.get("id")
-        if lid not in start or lid not in on_disk:
+        old = before.get(lid)
+        if old is None:
+            if lid in on_disk:
+                lesson = dict(lesson, id=next_id(merged))
+            merged.append(lesson)
+            on_disk[lesson.get("id")] = lesson
             continue
-        for name in COUNTERS:
-            delta = _count(on_disk[lid], name) - start[lid].get(name, 0)
-            if delta:
-                lesson[name] = _count(lesson, name) + delta
-    return lessons
+        now = on_disk.get(lid)
+        if now is None:
+            continue  # removed meanwhile
+        for name, value in lesson.items():
+            if value == old.get(name):
+                continue
+            if name in COUNTERS:
+                now[name] = (_count(now, name) + _count(lesson, name)
+                             - _count(old, name))
+            elif name == "source":
+                had = list(now.get(name) or [])
+                now[name] = had + [item for item in value if item not in had]
+            elif now.get(name) == old.get(name):
+                now[name] = value
+    return merged
 
 
 def is_active(lesson):

@@ -323,6 +323,51 @@ class WriterTest(StoreCase):
         self.assertEqual((lesson["accepted"], lesson["hits"]), (3, 1))
         self.assertTrue(lesson["last_used"])
 
+    def test_one_distillation_runs_at_a_time(self):
+        # #452: two at once learned the same items twice.
+        _write_passing_canary(self.root, "fake")
+        feedback_mod.save_feedback(self.root, [
+            {"ts": "2026-01-01T00:00:00+00:00", "kind": "accepted",
+             "fp": None, "file": "a.py", "title": "T", "body": "B",
+             "severity": "Major", "reason": "", "source": "manual",
+             "lessons": [], "distilled": False}])
+        answer = json.dumps({"op": "skip", "items": [0]}) + "\n" + json.dumps(
+            {"done": True})
+        calls = []
+
+        def answering(*_args):
+            calls.append(1)
+            return answer
+
+        engine = FakeEngine(responses=answering)
+        cfg = default_config()
+        cfg.distill_every = 1
+        turn = self.root / ".radarhound" / "memory" / "distill.lock"
+        waits = []
+        real_lock = fsutil.file_lock
+
+        def timed(path, wait_s=None):
+            if str(path).endswith("distill.lock"):
+                waits.append(wait_s)
+            return real_lock(path, wait_s)
+
+        with _held(turn), mock.patch.object(fsutil, "file_lock", timed), \
+                redirect_stderr(io.StringIO()), \
+                redirect_stdout(io.StringIO()):
+            # An automatic run leaves the items to a later one.
+            self.assertIs(distill_mod.run_distillation(
+                self.root, cfg, engine=engine, skip_if_busy=True), False)
+            self.assertIs(feedback_mod.maybe_distill(self.root, cfg), False)
+            # `rh learn` waits for its turn.
+            with self.assertRaises(fsutil.LockTimeout):
+                distill_mod.run_distillation(self.root, cfg, engine=engine)
+        self.assertEqual(calls, [])
+        self.assertEqual(waits, [0, 0, 0.2])
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            summary = distill_mod.run_distillation(
+                self.root, cfg, engine=engine, skip_if_busy=True)
+        self.assertEqual((summary["distilled"], len(calls)), (1, 1))
+
     def test_distilled_lessons_are_saved_under_the_lock(self):
         _write_passing_canary(self.root, "fake")
         feedback_mod.save_feedback(self.root, [
