@@ -24,6 +24,7 @@ TOTAL = ("def total(rows):\n"
          "    return result\n")
 TINY = "def f():\n    return 1\n"
 CFG = "DEBUG = True\nPORT = 80\n"
+RUN = "def run():\n    x = %d\n    return go(x)\n"
 ONLY_HERE = ("def only_here(values):\n"
              "    return values[len(values)]\n")
 
@@ -56,7 +57,9 @@ class DeletedFileFindingsTest(unittest.TestCase):
                  "zz.py": LOAD, "tiny.py": TINY, "unrelated.py": TINY,
                  "cfg.py": CFG, "cfg.py.bak-1": CFG,
                  "legacy/util.py": LOAD, "util.py": "y = 1\n",
-                 "lone.py": "y = 9\n"}
+                 "lone.py": "y = 9\n",
+                 "svc.py": RUN % 2, "svc.py.bak-1": RUN % 1,
+                 "conf": "MODE = 1\n", "conf.py": "MODE = 1\n"}
         for name, text in files.items():
             (self.repo / name).parent.mkdir(exist_ok=True)
             (self.repo / name).write_text(text, encoding="utf-8")
@@ -65,7 +68,7 @@ class DeletedFileFindingsTest(unittest.TestCase):
         _git(self.repo, "checkout", "-b", "feat")
         _git(self.repo, "rm", "-q", "app.py.bak-1", "mod.py.bak-1",
              "old.py", "tiny.py", "cfg.py.bak-1", "legacy/util.py",
-             "lone.py")
+             "lone.py", "svc.py.bak-1", "conf.py")
         (self.repo / "other.py").write_text("x = 2\n", encoding="utf-8")
         _git(self.repo, "commit", "-am", "drop the old files")
         self.scope = scope_mod.resolve(self.repo, "main", "feat", False, {})
@@ -127,7 +130,7 @@ class DeletedFileFindingsTest(unittest.TestCase):
         _kept, refuted = self._settle(_finding("old.py", 0))
         self.assertIn("cites no line", refuted[0]["reason"])
 
-    def test_a_failed_search_says_so(self):
+    def test_a_failed_search_keeps_the_finding(self):
         real = gitutil.run
 
         def run(args, **kwargs):
@@ -136,9 +139,9 @@ class DeletedFileFindingsTest(unittest.TestCase):
             return real(args, **kwargs)
 
         with mock.patch.object(gitutil, "run", run):
-            _kept, refuted = self._settle(_finding("app.py.bak-1", 2))
-        self.assertIn("looking for a live copy failed: boom",
-                      refuted[0]["reason"])
+            kept, refuted = self._settle(_finding("app.py.bak-1", 2))
+        self.assertEqual(refuted, [])
+        self.assertEqual(kept[0]["file"], "app.py.bak-1")
 
     def test_an_odd_file_name_does_not_stop_the_review(self):
         real = gitutil.run
@@ -210,6 +213,73 @@ class DeletedFileFindingsTest(unittest.TestCase):
             kept, _refuted = self._settle(finding)
         self.assertEqual(kept[0]["evidence"], ["app.py:4", "util.py:1"])
 
+    def test_a_search_the_system_refuses_keeps_the_finding(self):
+        real = gitutil.run
+
+        def run(args, **kwargs):
+            if args[0] == "grep":
+                raise OSError(7, "Argument list too long")
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", run):
+            kept, refuted = self._settle(_finding("app.py.bak-1", 2))
+        self.assertEqual(refuted, [])
+        self.assertEqual(kept[0]["file"], "app.py.bak-1")
+
+    def test_an_edited_neighbour_does_not_hide_the_line(self):
+        kept, refuted = self._settle(_finding("svc.py.bak-1", 3))
+        self.assertEqual(refuted, [])
+        self.assertEqual((kept[0]["file"], kept[0]["line_start"]),
+                         ("svc.py", 3))
+
+    def test_a_path_prefix_is_no_backup(self):
+        kept, refuted = self._settle(_finding("conf.py", 1))
+        self.assertEqual(kept, [])
+        self.assertIn("too short to tell a copy by", refuted[0]["reason"])
+
+    def test_evidence_with_backslashes_moves_too(self):
+        finding = _finding("legacy/util.py", 2)
+        finding["evidence"] = ["legacy\\util.py:2", "util.py:1"]
+        kept, _refuted = self._settle(finding)
+        self.assertEqual(kept[0]["evidence"], ["app.py:4", "util.py:1"])
+
+    def test_a_search_cut_short_keeps_the_finding(self):
+        with mock.patch.object(findings_mod, "_COPY_FILES", 0, create=True):
+            kept, refuted = self._settle(_finding("app.py.bak-1", 2))
+        self.assertEqual(refuted, [])
+        self.assertEqual(kept[0]["file"], "app.py.bak-1")
+
+    def test_a_drop_for_a_deleted_file_is_not_the_verifiers(self):
+        from radarhound import compare as compare_mod
+
+        _kept, refuted = self._settle(_finding("old.py", 2))
+        self.assertEqual(refuted[0]["deleted_file"], "old.py")
+        self.assertEqual(
+            compare_mod.stored_findings({"refuted": refuted}), [])
+
+    def test_a_dated_copy_is_still_a_backup(self):
+        for name in ("a.py.bak", "a.py-old", "a.py~", "a.py.20240101",
+                     "a.py.2024-01-01", "a.py_backup_240101"):
+            match = findings_mod._BACKUP_NAME.match(name)
+            self.assertEqual(match and match.group(1), "a.py", name)
+        for name in ("a.py", "conf.py", "a_old.py"):
+            self.assertIsNone(findings_mod._BACKUP_NAME.match(name), name)
+
+    def test_a_drop_for_a_deleted_file_rules_nothing_out(self):
+        _kept, refuted = self._settle(_finding("old.py", 2))
+        later = _finding("old.py", 2)
+        findings_mod.attach_ruled_out([later], {"r1": {"refuted": refuted}})
+        self.assertNotIn("ruled_out", later)
+
+    def test_a_question_says_its_finding_went_with_the_file(self):
+        from radarhound import output as output_mod
+
+        finding = dict(_finding("old.py", 2), question=1)
+        _kept, refuted = self._settle(finding)
+        self.assertEqual(
+            output_mod._question_outcome({}, 1, {"refuted": refuted}),
+            "dropped with its deleted file: Handle left open")
+
     def test_a_review_files_nothing_against_a_deleted_file(self):
         from radarhound import canary as canary_mod
         from radarhound.cli import main as rh_main
@@ -250,6 +320,11 @@ class DeletedFileFindingsTest(unittest.TestCase):
         self.assertEqual([f["file"] for f in info["findings"]], [])
         self.assertIn("this change deletes its file",
                       info["refuted"][-1]["reason"])
+        report = next((self.repo / ".radarhound" / "reviews").glob(
+            "*.md")).read_text(encoding="utf-8")
+        self.assertIn("## Dropped with a deleted file\n\n- Index past the end",
+                      report)
+        self.assertIn("## Refuted by the verifier\n\n(none)\n", report)
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ def stored_findings(review):
               if not (item.get("structure_pin") or item.get("no_model"))]
     judged += [(item.get("finding"), "REFUTED", item.get("reason"))
                for item in _items(review, "refuted")
-               if not item.get("decided")]
+               if not (item.get("decided") or item.get("deleted_file"))]
     out = []
     for item, verdict, reason in judged:
         if not isinstance(item, dict) or verdict not in VERDICTS:

@@ -584,6 +584,13 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
 _TELLING_CHARS = 30
 _NO_COPY = "no other file at the head holds the code it cites"
 
+# A backup name: the live file's path, then a mark or a date.
+_BACKUP_NAME = re.compile(
+    r"^(.+?)(?:[._ -](?:bak|bkp|bk|orig|old|save|sav|backup|copy|prev|tmp)[._ 0-9-]*"
+    r"|[._-](?:[0-9]{6,}|[0-9]{4}-[0-9]{2}-[0-9]{2})[0-9._-]*|~)$", re.I)
+# The most files read in the search for one finding's live copy.
+_COPY_FILES = 50
+
 
 def settle_deleted_files(findings, scope, repo):
     """Old code in a file the change deletes is not in the reviewed tree
@@ -604,9 +611,17 @@ def settle_deleted_files(findings, scope, repo):
         if old is None:
             kept.append(finding)
             continue
-        place, others, why = _live_copy(finding, old, scope, repo)
+        try:
+            place, others, why = _live_copy(finding, old, scope, repo)
+        except Exception:
+            # Not looked for is not "no copy": it stays as filed.
+            place, why = None, None
+        if place is None and why is None:
+            kept.append(finding)
+            continue
         if place is None:
-            refuted.append({"finding": finding, "reason":
+            refuted.append({"finding": finding, "deleted_file": old,
+                            "reason":
                             "this change deletes its file, and %s" % why})
             continue
         finding["moved_from"] = "%s:%s" % (old, finding.get("line_start"))
@@ -648,7 +663,8 @@ def _move_evidence(finding, old, scope, repo):
             named.append(base)
     names = re.compile(r"(?<![\w./\\-])(?:%s)(?![\w-]|\.\w)"
                        % "|".join(map(re.escape, named)))
-    rest = [entry for entry in evidence if not names.search(str(entry))]
+    rest = [entry for entry in evidence
+            if not names.search(str(entry).replace("\\", "/"))]
     if len(rest) != len(evidence):
         rest.insert(0, "%s:%d" % (finding["file"], finding["line_start"]))
     finding["evidence"] = rest
@@ -658,7 +674,8 @@ def _live_copy(finding, old, scope, repo):
     """``(place, others, why)`` for the lines ``finding`` cites in the
     deleted file ``old``: ``place`` is ``(path, line_start, line_end)`` in
     the best file at the head that holds them and ``others`` counts the
-    other places; with no place, ``why`` says what stopped it."""
+    other places; with no place, ``why`` says why there is none, or is
+    None when the search was cut short. A search that fails raises."""
     from . import gitutil
 
     def read(rev, path):
@@ -668,54 +685,68 @@ def _live_copy(finding, old, scope, repo):
             text = text[:-1]
         return [line.strip() for line in text.split("\n")]
 
+    start = int(finding.get("line_start") or 0)
+    end = max(start, int(finding.get("line_end") or start))
+    lines = read(scope.start_of(old), old)
+    if not 1 <= start <= len(lines):
+        return None, 0, "it cites no line of that file to look for"
+    end = min(end, len(lines))
+    low, high = start - 1, end
+    while (sum(map(len, lines[low:high])) < _TELLING_CHARS
+           and (low > 0 or high < len(lines))):
+        low, high = max(low - 1, 0), min(high + 1, len(lines))
+    block = lines[low:high]
+    probe = max(block, key=len)
+    if not probe:
+        return None, 0, _NO_COPY
+
     try:
-        start = int(finding.get("line_start") or 0)
-        end = max(start, int(finding.get("line_end") or start))
-        lines = read(scope.start_of(old), old)
-        if not 1 <= start <= len(lines):
-            return None, 0, "it cites no line of that file to look for"
-        end = min(end, len(lines))
-        low, high = start - 1, end
-        while (sum(map(len, lines[low:high])) < _TELLING_CHARS
-               and (low > 0 or high < len(lines))):
-            low, high = max(low - 1, 0), min(high + 1, len(lines))
-        block = lines[low:high]
-        probe = max(block, key=len)
-        if not probe:
-            return None, 0, _NO_COPY
-        try:
-            found = gitutil.run(
-                ["grep", "-n", "-z", "-I", "-F", "-e", probe, scope.head_sha,
-                 "--"], cwd=repo)
-        except gitutil.GitError as exc:
-            if exc.returncode != 1:  # 1: no match
-                raise
-            found = ""
-        # A file name may hold a newline, so a row is not one line.
-        hits = [(path, int(number)) for path, number in re.findall(
-            re.escape(scope.head_sha) + r":([^\0]+)\0(\d+)\0", found)]
-        # A backup copy is named after its live file; then the same folder.
-        folder = old.rpartition("/")[0]
-        hits.sort(key=lambda hit: (not old.startswith(hit[0]),
-                                   hit[0].rpartition("/")[0] != folder, hit))
-        offset = block.index(probe)
-        texts, places = {}, []
-        for path, number in hits:
-            if path not in texts:
-                texts[path] = read(scope.head_sha, path)
-            first = number - 1 - offset
-            if first >= 0 and texts[path][first:first + len(block)] == block:
-                top = first + start - low
-                places.append((path, top, top + end - start))
-    except (TypeError, ValueError, gitutil.GitError) as exc:
-        return None, 0, "looking for a live copy failed: %s" % exc
+        found = gitutil.run(
+            ["grep", "-n", "-z", "-I", "-F", "-e", probe, scope.head_sha,
+             "--"], cwd=repo)
+    except gitutil.GitError as exc:
+        if exc.returncode != 1:  # 1: no match
+            raise
+        found = ""
+    # A file name may hold a newline, so a row is not one line.
+    hits = [(path, int(number)) for path, number in re.findall(
+        re.escape(scope.head_sha) + r":([^\0]+)\0(\d+)\0", found)]
+    # A backup copy is named after its live file; then the same folder.
+    named = _BACKUP_NAME.match(old)
+    original = named.group(1) if named else None
+    folder = old.rpartition("/")[0]
+    hits.sort(key=lambda hit: (hit[0] != original,
+                               hit[0].rpartition("/")[0] != folder, hit))
+    offset = block.index(probe)
+    texts, places, cut = {}, [], False
+    for path, number in hits:
+        if path not in texts:
+            if len(texts) >= _COPY_FILES:
+                cut = True
+                continue
+            texts[path] = read(scope.head_sha, path)
+        first = number - 1 - offset
+        if first >= 0 and texts[path][first:first + len(block)] == block:
+            top = first + start - low
+            places.append((path, top, top + end - start))
     why = _NO_COPY
     if places and sum(map(len, block)) < _TELLING_CHARS:
         # Too little to tell a copy by: only a backup's own file counts.
-        places = [place for place in places if old.startswith(place[0])]
+        places = [place for place in places if place[0] == original]
         why = "the code it cites is too short to tell a copy by"
+    cited = lines[start - 1:end]
+    if not places and original and any(cited) and len(cited) < len(block):
+        # A neighbour may have changed: the cited lines, once, in its own file.
+        try:
+            live = read(scope.head_sha, original)
+        except gitutil.GitError:
+            live = []
+        at = [first for first in range(len(live) - len(cited) + 1)
+              if live[first:first + len(cited)] == cited]
+        if len(at) == 1:
+            places = [(original, at[0] + 1, at[0] + len(cited))]
     if not places:
-        return None, 0, why
+        return None, 0, None if cut else why
     return places[0], len(set(places)) - 1, None
 
 
@@ -2354,8 +2385,8 @@ def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
             old = entry.get("finding") if isinstance(entry, dict) else None
             if not isinstance(old, dict) or not entry.get("reason"):
                 continue
-            if entry.get("decided"):
-                continue  # a statement of that run settled it, not the code
+            if entry.get("decided") or entry.get("deleted_file"):
+                continue  # not settled by reading the code
             claims[_claim_key(old)] = {
                 "file": _norm_path(old.get("file")),
                 "line_start": _int_line(old),
