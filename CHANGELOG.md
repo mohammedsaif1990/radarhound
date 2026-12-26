@@ -71,6 +71,7 @@ change behaviour.
 
 ### Fixed
 
+- A review no longer files old code against a file the reviewed change deletes: such a finding moves to a file at the head that holds the lines it cites, and with none it is listed as refuted (#474).
 - Two `rh learn` runs of one merge or pull request no longer record a note twice: the second waits for the first, and a record is marked as learned under the lock it was written under (#459).
 - `rh learn` no longer turns a decline into an accept when GitLab notes that the line has changed since, and a bot's accept holds both stores from its check to its write, so a review cannot mark the finding fixed in between (#456).
 - Three writes the store locks did not cover are safe now: a distillation

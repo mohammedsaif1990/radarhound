@@ -580,6 +580,145 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     return corrected
 
 
+# Cited lines this short together take their neighbours to tell them apart.
+_TELLING_CHARS = 30
+_NO_COPY = "no other file at the head holds the code it cites"
+
+
+def settle_deleted_files(findings, scope, repo):
+    """Old code in a file the change deletes is not in the reviewed tree
+    (#474). Such a ``pre-existing`` finding moves to a file at the head
+    that holds the lines it cites; with none it is refuted. A finding the
+    change introduced stays: there the deletion is the defect. Returns
+    ``(kept, refuted, merged)``."""
+    gone = {}
+    for item in getattr(scope, "files", None) or []:
+        if str(getattr(item, "status", "") or "").upper().startswith("D"):
+            gone[_norm_path(item.path)] = str(item.path)
+    kept, refuted, moved, merged = [], [], False, 0
+    for finding in findings or []:
+        old = None
+        if (isinstance(finding, dict)
+                and finding.get("origin") == "pre-existing"):
+            old = gone.get(_norm_path(finding.get("file")))
+        if old is None:
+            kept.append(finding)
+            continue
+        place, others, why = _live_copy(finding, old, scope, repo)
+        if place is None:
+            refuted.append({"finding": finding, "reason":
+                            "this change deletes its file, and %s" % why})
+            continue
+        finding["moved_from"] = "%s:%s" % (old, finding.get("line_start"))
+        finding["file"], finding["line_start"], finding["line_end"] = place
+        _move_evidence(finding, old, scope, repo)
+        note = ("Filed first against %s, which this change deletes; the "
+                "same code is here." % old)
+        if others:
+            note += " Other places that hold it: %d." % others
+        finding["body"] = ("%s\n\n%s"
+                           % (finding.get("body") or "", note)).strip()
+        kept.append(finding)
+        moved = True
+    if moved:
+        # Moved ones go last, so none absorbs a finding already filed there.
+        kept, merged = dedupe(sorted(kept, key=lambda f: "moved_from" in f))
+    return kept, refuted, merged
+
+
+def _move_evidence(finding, old, scope, repo):
+    """Evidence that names the deleted file ``old`` would be read against
+    the live one: the finding's new place stands for those entries. Its
+    bare name counts only when no file at the head has that name."""
+    from . import gitutil
+
+    evidence = finding.get("evidence")
+    if not isinstance(evidence, list):
+        return
+    named = [old]
+    base = old.rpartition("/")[2]
+    if base != old:
+        try:
+            listed = gitutil.run(
+                ["ls-tree", "-r", "-z", "--name-only", scope.head_sha],
+                cwd=repo)
+        except gitutil.GitError:
+            listed = base  # not known to be free, so it stays
+        if base not in {path.rpartition("/")[2] for path in listed.split("\0")}:
+            named.append(base)
+    names = re.compile(r"(?<![\w./\\-])(?:%s)(?![\w-]|\.\w)"
+                       % "|".join(map(re.escape, named)))
+    rest = [entry for entry in evidence if not names.search(str(entry))]
+    if len(rest) != len(evidence):
+        rest.insert(0, "%s:%d" % (finding["file"], finding["line_start"]))
+    finding["evidence"] = rest
+
+
+def _live_copy(finding, old, scope, repo):
+    """``(place, others, why)`` for the lines ``finding`` cites in the
+    deleted file ``old``: ``place`` is ``(path, line_start, line_end)`` in
+    the best file at the head that holds them and ``others`` counts the
+    other places; with no place, ``why`` says what stopped it."""
+    from . import gitutil
+
+    def read(rev, path):
+        text = gitutil.run(["show", "%s:%s" % (rev, path)], cwd=repo)
+        # The final newline is no line that a copy would have to match.
+        if text.endswith("\n"):
+            text = text[:-1]
+        return [line.strip() for line in text.split("\n")]
+
+    try:
+        start = int(finding.get("line_start") or 0)
+        end = max(start, int(finding.get("line_end") or start))
+        lines = read(scope.start_of(old), old)
+        if not 1 <= start <= len(lines):
+            return None, 0, "it cites no line of that file to look for"
+        end = min(end, len(lines))
+        low, high = start - 1, end
+        while (sum(map(len, lines[low:high])) < _TELLING_CHARS
+               and (low > 0 or high < len(lines))):
+            low, high = max(low - 1, 0), min(high + 1, len(lines))
+        block = lines[low:high]
+        probe = max(block, key=len)
+        if not probe:
+            return None, 0, _NO_COPY
+        try:
+            found = gitutil.run(
+                ["grep", "-n", "-z", "-I", "-F", "-e", probe, scope.head_sha,
+                 "--"], cwd=repo)
+        except gitutil.GitError as exc:
+            if exc.returncode != 1:  # 1: no match
+                raise
+            found = ""
+        # A file name may hold a newline, so a row is not one line.
+        hits = [(path, int(number)) for path, number in re.findall(
+            re.escape(scope.head_sha) + r":([^\0]+)\0(\d+)\0", found)]
+        # A backup copy is named after its live file; then the same folder.
+        folder = old.rpartition("/")[0]
+        hits.sort(key=lambda hit: (not old.startswith(hit[0]),
+                                   hit[0].rpartition("/")[0] != folder, hit))
+        offset = block.index(probe)
+        texts, places = {}, []
+        for path, number in hits:
+            if path not in texts:
+                texts[path] = read(scope.head_sha, path)
+            first = number - 1 - offset
+            if first >= 0 and texts[path][first:first + len(block)] == block:
+                top = first + start - low
+                places.append((path, top, top + end - start))
+    except (TypeError, ValueError, gitutil.GitError) as exc:
+        return None, 0, "looking for a live copy failed: %s" % exc
+    why = _NO_COPY
+    if places and sum(map(len, block)) < _TELLING_CHARS:
+        # Too little to tell a copy by: only a backup's own file counts.
+        places = [place for place in places if old.startswith(place[0])]
+        why = "the code it cites is too short to tell a copy by"
+    if not places:
+        return None, 0, why
+    return places[0], len(set(places)) - 1, None
+
+
 def mark_changed_lines(findings, scope, diff_text_by_file):
     """Set ``in_diff`` on every finding that cites a line (#360): True when
     the change added one of the cited lines, False when it added none. No
