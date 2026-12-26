@@ -6,6 +6,8 @@ change behaviour.
 
 ## [Unreleased]
 
+## [0.1.22] - 2026-12-26
+
 ### Security
 
 - The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The classifier call of `router = "b"` runs in an empty folder and no longer in your checkout. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
@@ -1111,6 +1113,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.22]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.18...v0.1.19
