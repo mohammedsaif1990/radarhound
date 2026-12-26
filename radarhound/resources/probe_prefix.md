@@ -6,6 +6,8 @@ from the diff alone. Then decide: does the defect really happen, for a user or f
 If yes, report it as one finding (two only if you found a second defect in the same code while
 checking). Its evidence must include at least one file:line outside the diff that you opened.
 Two findings are two lines: the text of one never describes the other.
+The reader of a finding never sees the claim: its "title" and "body" state the defect you found, from the
+first sentence, and say nothing about the claim or which part of it is wrong.
 If no, say so with the lines that prove it is handled.
 Severities: Critical = data loss, money wrong, security; Major = wrong behaviour a user or the data
 will hit; Minor = edge case, misleading code, weak test.

@@ -13,6 +13,8 @@ line, never a sentence in another one, and a defect that another claim states go
 (the lower number when two claims state the same defect); for the other claim write the no_defect line, with
 "why" saying in one sentence the file and line where the defect is reported.
 The reader does not see the claim numbers: name the file and line, not "claim 2".
+The reader does not see the claims either: a finding's "title" and "body" state the defect you found, from the
+first sentence, and say nothing about the claim or which part of it is wrong.
 If no, write one line for that claim: {"claim": N, "no_defect": true, "why": "<one sentence>", "evidence":
 ["path:line", ...]} with the lines that prove it is handled.
 Every claim number must appear in at least one finding line or one no_defect line.
