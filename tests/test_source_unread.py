@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from radarhound import github as github_mod
 from radarhound import output as output_mod
@@ -22,14 +23,16 @@ def _finding(**extra):
 
 
 class SourceUnreadTest(unittest.TestCase):
-    def _line(self, *unread):
-        """The note for ``unread``, written from a checkout that has one
-        folder, ``app/Http``."""
-        folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder, True)
-        os.makedirs(os.path.join(folder, "app", "Http"))
+    def _line(self, *unread, folder="app/Http", file=None):
+        """The note for ``unread``, written from a checkout that has
+        ``folder``, and ``file`` when one is given."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, folder))
+        if file:
+            open(os.path.join(root, file), "w").close()
         self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(folder)
+        os.chdir(root)
         return output_mod.source_unread_line(_finding(unread=list(unread)))
 
     def test_a_long_path_that_is_not_there_is_named(self):
@@ -43,7 +46,7 @@ class SourceUnreadTest(unittest.TestCase):
         token = "abCdEf12GhIjKl34MnOpQr56StUvWx78YzAb"
         line = self._line("app/%s.php" % token)
         self.assertNotIn(token, line)
-        self.assertIn("(app/\\*\\*\\*.php (not in this checkout))", line)
+        self.assertIn("(\\*\\*\\*.php (not in this checkout))", line)
 
     def test_a_long_run_outside_the_checkout_is_still_masked(self):
         path = "vendor/abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd.php"
@@ -55,6 +58,36 @@ class SourceUnreadTest(unittest.TestCase):
         line = self._line(
             "C:/Users/Jane Doe/work/app/Http/Controllers/LongNameHere.php")
         self.assertNotIn("Jane", line)
+
+    def test_a_split_token_under_a_real_folder_is_masked(self):
+        line = self._line("app/abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd.php")
+        self.assertNotIn("GhIjKl34", line)
+        self.assertIn("(\\*\\*\\*.php (not in this checkout))", line)
+
+    def test_a_digit_in_a_folder_that_is_here_does_not_hide_the_name(self):
+        path = "api/v2/Controllers/Missing/LongNameMissingController.php"
+        self.assertIn("(%s (not in this checkout))" % path,
+                      self._line(path, folder="api/v2"))
+
+    def test_a_network_path_is_never_looked_up(self):
+        token = "A" * 40
+        with mock.patch.object(os.path, "isfile", wraps=os.path.isfile) as isfile, \
+                mock.patch.object(os.path, "isdir", wraps=os.path.isdir) as isdir:
+            for path in ("//evil/share/%s.php" % token,
+                         "\\\\evil\\share\\%s.php" % token):
+                self.assertNotIn(token, self._line(path))
+        for call in isfile.call_args_list + isdir.call_args_list:
+            self.assertNotIn(str(call.args[0])[:1], ("/", "\\"))
+
+    def test_a_dot_path_is_masked_whole(self):
+        line = self._line("./app/Http/Missing/LongNameMissingController.php")
+        self.assertNotIn("LongNameMissingController", line)
+
+    def test_a_long_name_that_is_here_gets_no_words(self):
+        name = "app/Http/LongNameOfAFileWithoutAnyExtension"
+        line = self._line(name, file=name)
+        self.assertIn("\\*\\*\\*", line)
+        self.assertNotIn("not in this checkout", line)
 
     def test_a_short_missing_path_gets_no_words(self):
         self.assertIn("(lib/db.go)", self._line("lib/db.go"))

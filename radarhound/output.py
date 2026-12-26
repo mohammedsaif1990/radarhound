@@ -316,17 +316,25 @@ def _unread_name(path):
     """A path the verifier says it could not read, as a note names it. The
     mask for tokens keeps a long path only when the file is there, and a
     file the verifier could not read often is not (#482): a relative path
-    that starts in a folder that is here is masked part by part."""
+    under a folder that is here is then masked part by part."""
     name = _note_path(path)
     text = str(path).strip()
-    if (r"\*\*\*" not in name
-            or os.path.isfile(re.sub(r"(:\d+(-\d+)?)+$", "", text))):
+    file = re.sub(r"(:\d+(-\d+)?)+$", "", text)
+    parts = file.split("/")
+    # Only a plain relative path is looked up: a network path would open a
+    # connection, and mask_home sees only a whole path.
+    if (r"\*\*\*" not in name or "\\" in file or ":" in file
+            or any(part in ("", ".", "..") for part in parts)
+            or os.path.isfile(file)):
         return name
-    parts = text.split("/")
-    # Never a drive or "..": mask_home sees only a whole path.
-    if (parts[0] not in ("", ".", "..") and ":" not in parts[0]
-            and ".." not in parts and os.path.isdir(parts[0])):
-        name = "/".join(_note_path(part) for part in parts)
+    here = 0
+    while (here < len(parts) - 1
+            and os.path.isdir("/".join(parts[:here + 1]))):
+        here += 1
+    # A secret with "/" can start with a folder's name, so the parts that
+    # are not here must read as words: no digit.
+    if here and not re.search(r"\d", "/".join(parts[here:])):
+        name = "/".join(_note_path(part) for part in text.split("/"))
     return name + " (not in this checkout)"
 
 
