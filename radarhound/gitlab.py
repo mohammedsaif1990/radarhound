@@ -608,32 +608,41 @@ def save_learned(root, learned, memory_dir=None):
 
 def _accept_finding(root, fp, memory_dir=None):
     """Mark finding ``fp`` accepted and credit its lessons, both or none.
+    False when it got a verdict meanwhile, which stays.
     Raises ``KeyError`` when the store does not know it."""
     from . import feedback as feedback_mod
     from . import lessons as lessons_mod
 
-    lessons_mod.count_with(
-        root, {(lesson_id, "accepted"): 1
-               for lesson_id in feedback_mod_load_lessons(root, fp)},
-        lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
+    with feedback_mod.store_lock(root, memory_dir):
+        if _has_verdict(root, fp, memory_dir):
+            return False
+        lessons_mod.count_with(
+            root, {(lesson_id, "accepted"): 1
+                   for lesson_id in feedback_mod_load_lessons(root, fp)},
+            lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
+    return True
 
 
 def _record_bot_paired(root, fp, key, memory_dir=None):
     """Append a ``bot_paired`` history event to finding ``fp`` (B3 stats)."""
     from . import findings as findings_mod
+    from . import fsutil
 
     try:
         store_path = Path(root) / ".radarhound" / "findings.jsonl"
-        store = findings_mod.load_store(store_path)
-        record = store.get(fp)
-        if record is None:
-            return
-        history = record.get("history")
-        if not isinstance(history, list):
-            history = []
-            record["history"] = history
-        history.append({"review": key, "event": "bot_paired"})
-        findings_mod.save_store(store_path, store)
+        with findings_mod.store_lock(store_path):
+            store = findings_mod.load_store(store_path)
+            record = store.get(fp)
+            if record is None:
+                return
+            history = record.get("history")
+            if not isinstance(history, list):
+                history = []
+                record["history"] = history
+            history.append({"review": key, "event": "bot_paired"})
+            findings_mod.save_store(store_path, store)
+    except fsutil.LockTimeout:
+        raise
     except Exception:
         pass
 
@@ -726,12 +735,20 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
     repo_label = getattr(cfg, "repo_label", "app") or "app"
     learned = load_learned(root, memory_dir)
     seen = set(learned.get(key, []))
-    newly_seen = set()
     unread = 0
     summary = {
         "mr": int(name[1:]), "miss": 0, "bot_accepted": 0, "bot_declined": 0,
         "accepted": 0, "declined": 0,
     }
+
+    def learned_one(note_id):
+        # Saved at once: should a later item fail, as on a held lock, the
+        # next run does not record this one again. Read again under the
+        # lock: a learn run of another merge request writes this file too.
+        with feedback_mod.store_lock(root, memory_dir):
+            known = load_learned(root, memory_dir)
+            known[key] = sorted(set(known.get(key, [])) | {note_id}, key=str)
+            save_learned(root, known, memory_dir)
 
     bot_items = []
     for discussion in discussions:
@@ -789,7 +806,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                         continue
                     if not (_applied or {}).get("already"):
                         summary["declined"] += 1
-                    newly_seen.add(note_id)
+                    learned_one(note_id)
                 elif _says_fixed(note_body) or (
                         note.get("system")
                         and _is_changed_line_note(note)):
@@ -803,7 +820,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                         continue
                     if not (_applied or {}).get("already"):
                         summary["accepted"] += 1
-                    newly_seen.add(note_id)
+                    learned_one(note_id)
             continue
         if first.get("type") != "DiffNote" or author not in users:
             continue
@@ -921,13 +938,14 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     _record_bot_paired(root, fp, key, memory_dir)
                 elif fp:
                     try:
-                        _accept_finding(root, fp, memory_dir)
+                        accepted = _accept_finding(root, fp, memory_dir)
                     except KeyError:
                         pass
                     else:
-                        summary["accepted"] += 1
+                        if accepted:
+                            summary["accepted"] += 1
                         _record_bot_paired(root, fp, key, memory_dir)
-            newly_seen.add(item.get("note_id"))
+            learned_one(item.get("note_id"))
             continue
         if item.get("decline_note") is not None:
             feedback_mod.record_imported(root, {
@@ -944,7 +962,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                 "distilled": False,
             }, memory_dir=memory_dir)
             summary["bot_declined"] += 1
-            newly_seen.add(item.get("note_id"))
+            learned_one(item.get("note_id"))
         else:
             from . import doctype as doctype_mod
 
@@ -973,7 +991,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "distilled": False,
                 }, memory_dir=memory_dir)
                 summary["miss"] += 1
-                newly_seen.add(item.get("note_id"))
+                learned_one(item.get("note_id"))
                 continue
             if not reviews:
                 feedback_mod.record_imported(root, {
@@ -1005,11 +1023,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "distilled": False,
                 }, memory_dir=memory_dir)
                 summary["miss"] += 1
-            newly_seen.add(item.get("note_id"))
-    if newly_seen:
-        learned[key] = sorted(
-            set(learned.get(key, [])) | set(newly_seen), key=str)
-        save_learned(root, learned, memory_dir)
+            learned_one(item.get("note_id"))
     distill_summary = feedback_mod.maybe_distill(root, cfg, memory_dir)
     distill_failed = 0
     if isinstance(distill_summary, dict):

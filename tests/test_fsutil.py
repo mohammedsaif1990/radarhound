@@ -160,5 +160,21 @@ class MainPermissionTest(unittest.TestCase):
                     text)
 
 
+class StoreWriteTest(unittest.TestCase):
+    def test_a_write_that_fails_leaves_no_temporary_file(self):
+        folder = Path(tempfile.mkdtemp(prefix="rh-test-write-"))
+        self.addCleanup(shutil.rmtree, str(folder), True)
+        store = folder / "findings.jsonl"
+        fsutil.write_json_lines(store, [{"fp": "f1"}])
+        with mock.patch.object(
+                fsutil, "replace_retry", side_effect=PermissionError("held")):
+            with self.assertRaises(PermissionError):
+                fsutil.write_json_lines(store, [{"fp": "f2"}])
+        with self.assertRaises(TypeError):
+            fsutil.write_json_lines(store, [{"fp": object()}])
+        self.assertEqual(os.listdir(folder), ["findings.jsonl"])
+        self.assertEqual(fsutil.read_json_lines(store)[0], [{"fp": "f1"}])
+
+
 if __name__ == "__main__":
     unittest.main()
