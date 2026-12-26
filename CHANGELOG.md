@@ -12,6 +12,7 @@ change behaviour.
 
 ### Added
 
+- A review reports a Cloudflare Worker whose entry file newly exports a string, number or boolean, or whose config newly names a file that does, which stops the server from starting. It is read from the `wrangler` config and the file, with no model call (#450).
 - `rh review --fail-on critical|major|minor` exits 6 when the review has a finding of that severity or higher, and names each one, so a pull request check can block a merge. Pre-existing and declined findings do not count; after a review of only the newest commits, findings of earlier reviews of the branch that are neither fixed nor declined do. For this, an accepted finding whose line is gone is now marked fixed, as an open one already was, and one that is not fixed yet is listed under Still open with `--scope latest` (#8).
 - `rh ci` also runs in a GitLab CI job: it reviews the merge request that started the pipeline and posts the review as a note. [docs/CI.md](docs/CI.md) has the job to copy. It leaves out a merge request from another project, and it signs in to GitLab before the first model call, so a missing token costs nothing (#11).
 - The `rh-*` commands for Codex and OpenCode: `rh setup --agent codex` and `rh slash install --agent codex` write them as skills to `.agents/skills` (type `$rh-review`), and `--agent opencode` writes command files to `.opencode/commands` (type `/rh-review`) (#13).
@@ -71,6 +72,26 @@ change behaviour.
 ### Fixed
 
 - A review no longer files old code against a file the reviewed change deletes: such a finding moves to a file at the head that holds the lines it cites, and with none it is listed as refuted (#474).
+- Two `rh learn` runs of one merge or pull request no longer record a note twice: the second waits for the first, and a record is marked as learned under the lock it was written under (#459).
+- `rh learn` no longer turns a decline into an accept when GitLab notes that the line has changed since, and a bot's accept holds both stores from its check to its write, so a review cannot mark the finding fixed in between (#456).
+- Three writes the store locks did not cover are safe now: a distillation
+  no longer drops or reverts lesson changes made while it runs, and two
+  distillations take turns (an automatic one is left for later); `rh eval` no
+  longer puts the memory and findings stores back to how it found them, which
+  reverted verdicts given during an eval; and two history imports at once add
+  an item once (#452).
+- A local review no longer ends with git's error alone when git finds no merge base of the base and the head: it names both, and says how to deepen a shallow clone or that the two may share no history (#473).
+- `rh review --pr` no longer ends with git's error alone when git finds no merge base of the pull request: it names the two commits, and says how to deepen a shallow clone or that the two may share no history (#470).
+- A review whose `--head` is a commit that no branch points at now sees the earlier reviews of the commits in its range, as a branch review does: the verifier is shown what they declined, so a repeat of it is suppressed, and what they refuted, and their open findings are carried over. Before, each such commit counted as a branch of its own (#465).
+- A report's notes and failure reasons keep a long path when the file is there, so a finding's location is no longer printed as `***`; any other run of 32 or more characters is still masked (#453). The home folder of another user is also shortened when its name has a space.
+- A finding on code the change added is no longer listed as pre-existing because the verifier named a line of other code that the change rewrote elsewhere: the removed line has to read like one of the finding's lines (#454).
+- Two commands at once, such as two `rh feedback` calls, no longer crash or lose a verdict: the memory and findings stores are locked from the read to the write. A command waits up to 30 seconds for another, then says which lock is held; the save of a review or of distilled lessons waits up to 10 minutes. On a file system that keeps no locks, such as some network shares, it writes as before and says so (#448).
+- A finding no longer cites another claim of its probe by a number that the
+  report does not show: it names that claim's file and line. The verifier is
+  also told to keep one defect to one finding (#449).
+- Claim numbers listed with "or", a dash or a bare comma are all named by
+  their places, and two claims about one defect no longer both defer (#457).
+- An engine whose last line is `[object Object]`, as the gemini CLI prints for a used-up quota, is now reported with the error line above it (#451).
 - On Windows, a file that cannot be opened may be held by a program or
   denied to you, and the message now names both. `rh canary` no longer
   blames a program on Linux and macOS (#316).

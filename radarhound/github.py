@@ -208,8 +208,22 @@ def resolve_pr(root, client, repo, number, fetch=True):
               file=sys.stderr)
         raise SystemExit(2)
     ensure_commits(root, number, base_tip, head_sha, repo=repo, fetch=fetch)
-    merge_base = gitutil.run(["merge-base", base_tip, head_sha],
-                             cwd=str(root)).strip()
+    try:
+        merge_base = gitutil.run(["merge-base", base_tip, head_sha],
+                                 cwd=str(root)).strip()
+    except gitutil.GitError as exc:
+        # Only a full clone says "false"; --unshallow fails there.
+        full = gitutil.run(["rev-parse", "--is-shallow-repository"],
+                           cwd=str(root)).strip() == "false"
+        hint = ("The clone is not shallow, so the two may share no history: "
+                "check the base branch of the pull request" if full else
+                "A shallow clone may not reach it: run git fetch --unshallow, "
+                "then the review again")
+        print("radarhound: git found no merge base for pull request #%d (base "
+              "%s, head %s). %s. (%s)"
+              % (number, base_tip[:7], head_sha[:7], hint, exc),
+              file=sys.stderr)
+        raise SystemExit(2)
     return (merge_base, head_sha, state_key(repo, number),
             data.get("title") or "", data.get("body") or "")
 

@@ -19,6 +19,8 @@ reached).
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -606,42 +608,65 @@ def save_learned(root, learned, memory_dir=None):
     fsutil.replace_retry(tmp, path)
 
 
+@contextlib.contextmanager
+def _stores_locked(root, memory_dir=None):
+    """The memory and the findings stores locked, in the order of
+    ``apply_verdict``, so that no verdict arrives between a check and the
+    write that follows it (#456)."""
+    from . import feedback as feedback_mod
+    from . import findings as findings_mod
+
+    store_path = Path(root) / ".radarhound" / "findings.jsonl"
+    with feedback_mod.store_lock(root, memory_dir), \
+            findings_mod.store_lock(store_path):
+        yield
+
+
 def _accept_finding(root, fp, memory_dir=None):
     """Mark finding ``fp`` accepted and credit its lessons, both or none.
+    False when it got a verdict meanwhile, which stays.
     Raises ``KeyError`` when the store does not know it."""
     from . import feedback as feedback_mod
     from . import lessons as lessons_mod
 
-    lessons_mod.count_with(
-        root, {(lesson_id, "accepted"): 1
-               for lesson_id in feedback_mod_load_lessons(root, fp)},
-        lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
+    with _stores_locked(root, memory_dir):
+        if _has_verdict(root, fp, memory_dir):
+            return False
+        lessons_mod.count_with(
+            root, {(lesson_id, "accepted"): 1
+                   for lesson_id in feedback_mod_load_lessons(root, fp)},
+            lambda: feedback_mod.mark_finding(root, fp, "accepted"), memory_dir)
+    return True
 
 
 def _record_bot_paired(root, fp, key, memory_dir=None):
     """Append a ``bot_paired`` history event to finding ``fp`` (B3 stats)."""
     from . import findings as findings_mod
+    from . import fsutil
 
     try:
         store_path = Path(root) / ".radarhound" / "findings.jsonl"
-        store = findings_mod.load_store(store_path)
-        record = store.get(fp)
-        if record is None:
-            return
-        history = record.get("history")
-        if not isinstance(history, list):
-            history = []
-            record["history"] = history
-        history.append({"review": key, "event": "bot_paired"})
-        findings_mod.save_store(store_path, store)
+        with findings_mod.store_lock(store_path):
+            store = findings_mod.load_store(store_path)
+            record = store.get(fp)
+            if record is None:
+                return
+            history = record.get("history")
+            if not isinstance(history, list):
+                history = []
+                record["history"] = history
+            history.append({"review": key, "event": "bot_paired"})
+            findings_mod.save_store(store_path, store)
+    except fsutil.LockTimeout:
+        raise
     except Exception:
         pass
 
 
 def _has_verdict(root, fp, memory_dir=None):
     """True when finding ``fp`` is accepted, fixed or declined already:
-    its status in the store, or a feedback item of kind accepted that
-    nothing superseded (#74, #403)."""
+    its status in the store, or a feedback item of that kind that nothing
+    superseded (#74, #403, #456)."""
     from . import feedback as feedback_mod
     from . import findings as findings_mod
 
@@ -653,7 +678,7 @@ def _has_verdict(root, fp, memory_dir=None):
             return True
         return any(
             isinstance(item, dict) and item.get("fp") == fp
-            and item.get("kind") == "accepted"
+            and item.get("kind") in ("accepted", "declined")
             and not item.get("superseded")
             for item in feedback_mod.load_feedback(root, memory_dir))
     except Exception:
@@ -709,8 +734,29 @@ def _says_fixed(text):
     return bool(FIXED_RE.search(text)) and not NOT_FIXED_RE.search(text)
 
 
+#: Seconds a learn run waits for another run of the same request, which
+#: may be asking the matcher engine.
+LEARN_WAIT_S = 900
+
+
 def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                        head_sha="", memory_dir=None):
+    """:func:`_learn_from_threads`, one run at a time for one request: two
+    at once both took a note as new (#459)."""
+    from . import feedback as feedback_mod
+    from . import fsutil
+
+    digest = hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:12]
+    path = feedback_mod.feedback_path(root, memory_dir).with_name(
+        "learn-%s.lock" % digest)
+    with fsutil.file_lock(path, LEARN_WAIT_S):
+        return _learn_from_threads(
+            root, cfg, discussions, name, key, reviews, where, head_sha,
+            memory_dir)
+
+
+def _learn_from_threads(root, cfg, discussions, name, key, reviews, where,
+                        head_sha, memory_dir):
     """Learn from the review threads of one merge or pull request.
 
     ``discussions`` has the shape of GitLab's API; ``github.py`` builds it
@@ -726,12 +772,26 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
     repo_label = getattr(cfg, "repo_label", "app") or "app"
     learned = load_learned(root, memory_dir)
     seen = set(learned.get(key, []))
-    newly_seen = set()
     unread = 0
     summary = {
         "mr": int(name[1:]), "miss": 0, "bot_accepted": 0, "bot_declined": 0,
         "accepted": 0, "declined": 0,
     }
+
+    def learned_one(note_id):
+        # Saved at once: should a later item fail, as on a held lock, the
+        # next run does not record this one again. Read again under the
+        # lock: a learn run of another merge request writes this file too.
+        with feedback_mod.store_lock(root, memory_dir):
+            known = load_learned(root, memory_dir)
+            known[key] = sorted(set(known.get(key, [])) | {note_id}, key=str)
+            save_learned(root, known, memory_dir)
+
+    def imported(note_id, item):
+        # One lock for the record and its mark (#459).
+        with feedback_mod.store_lock(root, memory_dir):
+            feedback_mod.record_imported(root, item, memory_dir=memory_dir)
+            learned_one(note_id)
 
     bot_items = []
     for discussion in discussions:
@@ -789,21 +849,28 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                         continue
                     if not (_applied or {}).get("already"):
                         summary["declined"] += 1
-                    newly_seen.add(note_id)
+                    learned_one(note_id)
                 elif _says_fixed(note_body) or (
                         note.get("system")
                         and _is_changed_line_note(note)):
                     try:
-                        _applied = feedback_mod.apply_verdict(
-                            root, fp, "accept", note_body[:300],
-                            "%s%s#n%s" % (repo_label, name, note_id),
-                            memory_dir=memory_dir,
-                        )
+                        with _stores_locked(root, memory_dir):
+                            # #456: the host's own note is nobody's
+                            # verdict, so it never replaces one.
+                            if note.get("system") and _has_verdict(
+                                    root, fp, memory_dir):
+                                _applied = {"already": "verdict"}
+                            else:
+                                _applied = feedback_mod.apply_verdict(
+                                    root, fp, "accept", note_body[:300],
+                                    "%s%s#n%s" % (repo_label, name, note_id),
+                                    memory_dir=memory_dir,
+                                )
                     except KeyError:
                         continue
                     if not (_applied or {}).get("already"):
                         summary["accepted"] += 1
-                    newly_seen.add(note_id)
+                    learned_one(note_id)
             continue
         if first.get("type") != "DiffNote" or author not in users:
             continue
@@ -921,16 +988,17 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     _record_bot_paired(root, fp, key, memory_dir)
                 elif fp:
                     try:
-                        _accept_finding(root, fp, memory_dir)
+                        accepted = _accept_finding(root, fp, memory_dir)
                     except KeyError:
                         pass
                     else:
-                        summary["accepted"] += 1
+                        if accepted:
+                            summary["accepted"] += 1
                         _record_bot_paired(root, fp, key, memory_dir)
-            newly_seen.add(item.get("note_id"))
+            learned_one(item.get("note_id"))
             continue
         if item.get("decline_note") is not None:
-            feedback_mod.record_imported(root, {
+            imported(item.get("note_id"), {
                 "ts": _now(),
                 "kind": "bot_declined",
                 "fp": None,
@@ -942,9 +1010,8 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                 "source": source,
                 "lessons": [],
                 "distilled": False,
-            }, memory_dir=memory_dir)
+            })
             summary["bot_declined"] += 1
-            newly_seen.add(item.get("note_id"))
         else:
             from . import doctype as doctype_mod
 
@@ -959,7 +1026,7 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     prose_reason = "doc classified prose (score %d)" % (
                         prose_info[1],)
             if prose_reason:
-                feedback_mod.record_imported(root, {
+                imported(item.get("note_id"), {
                     "ts": _now(),
                     "kind": "miss",
                     "fp": None,
@@ -971,12 +1038,11 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "source": source,
                     "lessons": [],
                     "distilled": False,
-                }, memory_dir=memory_dir)
+                })
                 summary["miss"] += 1
-                newly_seen.add(item.get("note_id"))
                 continue
             if not reviews:
-                feedback_mod.record_imported(root, {
+                imported(item.get("note_id"), {
                     "ts": _now(),
                     "kind": "bot_accepted",
                     "fp": None,
@@ -988,10 +1054,10 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "source": source,
                     "lessons": [],
                     "distilled": False,
-                }, memory_dir=memory_dir)
+                })
                 summary["bot_accepted"] += 1
             else:
-                feedback_mod.record_imported(root, {
+                imported(item.get("note_id"), {
                     "ts": _now(),
                     "kind": "miss",
                     "fp": None,
@@ -1003,13 +1069,8 @@ def learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                     "source": source,
                     "lessons": [],
                     "distilled": False,
-                }, memory_dir=memory_dir)
+                })
                 summary["miss"] += 1
-            newly_seen.add(item.get("note_id"))
-    if newly_seen:
-        learned[key] = sorted(
-            set(learned.get(key, [])) | set(newly_seen), key=str)
-        save_learned(root, learned, memory_dir)
     distill_summary = feedback_mod.maybe_distill(root, cfg, memory_dir)
     distill_failed = 0
     if isinstance(distill_summary, dict):

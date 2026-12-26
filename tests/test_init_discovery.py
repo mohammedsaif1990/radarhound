@@ -1950,6 +1950,87 @@ class ProfileErrorTailFix6Test(unittest.TestCase):
             # The shared scrub for engine failures masks it too.
             self.assertNotIn("Users", engines_mod._scrub(doubled))
 
+    def test_a_long_path_of_a_file_that_is_here_stays(self):
+        # #453: "at ***.kt:13" named no file.
+        from radarhound import engines as engines_mod
+
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(folder), True)
+        kept = "app/src/main/java/com/example/thing/OrderRepositoryImpl"
+        (folder / kept).parent.mkdir(parents=True)
+        for name in (".kt", ".test.tsx"):
+            (folder / (kept + name)).write_text("", encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+        for text in ("at %s.kt:13" % kept, "see %s.kt." % kept,
+                     "in %s.test.tsx)" % kept):
+            self.assertEqual(engines_mod._scrub(text), text)
+        # A file that is not here, and a run with no extension, are masked.
+        self.assertEqual(engines_mod._scrub("at %s.java:13" % kept),
+                         "at ***.java:13")
+        self.assertEqual(engines_mod._scrub("in %s now" % kept), "in *** now")
+
+    def test_a_secret_before_an_extension_is_masked(self):
+        from radarhound import engines as engines_mod
+
+        secret = "abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd"
+        for text, want in (
+                (secret, "***"),
+                (secret + ".py", "***.py"),
+                (secret + ".json. Retry", "***.json. Retry"),
+                (secret + "=.py", "***.py"),
+                ("https://host/api/v1/keys/of/the/service/config.json",
+                 "https://***.json"),
+                ("%s.ts.net" % secret, "***.ts.net")):
+            self.assertEqual(engines_mod._scrub("refused " + text),
+                             "refused " + want)
+
+    def test_a_note_names_a_location_only_when_the_file_is_there(self):
+        from radarhound import engines as engines_mod
+        from radarhound import output as output_mod
+
+        path = "web/components/orders/history/OrderHistoryTablePaginated.tsx"
+        token = "abCdEf12/GhIjKl34/MnOpQr56/StUvWx78/YzAb90cd"
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(folder), True)
+        (folder / path).parent.mkdir(parents=True)
+        (folder / path).write_text("", encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+        # A finding's file is the engine's word, and the note also names
+        # findings the comment does not list.
+        for where, shown in ((path, path), (token, (chr(92) + "*") * 3)):
+            note = output_mod.source_unread_run_note([{
+                "source_unread": True, "title": "t", "file": where,
+                "line_start": 13}])
+            self.assertIn(" at %s:13, wanted " % shown, note)
+
+    def test_a_home_folder_with_a_space_is_shortened(self):
+        from radarhound import engines as engines_mod
+
+        self.assertEqual(
+            engines_mod._scrub("at C:/Users/Jane Doe/work/x.py"),
+            "at ~/work/x.py")
+        back = chr(92)
+        self.assertEqual(
+            engines_mod._scrub(back.join(["at C:", "Users", "Jane Doe", "x"])),
+            "at ~" + back + "x")
+        # The words after a home folder are not taken for its name.
+        self.assertEqual(
+            engines_mod._scrub("/home/jane: cannot open src/a.py"),
+            "~: cannot open src/a.py")
+        self.assertEqual(
+            engines_mod._scrub("/home/jane and see src/a.py"),
+            "~ and see src/a.py")
+        # A capitalised word with no folder after it stays, and a name takes
+        # at most three words after its first.
+        for text, want in (
+                ("/home/jane Then stop", "~ Then stop"),
+                ("/home/Ann Bo Cy Di/x", "~/x"),
+                ("/home/jane Could Not Open Src/a.py",
+                 "~ Could Not Open Src/a.py")):
+            self.assertEqual(engines_mod._scrub(text), want)
+
     def test_timeout_raise_and_call_log_error(self):
         # #138: "timed out" and "could not run", like the review calls,
         # and the reason lands in calls.jsonl.

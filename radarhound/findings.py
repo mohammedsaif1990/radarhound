@@ -18,6 +18,7 @@ any stripped line of that file in the head snapshot -> ``fixed``.
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import os
 import re
@@ -213,9 +214,9 @@ def _uncaused(finding, files, incremental=False):
             "is this one" % cause)
 
 
-def _removed_line_numbers(diff_text):
-    """Old-side numbers of the lines a unified diff removes."""
-    removed = set()
+def _removed_lines(diff_text):
+    """{line number (old side): text} of the lines a unified diff removes."""
+    removed = {}
     line_no = None
     for line in str(diff_text or "").split("\n"):
         line = line[:-1] if line.endswith("\r") else line
@@ -226,7 +227,7 @@ def _removed_line_numbers(diff_text):
         if line_no is None or line.startswith("\\"):
             continue
         if line.startswith("-"):
-            removed.add(line_no)
+            removed[line_no] = line[1:]
             line_no += 1
         elif not line.startswith("+"):
             line_no += 1
@@ -266,11 +267,58 @@ def _parse_base(base):
     return path, first, last
 
 
-def _base_rewritten(base, removed_of):
+#: Words of a line of code that say nothing about which code it is, in any
+#: case.
+_CODE_WORDS = frozenset(
+    "and async await bool boolean break case catch class const continue def "
+    "elif else except export extends false final finally float for "
+    "from fun function implements import int interface lambda let new none "
+    "not null pass private protected public raise return self static str "
+    "string super switch this throw true try undefined val var void "
+    "while with yield".split())
+
+
+def _code_names(line):
+    """The names of three or more characters that a line of code uses, with
+    case and underscores left out, so that a change of style still matches."""
+    return {name.replace("_", "").lower()
+            for name in re.findall(r"[A-Za-z_]\w{2,}", line)
+            if name.lower() not in _CODE_WORDS}
+
+
+def _code_parts(line):
+    """The words and signs of a line of code, with case and underscores left
+    out as in ``_code_names``."""
+    return {part.replace("_", "").lower()
+            for part in re.findall(r"\w+|[^\w\s]", line)}
+
+
+def _reads_alike(old, new_lines):
+    """Whether the removed line ``old`` reads like one of ``new_lines``, so
+    that it is the same code moved or rewritten: one of them uses two of its
+    names or more, and six of ten, or is the same line of some length. One
+    name says too little, so a line with one also needs six of ten of its
+    words and signs."""
+    old = old.strip()
+    names = _code_names(old)
+    if len(names) == 1:
+        need, parts = 1, _code_parts(old)
+    else:
+        need, parts = max(2, 0.6 * len(names)), set()
+    return any(
+        (len(old) >= 12 and new.strip() == old)
+        or (len(names & _code_names(new)) >= need
+            and len(parts & _code_parts(new)) >= 0.6 * len(parts))
+        for new in new_lines)
+
+
+def _base_rewritten(base, removed_of, cited):
     """Whether ``base`` (valid: ``_base_line_exists`` passed) reaches a
     line this change removed or rewrote, one line either side for a
-    verifier that counts a line off (#238). ``removed_of(path)`` gives the
-    removed old-side numbers of a base path, or None when the diff cannot
+    verifier that counts a line off (#238), and whether that line reads like
+    one of the ``cited`` lines: a line that was rewritten but is other code
+    is not their past (#454). ``removed_of(path)`` gives the removed lines
+    of a base path by old-side number, or None when the diff cannot
     tell (a renamed file's path-limited diff shows every line as added):
     then the verifier keeps its word. A base line the change left alone is
     a sibling of the cited code, not its earlier version: new lines that
@@ -279,7 +327,8 @@ def _base_rewritten(base, removed_of):
     removed = removed_of(path)
     if removed is None:
         return True
-    return any(first - 1 <= number <= last + 1 for number in removed)
+    return any(first - 1 <= number <= last + 1 and _reads_alike(text, cited)
+               for number, text in removed.items())
 
 
 def _base_line_exists(base, new_files, base_lines):
@@ -417,8 +466,8 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     removed_numbers = {}
 
     def _removed_of(base_path):
-        """Old-side line numbers the change removed from ``base_path``,
-        or None for the old path of a renamed or copied file, whose
+        """The lines the change removed from ``base_path`` by old-side
+        number, or None for the old path of a renamed or copied file, whose
         path-limited diff shows every line as added."""
         if not removed_numbers:
             for item in files:
@@ -430,8 +479,8 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
                 else:
                     removed_numbers.setdefault(
                         _norm_path(path),
-                        _removed_line_numbers(texts.get(path, "")))
-        return removed_numbers.get(_norm_path(base_path), set())
+                        _removed_lines(texts.get(path, "")))
+        return removed_numbers.get(_norm_path(base_path), {})
 
     moves = []
 
@@ -514,11 +563,13 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             # on untouched lines needs no note, and one in a new file is new.
             # The base line must be one the change removed or rewrote: an
             # untouched line elsewhere only shows the same mistake exists
-            # beside the new code (#238).
+            # beside the new code (#238). And it must read like a cited
+            # line, or it is other code (#454).
             base = _norm_path(finding.get("base_cause"))
             if base and base != "none" and _base_line_exists(
                     base, new_files, base_lines) and _base_rewritten(
-                        base, _removed_of):
+                        base, _removed_of,
+                        [added.get(number, "") for number in cited]):
                 finding["origin_base"] = base
                 continue
             why = "every line it cites was added by this change"
@@ -1058,6 +1109,22 @@ def save_store(path, store):
         path, [store[fp] for fp in sorted(store)], "fp")
 
 
+def store_lock(store_path, wait_s=None):
+    """Hold this from the read to the write of the findings store (#448)."""
+    return fsutil.file_lock(str(store_path) + ".lock", wait_s)
+
+
+def _with_store_lock(function):
+    """``function(store_path, ...)`` with the store locked, for the writes of
+    a review: its engine calls are paid for."""
+    @functools.wraps(function)
+    def locked(store_path, *args, **kwargs):
+        with store_lock(store_path, fsutil.PAID_WAIT_S):
+            return function(store_path, *args, **kwargs)
+    return locked
+
+
+@_with_store_lock
 def settle_carried(store_path, review_id, gone):
     """Mark the open findings fixed that the code no longer has (#268)."""
     if not gone:
@@ -1075,6 +1142,7 @@ def settle_carried(store_path, review_id, gone):
     save_store(store_path, store)
 
 
+@_with_store_lock
 def record_groups(store_path, findings, review_id):
     """Store each group's other members on its head.
 
@@ -2304,6 +2372,7 @@ def attach_ruled_out(findings, reviews, limit=RULED_OUT_LIMIT):
             finding["ruled_out"] = near[:limit]
 
 
+@_with_store_lock
 def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, carry_from=None, earlier_reviews=None):
     """Fold one review's findings into the store.
 
@@ -2383,6 +2452,8 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                 "why_call": finding.get("why_call"),
                 "call": finding.get("call"),
             }
+            if finding.get("no_model"):
+                record["no_model"] = True
             store[fp] = record
             reported = dict(finding)
             reported["fp"] = fp
@@ -2425,6 +2496,10 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
         record["cost"] = finding.get("cost")
         record["why_call"] = finding.get("why_call")
         record["call"] = finding.get("call")
+        if finding.get("no_model"):
+            record["no_model"] = True
+        else:
+            record.pop("no_model", None)
         merged = sorted(set(record.get("lessons") or []) | set(incoming_lessons))
         record["lessons"] = merged
         status = record.get("status", "open")
@@ -2493,7 +2568,9 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
                     entry = dict(record)
                     # Its file changed in this range but the finding was
                     # not raised again: it may be fixed (#119).
-                    entry["touched"] = str(record.get("file")) in scope_set
+                    # No engine is asked about a finding none raised.
+                    entry["touched"] = (str(record.get("file")) in scope_set
+                                        and not record.get("no_model"))
                     carried.append(entry)
                     break
 
