@@ -8,8 +8,9 @@ Nothing of the file is run. A file that is new, or loaded before, and does
 not load now is a finding. One whose older text did not load or could not be
 checked, and a new Python 2 file, are only named, as is every file that is
 left unchecked. Only an error that no newer version of the language would
-accept is a finding. Any other is named: the file may be written for a
-newer or an older one than the checker's.
+accept is a finding, and for JavaScript only when node is not old. Any other
+is named: the file may be written for a newer or an older one than the
+checker's.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import tempfile
 import tokenize
 import warnings
 
+from .engines import mask_private
 from .router import is_docs_file
 from .structure import _only_code
 
@@ -32,7 +34,7 @@ _JAVASCRIPT = (".js", ".cjs", ".mjs")
 _MAX_CHARS = 1_000_000
 #: JSX (a closing or a self-closing tag) or a decorator in code: a dialect
 #: that node cannot read.
-_DIALECT = re.compile(r"(?m)</[A-Za-z>]|/>|^\s*@[A-Za-z_$]")
+_DIALECT = re.compile(r"</[A-Za-z>]|/>|(?<![\w$])@[A-Za-z_$(]")
 #: Files under these folders, or of a template, may be broken on purpose.
 _SAMPLES = re.compile(
     r"(?i)(?:^|/)(?:fixtures?|testdata|test_data|__snapshots__|samples?"
@@ -48,6 +50,8 @@ _EVERY_PYTHON = (
 _EVERY_NODE = (
     "Invalid or unexpected token", "Unexpected end of input",
     "Unterminated ")
+#: An older node says the same of newer, valid syntax.
+_NODE_FLOOR = 18
 #: What Python 3 says about a statement of Python 2.
 _PYTHON2 = ("Missing parentheses in call to",
             "exception types must be parenthesized")
@@ -113,6 +117,14 @@ def _node_version(node):
     return done.stdout.decode("ascii", "replace").strip()
 
 
+def _every_node(version):
+    """``_EVERY_NODE``, or nothing for a node too old or unknown to tell."""
+    major = re.match(r"v(\d+)\.", version)
+    if major and int(major.group(1)) >= _NODE_FLOOR:
+        return _EVERY_NODE
+    return ()
+
+
 def _node_error(node, path, data):
     """``(line, message)`` when node reads ``data`` neither as a script nor
     as a module, else None. The file is checked, never run."""
@@ -150,19 +162,22 @@ def _node_error(node, path, data):
 
 
 def _blob(root, sha, path):
-    """The bytes of the regular file ``path`` at ``sha``, or None. The blob
-    of a symbolic link is only its target, not the text of a file."""
+    """The bytes of the regular file ``path`` at ``sha``, or None when there
+    is none. The blob of a symbolic link is only its target, not the text of
+    a file."""
     from . import gitutil
 
     try:
         entry = gitutil.run(["ls-tree", sha, "--", path], cwd=root).split()
     except Exception:
-        return None
+        raise _Unchecked("git could not read it")
     if not entry or entry[0] not in ("100644", "100755"):
         return None
     done = subprocess.run(["git", "cat-file", "blob", entry[2]],
                           cwd=str(root), capture_output=True)
-    return done.stdout if done.returncode == 0 else None
+    if done.returncode != 0:
+        raise _Unchecked("git could not read it")
+    return done.stdout
 
 
 def _not_utf8(path, data):
@@ -215,7 +230,11 @@ def parse_findings(root, scope, cfg=None):
         if not checker:
             continue
         check, name = checker
-        data = _blob(root, scope.head_sha, item.path)
+        try:
+            data = _blob(root, scope.head_sha, item.path)
+        except _Unchecked as exc:
+            notes.append("%s: syntax not checked (%s)" % (item.path, exc))
+            continue
         if not data:
             continue
         if data.startswith(_LFS):
@@ -242,6 +261,8 @@ def parse_findings(root, scope, cfg=None):
                 "%s: syntax not checked (the file is not UTF-8)" % item.path)
             continue
         line, message = error
+        # The words can quote the file, so they are posted as code.
+        shown = "`%s`" % mask_private(message).replace("`", "'")
         # An error at the end of a text may name the line after it.
         line = min(line, len(data.splitlines()) or 1)
         # What stood where the diff of the file starts: the base, and in a
@@ -251,50 +272,54 @@ def parse_findings(root, scope, cfg=None):
         # A renamed file is read as what it was, not as what it is now. A
         # name with no checker leaves no earlier text to read.
         earlier = _checker(old_path, node, version)
-        before = []
+        before, unknown = [], None
         for sha in (scope.start_of(item.path),) if earlier else ():
-            old = _blob(root, sha, old_path)
+            try:
+                old = _blob(root, sha, old_path)
+            except _Unchecked as exc:
+                unknown = exc
+                continue
             if old is not None and not old.startswith(_LFS):
                 before.append(old)
-        parsed, unknown = False, None
+        parsed = False
         for old in before:
             try:
                 parsed = parsed or earlier[0](old) is None
             except _Unchecked as exc:
                 unknown = exc
+        if unknown and not parsed:
+            notes.append(
+                "%s does not parse (%s, line %d: %s), and the version "
+                "before could not be checked (%s)"
+                % (item.path, name, line, shown, unknown))
+            continue
         if before and not parsed:
-            if unknown:
-                notes.append(
-                    "%s does not parse (%s, line %d: %s), and the version "
-                    "before could not be checked (%s)"
-                    % (item.path, name, line, message, unknown))
-            else:
-                notes.append(
-                    "%s does not parse, and did not before this change either "
-                    "(%s, line %d: %s)" % (item.path, name, line, message))
+            notes.append(
+                "%s does not parse, and did not before this change either "
+                "(%s, line %d: %s)" % (item.path, name, line, shown))
             continue
         if not before and any(sign in message for sign in _PYTHON2):
             notes.append(
                 "%s does not parse; it looks like Python 2 or a newer Python "
-                "(%s, line %d: %s)" % (item.path, name, line, message))
+                "(%s, line %d: %s)" % (item.path, name, line, shown))
             continue
         if _SAMPLES.search(item.path):
             notes.append(
                 "%s does not parse; it looks like a sample or a template "
-                "(%s, line %d: %s)" % (item.path, name, line, message))
+                "(%s, line %d: %s)" % (item.path, name, line, shown))
             continue
         # The review does not read such a path as code.
         if cfg is not None and is_docs_file(item.path, cfg):
             notes.append(
                 "%s does not parse; it counts as a document, not as code "
-                "(%s, line %d: %s)" % (item.path, name, line, message))
+                "(%s, line %d: %s)" % (item.path, name, line, shown))
             continue
         every = (_EVERY_PYTHON if item.path.lower().endswith(_PYTHON)
-                 else _EVERY_NODE)
+                 else _every_node(version))
         if not any(sign in message for sign in every):
             notes.append(
                 "%s does not parse with %s (line %d: %s); it may be written "
-                "for another version" % (item.path, name, line, message))
+                "for another version" % (item.path, name, line, shown))
             continue
         was = ("The version before this change parses."
                if before else "The file is new.")
@@ -311,10 +336,10 @@ def parse_findings(root, scope, cfg=None):
             "likelihood": "common",
             "cost": "quick",
             "call": "fix now",
-            "title": "This file does not parse: %s" % message,
+            "title": "This file does not parse: %s" % shown,
             "trigger": "Loading or running %s." % item.path,
-            "body": "%s stops at line %d with \"%s\", so nothing in the file "
-                    "runs. %s" % (name, line, message, was),
+            "body": "%s stops at line %d with %s, so nothing in the file "
+                    "runs. %s" % (name, line, shown, was),
             "evidence": ["%s:%d" % (item.path, line)],
             "no_model": True,
         })

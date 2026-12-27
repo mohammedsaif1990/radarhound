@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from radarhound import canary as canary_mod
+from radarhound import gitutil
 from radarhound import parsecheck
 from radarhound import review as review_mod
 from radarhound import tempsweep
@@ -176,8 +177,8 @@ class ParseCheckTest(unittest.TestCase):
             {}, {"a.js": "const a = 1;\nSyntaxError: can't;\n"})
         self.assertEqual(
             findings[0]["title"],
-            "This file does not parse: SyntaxError: Invalid or unexpected "
-            "token")
+            "This file does not parse: `SyntaxError: Invalid or unexpected "
+            "token`")
 
     @unittest.skipUnless(HAS_NODE, "node is not installed")
     def test_a_line_break_in_a_quoted_string_of_a_script(self):
@@ -366,6 +367,68 @@ class ParseCheckTest(unittest.TestCase):
             {"a.js": BROKEN_JS})
         self.assertEqual([f["file"] for f in findings], ["a.js"])
 
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_a_decorator_later_on_its_line_is_a_dialect(self):
+        findings, notes = self._check({}, {
+            "a.js": "export @sealed class A {}\n",
+            "b.js": "class S { @observable count = 0 }\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("syntax not checked in a.js, b.js", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_an_old_node_names_a_file_and_does_not_judge_it(self):
+        for version in ("v10.24.1", "v16.20.2", ""):
+            with mock.patch.object(parsecheck, "_node_version",
+                                   return_value=version):
+                findings, notes = self._check({}, {"a.js": BROKEN_JS})
+            self.assertEqual(findings, [], version)
+            self.assertIn("may be written for another version", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_the_words_of_the_checker_are_shown_as_code(self):
+        findings, _notes = self._check(
+            {}, {"a.js": "const r = /`([a](b)/;\n"})
+        self.assertEqual(findings[0]["title"].count("`"), 2)
+        self.assertRegex(
+            findings[0]["title"],
+            r"^This file does not parse: `SyntaxError: .*'\(\[a\]\(b\).*`$")
+        self.assertRegex(findings[0]["body"], r"with `SyntaxError: [^`]*`, so")
+
+    def _check_with_git_failing_at(self, sha_of, base, head):
+        real = gitutil.run
+        repo = self._repo(base, head)
+        sha = sha_of(repo)
+
+        def run(args, **kwargs):
+            if args[0] == "ls-tree" and args[1] == sha:
+                raise OSError("boom")
+            return real(args, **kwargs)
+
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
+            files=[ChangedFile(path=path, added=1, deleted=0,
+                               status="M" if path in base else "A",
+                               old_path=None) for path in head])
+        with mock.patch.object(gitutil, "run", run):
+            return parsecheck.parse_findings(repo, scope)
+
+    def test_a_file_git_cannot_read_is_named(self):
+        findings, notes = self._check_with_git_failing_at(
+            lambda repo: _git(repo, "rev-parse", "HEAD"),
+            {}, {"a.py": "x = (\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(
+            notes, ["a.py: syntax not checked (git could not read it)"])
+
+    def test_a_file_is_not_new_when_git_cannot_read_what_it_was(self):
+        findings, notes = self._check_with_git_failing_at(
+            lambda repo: "main", {"a.py": "x = 1\n"}, {"a.py": "x = (\n"})
+        self.assertEqual(findings, [])
+        self.assertIn("the version before could not be checked "
+                      "(git could not read it)", notes[0])
+
     def test_node_of_the_checkout_is_not_used(self):
         root = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
         self.addCleanup(shutil.rmtree, str(root), True)
@@ -401,6 +464,29 @@ class ParseCheckTest(unittest.TestCase):
         self.assertIn("This file does not parse",
                       Path(info["md"]).read_text(encoding="utf-8"))
 
+
+    def test_a_broken_test_file_is_not_marked_by_its_line(self):
+        repo = self._repo(
+            {"tests/test_a.py": "x = (1,\n     2,\n     )\n"},
+            {"tests/test_a.py": "x = (1,\n     2,\n"})
+        state = repo / ".radarhound"
+        state.mkdir()
+        (state / "config.toml").write_text(
+            'hunt_engines = ["fake"]\nverify_engine = "fake"\n'
+            'classifier_engine = "fake"\n', encoding="utf-8")
+        (state / "canary.json").write_text(json.dumps({"fake": {
+            "engine": "fake", "find": True, "write_blocked": True,
+            "shell_blocked": True, "effort_names": [], "seconds": 0.1,
+            "help_excerpt": "", "ts": "2026-01-01T00:00:00+00:00",
+            "cmd_hash": canary_mod.engine_cmd_hash(FakeEngine())}}),
+            encoding="utf-8")
+        engine = FakeEngine(
+            responses={"*": '{"done": true, "files_read": 1}'})
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            info = review_mod.run_review(repo=repo, engines={"fake": engine})
+        report = Path(info["md"]).read_text(encoding="utf-8")
+        self.assertIn("tests/test_a.py:1", report)
+        self.assertNotIn("(unchanged line)", report)
 
 if __name__ == "__main__":
     unittest.main()
