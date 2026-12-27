@@ -144,7 +144,8 @@ def gitlab_threads(client, project, number, web_url, everyone=False,
     # A note does not say whether its author belongs to the project.
     members = set() if everyone else set(
         item.get("id") for item in gitlab._paged(
-            client, base + "members/all"))
+            client, base + "members/all")
+        if (item.get("access_level") or 0) >= gitlab.MEMBER_LEVEL)
 
     me = None
     if any(MARKER in str(item.get("body"))
