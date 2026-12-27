@@ -52,7 +52,9 @@ the new commits only.
 | `github-token` | the token of the job | Reads the pull request and writes the comment |
 
 Commit a `.radarhound/config.toml` to change the engines, the time budget or
-the report; `rh init` writes one. Without it, the job uses the defaults.
+the report; `rh init` writes one. Without it, the job uses the defaults. The
+`cmd_tools`, `cmd_notools` and `env` of an engine are not used from a committed
+file.
 
 ## What to know
 
