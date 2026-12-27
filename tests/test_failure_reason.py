@@ -42,6 +42,27 @@ class FailureReasonTest(unittest.TestCase):
         self.assertEqual(failure_reason(result), "exit 1: quota exceeded")
 
 
+class StackTraceTest(unittest.TestCase):
+    def test_the_frames_that_end_the_output_are_not_the_reason(self):
+        frames = [
+            "    at doSetup (file:///opt/cli/bundle/chunk.js:310019:5)",
+            "    at Array.map (<anonymous>)",
+            "    at process.run (node:internal/process/task_queues:95:5)"]
+        result = EngineResult(text="", rc=1, stderr_tail="\n".join(
+            ["warming up", "IneligibleTierError: not supported"] + frames
+            + [""]))
+        self.assertEqual(failure_reason(result),
+                         "exit 1: IneligibleTierError: not supported")
+        # Nothing but frames: the first one is better than no reason.
+        result.stderr_tail = "\n".join(frames)
+        self.assertEqual(failure_reason(result), "exit 1: " +
+                         frames[0].strip())
+        # A sentence that starts with "at" is no frame.
+        result.stderr_tail = "quota exceeded\nat 10:30:00 it resets"
+        self.assertEqual(failure_reason(result),
+                         "exit 1: at 10:30:00 it resets")
+
+
 class ScrubTest(unittest.TestCase):
     def test_keys_home_paths_and_mentions_are_masked(self):
         line = ("Error: invalid API key sk-ant-api03-AbCdEf123456 at "
