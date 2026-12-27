@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from radarhound import findings as findings_mod
+from radarhound import output as output_mod
 
 NL = chr(10)
 
@@ -303,7 +304,22 @@ class ReviewFixesTest(unittest.TestCase):
                    "severity": "major", "title": "t", "body": "b",
                    "cites_relocated": ["c.py:40 -> 3"]}
         block = github_mod.comment_body({"id": "r1", "findings": [finding]})
-        self.assertIn("mapped from the diff to the file: c.py:40 -> 3", block)
+        self.assertIn("mapped from the diff to the file: c.py:3 "
+                      "(was diff position 40)", block)
+
+
+class NoteTest(unittest.TestCase):
+    def test_the_note_names_the_diff_position_as_one(self):
+        finding = {"cites_relocated": [
+            "src/a.py:1055 -> 46",
+            "C:/x.py:9 -> 2 (the cite in words)",
+            "as stored"]}
+        self.assertEqual(
+            output_mod.relocated_cites_line(finding),
+            "Cited lines mapped from the diff to the file: "
+            "src/a.py:46 (was diff position 1055), "
+            "C:/x.py:2 (was diff position 9) (the cite in words), "
+            "as stored.")
 
 
 class InFileOffsetTest(unittest.TestCase):
