@@ -6,6 +6,11 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- The report says when `questions_per_mr` or `questions_per_file` is set above its
+  default, since each kept question can cost an engine call (#501).
+
 ## [0.1.23] - 2026-12-27
 
 After upgrading, run `rh canary` again: an earlier run may have counted a step that

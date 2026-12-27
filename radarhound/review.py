@@ -4908,6 +4908,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         payload["lesson_facts"] = output_mod.fact_dates(
             _lesson_texts, all_lessons)
     if _effective_hunt_mode == "questions":
+        payload["raised_limits"] = config_mod.raised_question_limits(cfg)
         # The engines whose ask calls succeeded, from the call log: a
         # failed ask call is retried on the next hunt engine, so the
         # engine chosen before the run is not always the one that asked.
