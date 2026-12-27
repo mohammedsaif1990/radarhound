@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import config as config_mod
 
@@ -64,6 +65,15 @@ class CommittedEngineCommandTest(unittest.TestCase):
         for key in ("claude.cmd_tools", "claude.env", "claude.tools",
                     "claude.stdin", "mine.cmd_tools"):
             self.assertIn("engines.%s is not used" % key, err)
+        self.assertIn("only in a config file that git does not have", err)
+
+    def test_a_git_without_an_answer_is_named_as_that(self):
+        with mock.patch.object(config_mod, "_in_git", return_value=None):
+            engines, err = self._load()
+        self.assertNotIn("mine", engines)
+        self.assertIn("engines.mine.cmd_tools is not used: git does not say "
+                      "whether it has the config file", err)
+        self.assertNotIn("git does not have", err)
 
 
 if __name__ == "__main__":
