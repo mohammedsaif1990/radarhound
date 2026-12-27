@@ -90,6 +90,58 @@ class StackTraceTest(unittest.TestCase):
         result.stderr_tail = "quota exceeded\n    at the next reset"
         self.assertEqual(failure_reason(result), "exit 1: at the next reset")
 
+    def test_an_indented_time_and_a_line_at_the_margin_are_no_frames(self):
+        result = EngineResult(text="", rc=1, stderr_tail=(
+            "Rate limited, quota resets\n    at 10:30:00"))
+        self.assertEqual(failure_reason(result), "exit 1: at 10:30:00")
+        result.stderr_tail = "boom\nat /opt/cli/chunk.js:1:2"
+        self.assertEqual(failure_reason(result),
+                         "exit 1: at /opt/cli/chunk.js:1:2")
+
+    def test_the_properties_of_an_error_are_passed_over(self):
+        result = EngineResult(text="", rc=1, stderr_tail="\n".join([
+            "Error: quota exceeded",
+            "    at run (file:///opt/cli/chunk.js:1:2) {",
+            "  code: 'E_QUOTA',",
+            "  errno: -3008",
+            "}",
+            "",
+            "Node.js v22.3.0",
+            ""]))
+        self.assertEqual(failure_reason(result),
+                         "exit 1: Error: quota exceeded")
+        # A cause is printed inside the block, with a trace and a block.
+        result.stderr_tail = "\n".join([
+            "TypeError: fetch failed",
+            "    at process.run (node:internal/process/task_queues:95:5) {",
+            "  [cause]: Error: getaddrinfo ENOTFOUND api.example.com",
+            "      at GetAddrInfoReqWrap.onlookup (node:dns:107:26) {",
+            "    code: 'ENOTFOUND'",
+            "  }",
+            "}"])
+        self.assertEqual(
+            failure_reason(result),
+            "network error: (cause): Error: getaddrinfo ENOTFOUND "
+            "api.example.com")
+
+    def test_only_a_block_that_ends_the_output_is_passed_over(self):
+        result = EngineResult(text="", rc=1, stderr_tail="\n".join([
+            "Error: a",
+            "    at x (file:///a.js:1:2) {",
+            "  code: 1",
+            "}",
+            "Request failed {",
+            "  status: 429",
+            "}"]))
+        self.assertEqual(failure_reason(result), "exit 1: status: 429")
+        # An error object with a quoted message is read as before.
+        result.stderr_tail = "\n".join([
+            "Error: a",
+            "    at x (file:///a.js:1:2) {",
+            '  "message": "quota exceeded"',
+            "}"])
+        self.assertEqual(failure_reason(result), "exit 1: quota exceeded")
+
 
 class ScrubTest(unittest.TestCase):
     def test_keys_home_paths_and_mentions_are_masked(self):
