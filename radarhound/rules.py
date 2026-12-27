@@ -9,6 +9,7 @@ entry in ``Rules.errors`` and that source is skipped.
 from __future__ import annotations
 
 import posixpath
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -376,6 +377,52 @@ def _enabled_flag(value):
 
 
 PROFILE_PATH = ".radarhound/project.md"
+CONFIG_PATH = ".radarhound/config.toml"
+#: The settings that say which rules a review has.
+RULE_SETTINGS = ("project_rules", "project_profile", "rules_files",
+                 "rules_yaml", "rules_yaml_file")
+
+
+def settings_at(base_dir, cfg, base):
+    """``(cfg, changed)``. When git has the config file, the settings that
+    choose the rules are those of the ``base`` commit, so the reviewed
+    change cannot switch its rules off. ``changed`` is True when that
+    gives other values than ``cfg`` has. A config file that git does not
+    have is the user's own and counts as it is. Never raises."""
+    if not base:
+        return cfg, False
+    try:
+        import copy
+        import tomllib
+
+        from . import config as config_mod
+        from . import gitutil
+
+        tree = _tree(base_dir, base)
+        held = [name for name in tree if name.lower() == CONFIG_PATH]
+        if not held and not gitutil.run(
+                ["ls-files", "--", ":(icase)" + CONFIG_PATH],
+                cwd=str(base_dir)).strip():
+            return cfg, False
+        try:
+            then = tomllib.loads(
+                (_blob(base_dir, tree, held[0]) if held else "") or "")
+        except ValueError:
+            then = {}
+        defaults = config_mod.default_config()
+        used, changed = copy.copy(cfg), False
+        for key in RULE_SETTINGS:
+            default = getattr(defaults, key)
+            value = then.get(key, default)
+            if not isinstance(value, type(default)):
+                value = default
+            if getattr(cfg, key, default) != value:
+                changed = True
+                setattr(used, key, value)
+        return used, changed
+    except Exception:
+        # No repository, or no base commit: load_rules says the latter.
+        return cfg, False
 
 
 def _tree(repo, commit):
@@ -449,6 +496,10 @@ def load_profile(base_dir, cfg, base=None):
             except gitutil.GitError:
                 # No repository, so no change that could hold the file.
                 committed = (Path(base_dir) / ".git").exists()
+                if committed:
+                    print("radarhound: warning: git could not say whether "
+                          "%s is committed; reviewing without the project "
+                          "profile" % PROFILE_PATH, file=sys.stderr)
         if not committed:
             if not path.exists():
                 return ""

@@ -3405,18 +3405,23 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 diff_lines=origin.diff_lines))
         with snapshot_mod.Snapshot(root, head=scope.head_sha) as snap:
             from . import rules as rules_mod
+            rules_cfg, config_changed = rules_mod.settings_at(
+                root, cfg, scope.base_sha)
             try:
-                if bool(getattr(cfg, "project_rules", True)):
+                if bool(getattr(rules_cfg, "project_rules", True)):
                     rules_obj = rules_mod.load_rules(
-                        snap, cfg, root=root, base=scope.base_sha,
+                        snap, rules_cfg, root=root, base=scope.base_sha,
                         head=scope.head_sha)
                 else:
                     rules_obj = rules_mod.Rules(
                         [], [], [],
                         profile=rules_mod.load_profile(
-                            root, cfg, base=scope.base_sha))
+                            root, rules_cfg, base=scope.base_sha))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
+            if config_changed:
+                rules_obj.edited = sorted(
+                    set(rules_obj.edited) | {rules_mod.CONFIG_PATH})
             _strip_agent_files(snap, cfg)
             new_probe_findings, probe_records, probe_chunks = \
                 resume_mod.run_probe_stage(
@@ -4559,22 +4564,27 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     grouping = None
     with snapshot_mod.Snapshot(root, head=scope.head_sha) as snap:
         from . import rules as rules_mod
+        rules_cfg, config_changed = rules_mod.settings_at(
+            root, cfg, scope.base_sha)
         try:
-            if bool(getattr(cfg, "project_rules", True)):
+            if bool(getattr(rules_cfg, "project_rules", True)):
                 rules_obj = rules_mod.load_rules(
-                    snap, cfg, root=root, base=scope.base_sha,
+                    snap, rules_cfg, root=root, base=scope.base_sha,
                     head=scope.head_sha)
             else:
                 rules_obj = rules_mod.Rules(
                     [], [], [], profile=rules_mod.load_profile(
-                        root, cfg, base=scope.base_sha))
+                        root, rules_cfg, base=scope.base_sha))
         except Exception:
             try:
                 rules_obj = rules_mod.Rules(
                     [], [], [], profile=rules_mod.load_profile(
-                        root, cfg, base=scope.base_sha))
+                        root, rules_cfg, base=scope.base_sha))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
+        if config_changed:
+            rules_obj.edited = sorted(
+                set(rules_obj.edited) | {rules_mod.CONFIG_PATH})
         try:
             rules_errors = list(getattr(rules_obj, "errors", []) or [])
         except Exception:
@@ -5395,22 +5405,27 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
     grouping = None
     with snapshot_mod.Snapshot(root, head=head_sha) as snap:
         from . import rules as rules_mod
+        rules_cfg, config_changed = rules_mod.settings_at(
+            root, cfg, scope.base_sha)
         try:
-            if bool(getattr(cfg, "project_rules", True)):
+            if bool(getattr(rules_cfg, "project_rules", True)):
                 rules_obj = rules_mod.load_rules(
-                    snap, cfg, root=root, base=scope.base_sha,
+                    snap, rules_cfg, root=root, base=scope.base_sha,
                     head=scope.head_sha)
             else:
                 rules_obj = rules_mod.Rules(
                     [], [], [], profile=rules_mod.load_profile(
-                        root, cfg, base=scope.base_sha))
+                        root, rules_cfg, base=scope.base_sha))
         except Exception:
             try:
                 rules_obj = rules_mod.Rules(
                     [], [], [], profile=rules_mod.load_profile(
-                        root, cfg, base=scope.base_sha))
+                        root, rules_cfg, base=scope.base_sha))
             except Exception:
                 rules_obj = rules_mod.Rules([], [], [])
+        if config_changed:
+            rules_obj.edited = sorted(
+                set(rules_obj.edited) | {rules_mod.CONFIG_PATH})
         if not use_profile:
             try:
                 import dataclasses as _dataclasses

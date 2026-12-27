@@ -54,6 +54,37 @@ class RulesFromBaseTest(unittest.TestCase):
         _git(self.repo, "update-index", "--add", "--cacheinfo",
              "120000,%s,%s" % (blob, name))
 
+    def test_the_change_cannot_switch_its_rules_off_in_the_config(self):
+        config = ".radarhound/config.toml"
+        self._write(config, "rules_files = [\"RULES.md\"]\n")
+        base = self._commit(config)
+        self._write(config, "project_rules = false\nrules_files = []\n")
+        self._commit(config)
+        cfg = config_mod.load(self.repo)
+        used, changed = rules_mod.settings_at(self.repo, cfg, base)
+        self.assertTrue(changed)
+        self.assertTrue(used.project_rules)
+        self.assertEqual(used.rules_files, ["RULES.md"])
+        self.assertFalse(cfg.project_rules)
+
+    def test_a_config_that_the_change_adds_counts_for_no_rules(self):
+        config = ".radarhound/config.toml"
+        base = self._commit()
+        self._write(config, "rules_yaml = false\n")
+        self._commit(config)
+        used, changed = rules_mod.settings_at(
+            self.repo, config_mod.load(self.repo), base)
+        self.assertTrue(changed)
+        self.assertTrue(used.rules_yaml)
+
+    def test_the_users_own_config_counts_as_it_is(self):
+        base = self._commit()
+        self._write(".radarhound/config.toml", "project_rules = false\n")
+        used, changed = rules_mod.settings_at(
+            self.repo, config_mod.load(self.repo), base)
+        self.assertFalse(changed)
+        self.assertFalse(used.project_rules)
+
     def _load(self, base, head):
         with snapshot_mod.Snapshot(self.repo, head=head) as snap:
             return rules_mod.load_rules(snap, self.cfg, root=self.repo,

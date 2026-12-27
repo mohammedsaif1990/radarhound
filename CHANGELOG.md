@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Security
+
+- The review rules (`.review-rules.yaml`, the `rules_files` such as `CLAUDE.md`, and a committed `.radarhound/project.md`) are read from the commit the change starts from, not from the change itself, so a change cannot set the rules it is reviewed by. The report names the rules files that the change edits; new rules take effect once they are merged. A rules file that is a symbolic link is followed inside the repository only. When git has `.radarhound/config.toml`, the settings that choose the rules (`project_rules`, `project_profile`, `rules_files`, `rules_yaml`, `rules_yaml_file`) are read from that commit too.
+
 ### Fixed
 
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
@@ -18,7 +22,6 @@ change behaviour.
 
 ### Security
 
-- The review rules (`.review-rules.yaml`, the `rules_files` such as `CLAUDE.md`, and a committed `.radarhound/project.md`) are read from the commit the change starts from, not from the change itself, so a change cannot set the rules it is reviewed by. The report names the rules files that the change edits; new rules take effect once they are merged. A rules file that is a symbolic link is followed inside the repository only.
 - The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The classifier call of `router = "b"` runs in an empty folder and no longer in your checkout. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
 
 ### Added
