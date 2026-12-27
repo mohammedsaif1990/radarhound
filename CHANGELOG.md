@@ -9,6 +9,7 @@ change behaviour.
 ### Fixed
 
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
+- A compile error that the verifier cannot settle without a build is left unsure with a reason that says to settle it by compiling, and what to build (#485).
 
 ## [0.1.22] - 2026-12-26
 

@@ -72,6 +72,7 @@ class VerifyEvidenceTest(unittest.TestCase):
                     ("#257", "What the repository can answer, look up"),
                     ("#70", "read the pre-change code it is about first"),
                     ("#339", "A warning is not a failure"),
+                    ("#485", "\"why\" begins \"Settle it by compiling\""),
                     ("#422", "follow what its mocks return through the code"),
                     ("#422", "ends the function before X"),
                     ("#365", "declares how the component handles it"),
