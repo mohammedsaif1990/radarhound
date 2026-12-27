@@ -1444,6 +1444,10 @@ def render_markdown(payload, chunks, scope):
             payload.get("pre_existing") or "on",
             payload.get("pre_existing_config"),
         ))
+    if payload.get("raised_limits"):
+        lines.append(
+            "Question limits raised: %s. Each kept question can cost an "
+            "engine call." % ", ".join(payload["raised_limits"]))
     _engines_text = "hunt=%s verify=%s" % (
         payload["engines"].get("hunt", "?"),
         payload["engines"].get("verify", "?"))
