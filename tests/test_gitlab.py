@@ -64,7 +64,7 @@ def _bot_note(note_id, body, path="app/pay.py", line=42,
 USERS = ("reviewbot", "dev-alice", "bot", "teammate", "dev-bob",
          "guest-gil", "outsider")
 #: Who belongs to the fake project, with GitLab's access levels.
-ACCESS = {"dev-alice": 30, "bot": 20, "teammate": 30, "dev-bob": 40,
+ACCESS = {"reviewbot": 30, "dev-alice": 30, "bot": 20, "teammate": 30, "dev-bob": 40,
           "guest-gil": 10}
 
 
@@ -403,6 +403,17 @@ class GitLabLearnTest(unittest.TestCase):
                     (summary["declined"], summary["accepted"], status),
                     (0, 0, "open"))
                 self.assertIn("2 comments left out", out)
+
+    def test_a_bot_name_outside_the_project_teaches_nothing(self):
+        """A name in ``review_bot_users`` does not stand for membership."""
+        marker = "x <!-- radarhound fp=%s -->" % FP_MARKER
+        with mock.patch.dict(ACCESS):
+            del ACCESS["reviewbot"]
+            summary, status, out = self._learn_one_thread([
+                _reply(59, marker, user="bot"),
+                _reply(60, "Declined: not a bug.", user="reviewbot")])
+        self.assertEqual((summary["declined"], status), (0, "open"))
+        self.assertIn("1 comment left out", out)
 
     def test_a_marker_from_outside_the_project_names_no_finding(self):
         marker = "x <!-- radarhound fp=%s -->" % FP_MARKER

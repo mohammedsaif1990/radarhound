@@ -270,7 +270,7 @@ comment on every key. The ones you will touch first:
 | `github_repo` | GitHub `owner/name` for `--pr`; empty: read from the `origin` remote |
 | `post_quiet_reviews` | With `--post --scope latest`, comment "no new findings" when the new commits are clean (default on) |
 | `gitlab_project` | GitLab project path for `--mr` |
-| `review_bot_users` | Usernames of review bots; `rh learn --from-gitlab N` and `--from-github N` learn from their findings and your replies |
+| `review_bot_users` | Usernames of review bots; `rh learn --from-gitlab N` and `--from-github N` learn from their findings and your replies. With GitLab a bot has to be a member of the project (Reporter or higher) |
 | `rules_yaml_file` | A YAML file of per-path review instructions to load into every review |
 | `read_dirs` | Folders outside the repository that the verify step may read: the other half of a feature in a second repository, a shared plan, the source of a dependency (`~/go/pkg/mod`). Name none that holds secrets. It counts only in a config file that is not committed |
 

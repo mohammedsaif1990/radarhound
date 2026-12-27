@@ -694,8 +694,9 @@ def _member_discussions(client, encoded, cfg, discussions):
 
     Only a thread that can teach something is looked at: one with a
     finding's marker, or one that a review bot started. In those, a note
-    stays when a member of the project or a configured review bot wrote
-    it. GitLab's own system notes stay: nobody else can write one.
+    stays only when a member of the project wrote it: a username alone is
+    not proof, so a review bot has to be a member too. GitLab's own system
+    notes stay: nobody else can write one.
     """
     bots = set(getattr(cfg, "review_bot_users", []) or [])
 
@@ -703,8 +704,7 @@ def _member_discussions(client, encoded, cfg, discussions):
         return note.get("author") or {}
 
     def foreign(note):
-        return (isinstance(note, dict) and not note.get("system")
-                and author(note).get("username") not in bots)
+        return isinstance(note, dict) and not note.get("system")
 
     def teaches(notes):
         first = notes[0] if notes else None
