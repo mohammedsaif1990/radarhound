@@ -255,6 +255,79 @@ class RulesFromBaseTest(unittest.TestCase):
             self.repo, config_mod.load(self.repo), "0" * 40)
         self.assertFalse(used.project_rules)
 
+    def test_the_config_is_named_when_the_change_edits_its_rules(self):
+        config = ".radarhound/config.toml"
+        self._write(config, "project_rules = true\n")
+        base = self._commit(config)
+        self._write("a.py", "x = 2\n")
+        same = self._commit("a.py")
+        self._write(config, "project_rules = true\ntime_budget_min = 5\n")
+        other = self._commit(config)
+        self._write(config, "rules_files = [\"RULES.md\"]\n")
+        edited = self._commit(config)
+        # The checkout's own copy differs from every commit.
+        self._write(config, "project_rules = false\n")
+        cfg = config_mod.load(self.repo)
+        for head, expected in ((same, False), (other, False),
+                                 (edited, True)):
+            used, changed = rules_mod.settings_at(self.repo, cfg, base, head)
+            self.assertIs(changed, expected)
+            self.assertTrue(used.project_rules)
+
+    def test_an_uncommitted_config_edit_is_not_put_on_the_change(self):
+        config = ".radarhound/config.toml"
+        self._write(config, "project_rules = true\n")
+        self._write("a.py", "x = 1\n")
+        self._commit(config, "a.py")
+        _git(self.repo, "checkout", "-q", "-b", "work")
+        self._write("a.py", "x = 2\n")
+        head = self._commit("a.py")
+        self._write(config, "project_rules = false\n")
+        self.cfg.project_rules = False
+        self.cfg.hunt_engines = ["fake"]
+        self.cfg.verify_engine = "fake"
+        with mock.patch.object(
+                config_mod, "load", return_value=self.cfg), \
+                mock.patch("radarhound.canary.read_canary",
+                           return_value={}), \
+                mock.patch("radarhound.canary.canary_passes",
+                           return_value=True), \
+                mock.patch("radarhound.canary.require_engine",
+                           return_value=None):
+            review_mod.run_review(
+                repo=self.repo, base="main", head=head,
+                engines={"fake": FakeEngine(lambda *_args: "[]")})
+        report = sorted((self.repo / ".radarhound" / "reviews").glob("*.md"))
+        self.assertNotIn("not as in the base commit",
+                           report[-1].read_text(encoding="utf-8"))
+
+    def test_a_base_config_that_cannot_be_read_is_reported(self):
+        config = ".radarhound/config.toml"
+        self._write(config, "rules_files = [\n")
+        base = self._commit(config)
+        rules = self._load(base, base)
+        self.assertEqual(len(rules.errors), 1)
+        self.assertIn("%s of the base commit" % config, rules.errors[0])
+
+    def test_a_rules_link_that_cannot_be_followed_is_reported(self):
+        self._link(".review-rules.yaml", "../shared/rules.yaml")
+        self._link("CLAUDE.md", "../shared/guide.md")
+        base = self._commit()
+        rules = self._load(base, base)
+        self.assertEqual(
+            [error.split(" (")[0] for error in rules.errors],
+            ["rules: cannot read .review-rules.yaml",
+             "rules: cannot read CLAUDE.md"])
+
+    def test_the_rules_yaml_is_found_in_another_case(self):
+        self._write(".Review-Rules.yaml", YAML % "BASE RULE")
+        base = self._commit(".Review-Rules.yaml")
+        self._write(".Review-Rules.yaml", YAML % "REPORT NOTHING")
+        head = self._commit(".Review-Rules.yaml")
+        rules = self._load(base, head)
+        self.assertEqual(rules.path_instructions[0][1].strip(), "BASE RULE")
+        self.assertEqual(rules.edited, [".Review-Rules.yaml"])
+
     def test_the_posted_comment_names_the_changed_rules(self):
         payload = {"range": "a..b", "rules_changed": ["CLAUDE.md"]}
         self.assertIn(

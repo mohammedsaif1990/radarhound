@@ -385,31 +385,29 @@ RULE_SETTINGS = ("project_rules", "project_profile", "rules_files",
                  "rules_yaml", "rules_yaml_file")
 
 
-def settings_at(base_dir, cfg, base):
+def settings_at(base_dir, cfg, base, head=None):
     """``(cfg, changed)``. When git has the config file, the settings that
     choose the rules are those of the ``base`` commit, so the reviewed
-    change cannot switch its rules off. ``changed`` is True when that
-    gives other values than ``cfg`` has. A config file that git does not
+    change cannot switch its rules off. With ``head``, ``changed`` is True
+    when ``head`` holds other rule settings than ``base``; without it, when
+    ``cfg`` has other values than ``base``. A config file that git does not
     have is the user's own and counts as it is. Never raises."""
     if not base:
         return cfg, False
     try:
-        import tomllib
-
         from . import config as config_mod
-        from . import gitutil
 
         tree = _tree(base_dir, base)
         held = [name for name in tree if name.lower() == CONFIG_PATH]
         # Also a committed link named .radarhound, which hides the file.
         if not held and not config_mod._came_with_repository(Path(base_dir)):
             return cfg, False
-        try:
-            then = tomllib.loads(
-                (_blob(base_dir, tree, held[0]) if held else "") or "")
-        except ValueError:
-            then = {}
-        return _with_rule_settings(cfg, then)
+        then = _config_of(base_dir, tree)[0]
+        used, changed = _with_rule_settings(cfg, then)
+        if head:
+            after = _config_of(base_dir, _tree(base_dir, head))[0]
+            changed = _rule_values(then) != _rule_values(after)
+        return used, changed
     except Exception:
         # No answer about the base commit. A config that came with the
         # repository then decides nothing about the rules: load_rules runs
@@ -422,6 +420,31 @@ def settings_at(base_dir, cfg, base):
         except Exception:
             pass
         return cfg, False
+
+
+def _config_of(repo, tree):
+    """``(values, problem)`` of the config file that ``tree`` holds.
+    ``problem`` says why a held file gives no values."""
+    import tomllib
+
+    held = [name for name in tree if name.lower() == CONFIG_PATH]
+    if not held:
+        return {}, ""
+    text = _blob(repo, tree, held[0])
+    if text is None:
+        return {}, "a link that cannot be followed in the commit"
+    try:
+        return tomllib.loads(text), ""
+    except ValueError as exc:
+        return {}, str(exc)
+
+
+def _rule_values(then):
+    """The rule settings that the config values ``then`` give."""
+    from . import config as config_mod
+
+    used = _with_rule_settings(config_mod.default_config(), then)[0]
+    return [getattr(used, key) for key in RULE_SETTINGS]
 
 
 def _with_rule_settings(cfg, then):
@@ -587,6 +610,14 @@ def load_rules(repo_dir, cfg, root=None, base=None, head=None):
                 "rules: cannot read the base commit (%s); no rules files "
                 "used" % exc)
             return rules
+        try:
+            problem = _config_of(repo, tree)[1]
+        except Exception as exc:
+            problem = str(exc)
+        if problem:
+            rules.errors.append(
+                "rules: cannot read %s of the base commit (%s); the default "
+                "rule settings are used" % (CONFIG_PATH, problem))
 
     yaml_patterns: list = []
     yaml_name = None
@@ -607,6 +638,11 @@ def load_rules(repo_dir, cfg, root=None, base=None, head=None):
             exists = False
             try:
                 if from_base:
+                    if tree_name not in tree:
+                        # A file system may ignore case; a tree does not.
+                        tree_name = next(
+                            (name for name in tree
+                             if name.lower() == tree_name.lower()), tree_name)
                     exists = tree_name in tree
                 elif is_network_path(yaml_name):
                     rules.errors.append(
@@ -621,6 +657,10 @@ def load_rules(repo_dir, cfg, root=None, base=None, head=None):
                     text = (_blob(repo, tree, tree_name) if from_base
                             else yaml_path.read_text(
                                 encoding="utf-8", errors="replace"))
+                    if text is None:
+                        rules.errors.append(
+                            "rules: cannot read %s (a link that cannot be "
+                            "followed in the commit)" % yaml_name)
                 except Exception as exc:
                     rules.errors.append(
                         "rules: cannot read %s (%s)" % (yaml_name, exc))
@@ -748,6 +788,9 @@ def load_rules(repo_dir, cfg, root=None, base=None, head=None):
                 if tree is not None:
                     body = _blob(repo, tree, relpath)
                     if body is None:
+                        rules.errors.append(
+                            "rules: cannot read %s (a link that cannot be "
+                            "followed in the commit)" % relpath)
                         continue
                 else:
                     body = (Path(repo) / relpath).read_text(
@@ -779,10 +822,10 @@ def _edited_rules(repo, base, head, cfg, yaml_name, patterns):
         return []
     own = set()
     if yaml_name:
-        own.add(posixpath.normpath(yaml_name.replace("\\", "/")))
+        own.add(posixpath.normpath(yaml_name.replace("\\", "/")).lower())
     profile = bool(getattr(cfg, "project_profile", True))
     return [path for path in out.split("\0") if path and (
-        path in own
+        path.lower() in own
         or (profile and path.lower() == PROFILE_PATH)
         or any(config_mod.match_glob(path, str(pat)) for pat in patterns))]
 

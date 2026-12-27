@@ -3406,7 +3406,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         with snapshot_mod.Snapshot(root, head=scope.head_sha) as snap:
             from . import rules as rules_mod
             rules_cfg, config_changed = rules_mod.settings_at(
-                root, cfg, scope.base_sha)
+                root, cfg, scope.base_sha, scope.head_sha)
             try:
                 if bool(getattr(rules_cfg, "project_rules", True)):
                     rules_obj = rules_mod.load_rules(
@@ -4565,7 +4565,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
     with snapshot_mod.Snapshot(root, head=scope.head_sha) as snap:
         from . import rules as rules_mod
         rules_cfg, config_changed = rules_mod.settings_at(
-            root, cfg, scope.base_sha)
+            root, cfg, scope.base_sha, scope.head_sha)
         try:
             if bool(getattr(rules_cfg, "project_rules", True)):
                 rules_obj = rules_mod.load_rules(
@@ -5406,7 +5406,7 @@ def run_eval_review(repo, base_sha, head_sha, cfg, engines=None,
     with snapshot_mod.Snapshot(root, head=head_sha) as snap:
         from . import rules as rules_mod
         rules_cfg, config_changed = rules_mod.settings_at(
-            root, cfg, scope.base_sha)
+            root, cfg, scope.base_sha, scope.head_sha)
         try:
             if bool(getattr(rules_cfg, "project_rules", True)):
                 rules_obj = rules_mod.load_rules(
