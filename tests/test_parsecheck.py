@@ -18,6 +18,8 @@ from radarhound import tempsweep
 from radarhound.engines.fake import FakeEngine
 from radarhound.scope import ChangedFile, Scope
 
+LFS_POINTER = ("version https://git-lfs.github.com/spec/v1\n"
+               "oid sha256:" + "0" * 64 + "\nsize 12\n")
 HAS_NODE = bool(parsecheck._node(Path(__file__).resolve().parent))
 GOOD_JS = "const label = 'a b';\nfunction show() { return label; }\n"
 # A real line break inside a quoted string: the script cannot load.
@@ -136,7 +138,7 @@ class ParseCheckTest(unittest.TestCase):
                 # The new text is known not to parse: the note says so.
                 ("x = 1\n", "x = (\n", "could not be checked")):
             def fake(source, *args, _stuck=stuck, **kwargs):
-                if source == _stuck:
+                if source.replace(b"\r\n", b"\n") == _stuck.encode():
                     raise RecursionError
                 return real(source, *args, **kwargs)
 
@@ -262,6 +264,39 @@ class ParseCheckTest(unittest.TestCase):
             '[tool.poetry.group.dev.dependencies]\npython = "^3.99"\n')},
             {"a.py": "def f(:\n"})
         self.assertEqual([f["file"] for f in findings], ["a.py"])
+
+    def test_a_git_lfs_pointer_is_named_and_not_parsed(self):
+        findings, notes = self._check(
+            {"pyproject.toml": '[project]\nrequires-python = ">=3.9"\n'},
+            {"big.py": LFS_POINTER})
+        self.assertEqual(findings, [])
+        self.assertEqual(
+            notes, ["big.py: syntax not checked (a Git LFS pointer)"])
+
+    def test_a_file_that_leaves_git_lfs_broken_is_a_finding(self):
+        findings, _notes = self._check(
+            {"pyproject.toml": '[project]\nrequires-python = ">=3.9"\n',
+             "big.py": LFS_POINTER}, {"big.py": "def f(:\n"})
+        self.assertEqual([f["file"] for f in findings], ["big.py"])
+
+    def test_a_coding_line_is_followed(self):
+        self.assertEqual(self._check({}, {
+            "a.py": b"# -*- coding: latin-1 -*-\ncaf\xe9 = 1\n"}), ([], []))
+
+    def test_syntax_of_an_older_allowed_python_is_only_named(self):
+        findings, notes = self._check(
+            {"pyproject.toml": '[project]\nrequires-python = ">=3.6"\n'},
+            {"a.py": "def run(async=False):\n    pass\n"})
+        self.assertEqual(findings, [])
+        self.assertIn("the project allows Python 3.6", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_an_import_that_is_not_code_does_not_make_a_module(self):
+        findings, _notes = self._check({}, {"a.js": (
+            "/*\nimport nothing\n*/\nimport('./x.js');\n"
+            "with (Math) { PI; }\nvar a = 'open\n")})
+        self.assertEqual([(f["file"], f["line_start"]) for f in findings],
+                         [("a.js", 6)])
 
     def test_a_folder_left_behind_is_swept(self):
         base = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()

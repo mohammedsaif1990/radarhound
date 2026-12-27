@@ -55,6 +55,8 @@ _POETRY_PYTHON = re.compile(
 _NEEDS_NODE = re.compile(
     r"\"engines\"\s*:\s*\{[^}]*?\"node\"\s*:\s*\""
     r"\s*(?:>=|\^|~|>|=)?\s*v?(\d+)")
+#: What a file that Git LFS keeps holds in Git: not its text.
+_LFS = b"version https://git-lfs.github.com/spec/"
 _NODE_LINE = re.compile(r"(?:script\.cjs|module\.mjs):(\d+)")
 _NODE_MESSAGE = re.compile(r"(?m)^(SyntaxError: .+?)\r?$")
 
@@ -84,15 +86,14 @@ def _node(root):
     return None
 
 
-def _python_error(text):
-    """``(line, message)`` when Python cannot load ``text``, else None. It is
+def _python_error(data):
+    """``(line, message)`` when Python cannot load ``data``, else None. It is
     compiled, never run: a ``return`` outside a function parses and still
-    does not load."""
+    does not load. The bytes are read as the file's own coding line says."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            compile(text.lstrip("\ufeff"), "<changed file>", "exec",
-                    dont_inherit=True)
+            compile(data, "<changed file>", "exec", dont_inherit=True)
     except SyntaxError as exc:
         return (exc.lineno or 1, "SyntaxError: %s" % exc.msg)
     except (ValueError, RecursionError, MemoryError) as exc:
@@ -116,8 +117,8 @@ def _node_version(node):
     return done.stdout.decode("ascii", "replace").strip()
 
 
-def _node_error(node, path, text):
-    """``(line, message)`` when node reads ``text`` neither as a script nor
+def _node_error(node, path, data):
+    """``(line, message)`` when node reads ``data`` neither as a script nor
     as a module, else None. The file is checked, never run."""
     names = ["script.cjs", "module.mjs"]
     if path.endswith(".cjs"):
@@ -130,9 +131,8 @@ def _node_error(node, path, text):
         with tempfile.TemporaryDirectory(
                 prefix="rh-parse-", ignore_cleanup_errors=True) as folder:
             for name in names:
-                with open(os.path.join(folder, name), "w", encoding="utf-8",
-                          newline="") as handle:
-                    handle.write(text.lstrip("\ufeff"))
+                with open(os.path.join(folder, name), "wb") as handle:
+                    handle.write(data.removeprefix(b"\xef\xbb\xbf"))
                 done = subprocess.run(
                     [node, "--check", name], cwd=folder, env=_node_env(),
                     stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
@@ -141,8 +141,10 @@ def _node_error(node, path, text):
                 errors.append(done.stderr.decode("utf-8", "replace"))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise _Unchecked("`node --check` gave %s" % type(exc).__name__)
-    # A file with an import or an export is meant as a module.
-    module = re.search(r"(?m)^\s*(?:import|export)\b", text)
+    # A file with an import or an export is meant as a module. One that a
+    # comment or a string holds, and ``import(...)``, do not make it one.
+    code = _only_code(data.decode("utf-8", "replace"), js=True)
+    module = re.search(r"(?m)^\s*(?:import\b(?!\s*\()|export\b)", code)
     error = errors[-1] if module else errors[0]
     # Node prints the source line first: its own message is the last one.
     line, messages = _NODE_LINE.search(error), _NODE_MESSAGE.findall(error)
@@ -151,24 +153,25 @@ def _node_error(node, path, text):
     return (int(line.group(1)) if line else 1, messages[-1])
 
 
-def _is_link(root, sha, path):
-    """True when ``path`` is a symbolic link: its blob is only the target."""
+def _blob(root, sha, path):
+    """The bytes of the regular file ``path`` at ``sha``, or None. The blob
+    of a symbolic link is only its target, not the text of a file."""
     from . import gitutil
 
     try:
-        entry = gitutil.run(["ls-tree", sha, "--", path], cwd=root)
+        entry = gitutil.run(["ls-tree", sha, "--", path], cwd=root).split()
     except Exception:
-        return False
-    return entry.startswith("120000 ")
-
-
-def _not_utf8(root, sha, path):
-    """True when the blob of ``path`` is not UTF-8. ``_show_text`` reads a
-    wrong byte as U+FFFD, which a file may also hold as text."""
-    done = subprocess.run(["git", "show", "%s:%s" % (sha, path)],
+        return None
+    if not entry or entry[0] not in ("100644", "100755"):
+        return None
+    done = subprocess.run(["git", "cat-file", "blob", entry[2]],
                           cwd=str(root), capture_output=True)
+    return done.stdout if done.returncode == 0 else None
+
+
+def _not_utf8(data):
     try:
-        done.stdout.decode("utf-8")
+        data.decode("utf-8")
     except UnicodeDecodeError:
         return True
     return False
@@ -180,10 +183,11 @@ def _checker(path, node, version):
     if lower.endswith(_PYTHON):
         return _python_error, "Python %s" % platform.python_version()
     if lower.endswith(_JAVASCRIPT) and node:
-        def check(text):
+        def check(data):
+            text = data.decode("utf-8", "replace")
             if "@flow" in text or _DIALECT.search(_only_code(text, js=True)):
                 raise _Dialect("JSX, Flow or a decorator")
-            return _node_error(node, lower, text)
+            return _node_error(node, lower, data)
         return check, "`node --check` of Node %s" % (version or "(unknown)")
     return None
 
@@ -226,16 +230,20 @@ def parse_findings(root, scope):
         if not checker or item.path.lower().endswith(skip):
             continue
         check, name = checker
-        text = _show_text(root, scope.head_sha, item.path)
-        if not text:
+        data = _blob(root, scope.head_sha, item.path)
+        if not data:
             continue
-        if len(text) > _MAX_CHARS:
+        if data.startswith(_LFS):
+            notes.append(
+                "%s: syntax not checked (a Git LFS pointer)" % item.path)
+            continue
+        if len(data.decode("utf-8", "replace")) > _MAX_CHARS:
             notes.append("%s: syntax not checked (over %d characters)"
                          % (item.path, _MAX_CHARS))
             continue
         try:
-            error = check(text)
-            if error is None or _is_link(root, scope.head_sha, item.path):
+            error = check(data)
+            if error is None:
                 continue
         except _Dialect:
             dialects.append(item.path)
@@ -243,21 +251,21 @@ def parse_findings(root, scope):
         except _Unchecked as exc:
             notes.append("%s: syntax not checked (%s)" % (item.path, exc))
             continue
-        # Read as UTF-8: another encoding shows as this mark.
-        if "\ufffd" in text and _not_utf8(root, scope.head_sha, item.path):
+        # A file in another encoding with no coding line is not judged.
+        if _not_utf8(data):
             notes.append(
                 "%s: syntax not checked (the file is not UTF-8)" % item.path)
             continue
         line, message = error
-        # What stood at the start of this review's range, or at its base. The
-        # blob of a link is only its target, not an earlier text of the file.
+        # What stood at the start of this review's range, or at its base. A
+        # link and a Git LFS pointer are not an earlier text of the file.
         old_path = item.old_path or item.path
         # A renamed file is read as what it was, not as what it is now.
         earlier = (_checker(old_path, node, version) or checker)[0]
         before = []
         for sha in (scope.range_from, scope.base_sha):
-            old = _show_text(root, sha, old_path)
-            if old and not _is_link(root, sha, old_path):
+            old = _blob(root, sha, old_path)
+            if old is not None and not old.startswith(_LFS):
                 before.append(old)
         parsed, unknown = False, None
         for old in before:
@@ -286,12 +294,16 @@ def parse_findings(root, scope):
                 "%s does not parse; it looks like a sample or a template "
                 "(%s, line %d: %s)" % (item.path, name, line, message))
             continue
-        if (item.path.lower().endswith(_PYTHON) and not stated
+        # Python 3.7 made names of older Python into keywords.
+        if (item.path.lower().endswith(_PYTHON)
+                and (not stated or min(stated) < 7)
                 and not any(sign in message for sign in _EVERY_PYTHON)):
-            notes.append(
-                "%s does not parse with %s (line %d: %s); the project states "
-                "no minimum Python, so it may be written for a newer one"
-                % (item.path, name, line, message))
+            why = ("the project allows Python 3.%d, so it may be written for "
+                   "an older one" % min(stated) if stated else
+                   "the project states no minimum Python, so it may be "
+                   "written for a newer one")
+            notes.append("%s does not parse with %s (line %d: %s); %s"
+                         % (item.path, name, line, message, why))
             continue
         was = ("The version before this change parses."
                if before else "The file is new.")
