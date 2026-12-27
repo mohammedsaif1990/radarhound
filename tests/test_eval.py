@@ -10,9 +10,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import eval as eval_mod
+from radarhound import gitutil
 from radarhound import lessons as lessons_mod
+from radarhound import snapshot as snapshot_mod
 from radarhound.cli import main
 from radarhound.engines.fake import FakeEngine
 
@@ -235,10 +238,17 @@ class EvalRunTest(unittest.TestCase):
         eval_lessons_before = (
             self.repo / ".radarhound" / "memory-eval" / "lessons.jsonl"
         ).read_bytes()
+        md_files = [self.repo / ".radarhound" / name / "lessons.md"
+                    for name in ("memory", "memory-eval")]
+        md_before = [md.read_bytes() if md.exists() else None
+                     for md in md_files]
         eval_mod.run_eval(
             self.repo, str(key_path), cfg, mrs="316",
             no_memory=True, repeat=1,
             engines={"fake": engine})
+        self.assertEqual(
+            [md.read_bytes() if md.exists() else None for md in md_files],
+            md_before)
         self.assertEqual(
             (self.repo / ".radarhound" / "state.json").read_bytes(),
             state_before)
@@ -248,6 +258,36 @@ class EvalRunTest(unittest.TestCase):
         self.assertTrue(
             (self.repo / ".radarhound" / "memory-eval" / "lessons.jsonl"
              ).read_bytes() == eval_lessons_before)
+
+    def test_a_write_made_while_the_eval_runs_stays(self):
+        # #452: an eval must not put the stores back to how it found them.
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
+        engine = _hunt_verify_engine(_hunt_one(), json.dumps(
+            {"key": 0, "rh": 0, "match": "same"}))
+        store = self.repo / ".radarhound" / "findings.jsonl"
+        line = b'{"fp": "meanwhile", "status": "declined"}\n'
+        real = eval_mod.build_eval_matcher_task
+
+        def meanwhile(*args):
+            with open(store, "ab") as handle:
+                handle.write(line)
+            lessons_mod.add_lesson(
+                self.repo, "check", [], "Added meanwhile.", source="manual")
+            return real(*args)
+
+        with mock.patch.object(
+                eval_mod, "build_eval_matcher_task", meanwhile), \
+                redirect_stdout(io.StringIO()):
+            eval_mod.run_eval(
+                self.repo, str(key_path), cfg, mrs="316",
+                no_memory=True, repeat=1, engines={"fake": engine})
+        self.assertTrue(store.read_bytes().endswith(line))
+        self.assertEqual(
+            [item["text"] for item in lessons_mod.load_lessons(self.repo)],
+            ["Added meanwhile."])
 
     def test_repeat_2_writes_two_lines_and_prints_mean_spread(self):
         from radarhound.config import load as load_config
@@ -274,10 +314,54 @@ class EvalRunTest(unittest.TestCase):
         self.assertIn("mean", text)
         self.assertIn("spread", text)
         self.assertIn("MR 316", text)
+        # No engine was chosen for this run.
+        self.assertNotIn("--engine", text)
+        self.assertEqual([json.loads(line)["engines"] for line in lines],
+                         [{}, {}])
         eval_dir = self.repo / ".radarhound" / "eval" / run_id
         self.assertTrue((eval_dir / "316-r1.json").is_file())
         self.assertTrue((eval_dir / "316-r2.json").is_file())
         self.assertTrue((eval_dir / "extras.md").is_file())
+
+    def _canary(self, *names):
+        path = self.repo / ".radarhound" / "canary.json"
+        entry = json.loads(path.read_text(encoding="utf-8"))["fake"]
+        path.write_text(json.dumps({name: entry for name in names}),
+                        encoding="utf-8")
+
+    def test_another_verify_engine_is_scored_by_the_same_matcher(self):
+        self._canary("fake", "other")
+        key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
+        matcher = json.dumps({"key": 0, "rh": 0, "match": "same"})
+        engines = {name: _hunt_verify_engine(_hunt_one(), matcher)
+                   for name in ("fake", "other")}
+        out = io.StringIO()
+        with redirect_stdout(out):
+            _run_id, recalls = eval_mod.run_eval(
+                self.repo, str(key_path), no_memory=True, repeat=1,
+                engines=engines, hunt_mode="sweep",
+                engine_choice={"verify": "other"})
+        self.assertEqual(recalls, [1.0])
+        self.assertIn("chosen on the command line for this run: verify=other",
+                      out.getvalue())
+        asked = [call["task"] for call in engines["other"].calls]
+        self.assertEqual(len(asked), 1)
+        self.assertTrue(asked[0].startswith("## Findings under review"))
+        self.assertTrue(any("Match each key finding" in call["task"]
+                            for call in engines["fake"].calls))
+        line = (self.repo / ".radarhound" / "eval.jsonl").read_text(
+            encoding="utf-8")
+        self.assertEqual(json.loads(line)["engines"], {"verify": "other"})
+
+    def test_an_engine_without_a_canary_ends_the_eval_at_once(self):
+        key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
+        for choice, code in (("verify=codex", 3), ("codex", 2)):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(main(["eval", str(key_path), "--no-memory",
+                                       "--engine", choice]), code)
+            self.assertIn("radarhound: --engine: ", err.getvalue())
+        self.assertFalse((self.repo / ".radarhound" / "eval").exists())
 
     def _failing_eval(self, fails, streak, repeat=2, parallel_mrs=1):
         """Run the eval over three MRs; ``fails(kind, count)`` says if the
@@ -327,6 +411,23 @@ class EvalRunTest(unittest.TestCase):
         self.assertNotIn("mean recall", out)
         self.assertIn("eval stopped (MR 316: engine failing: ", err)
         self.assertIn("; 0 of 2 repeats finished", err)
+
+    def test_a_git_error_stops_the_eval(self):
+        real = snapshot_mod.Snapshot.__enter__
+        seen = []
+
+        def full_disk(snapshot):
+            seen.append(snapshot)
+            if len(seen) == 5:
+                raise gitutil.GitError("cannot add the worktree")
+            return real(snapshot)
+
+        with mock.patch.object(snapshot_mod.Snapshot, "__enter__", full_disk):
+            _counts, lines, _out, err = self._failing_eval(
+                lambda kind, count: False, streak=1)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("eval stopped (MR 317: git error: cannot add the "
+                      "worktree); 1 of 2 repeats finished", err)
 
     def test_a_failing_matcher_stops_the_eval(self):
         counts, lines, _out, err = self._failing_eval(

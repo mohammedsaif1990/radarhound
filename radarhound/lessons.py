@@ -12,12 +12,12 @@ applies to ``check`` lessons only: a check lesson with ``hits >= 10`` and
 ``usefulness <= 0`` is retired (``retired = "usefulness <= 0 after N
 uses"``), checked after every distillation and every feedback.
 ``suppress`` and ``fact`` lessons never retire on usefulness; they retire
-only by ``rh lessons retire`` or by a distill ``retire`` op.
+only by ``rh lessons retire`` or ``replace``, or by a distill ``retire`` op.
 """
 
 from __future__ import annotations
 
-import json
+import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +29,7 @@ LESSONS_MD = "memory/lessons.md"
 
 KINDS = ("check", "suppress", "fact")
 
-_SOURCES_MR_RE = re.compile(r"^[^!]+!(\d+)#")
+_SOURCES_MR_RE = re.compile(r"^(?:[^!]+!|[^!#]+#)(\d+)#")
 
 
 def _now():
@@ -88,35 +88,23 @@ def _lessons_file(root_or_path, memory_dir=None):
 def load_lessons(root_or_path, memory_dir=None):
     """Load lessons from a repo root or an explicit jsonl path.
 
-    Returns a list of lesson dicts (``[]`` when missing). Blank lines are
-    skipped.
+    Returns a list of lesson dicts (``[]`` when missing). Damaged lines
+    are skipped, and a count that is infinite starts again at 0.
     """
     path = _lessons_file(root_or_path, memory_dir)
-    if not path.exists():
-        return []
-    lessons = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get("id"):
-            lessons.append(record)
+    lessons = fsutil.load_json_lines(path, "id")
+    for lesson in lessons:
+        for name, value in lesson.items():
+            if isinstance(value, float) and math.isinf(value):
+                lesson[name] = 0
     return lessons
 
 
 def save_lessons(root_or_path, lessons, memory_dir=None):
     """Rewrite the lessons store atomically (one JSON record per line)."""
     path = _lessons_file(root_or_path, memory_dir)
-    if path.parent and str(path.parent) not in ("", "."):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for lesson in sorted(lessons, key=lambda item: item.get("id", "")):
-            handle.write(json.dumps(lesson) + "\n")
-    fsutil.replace_retry(tmp, path)
+    fsutil.write_json_lines(
+        path, sorted(lessons, key=lambda item: item.get("id", "")), "id")
     return path
 
 
@@ -142,7 +130,7 @@ def get_lesson(lessons, lesson_id):
     return None
 
 
-COUNTERS = ("hits", "accepted", "declined")
+COUNTERS = ("hits", "accepted", "declined", "miss_catches")
 
 
 def _count(lesson, name):
@@ -152,31 +140,42 @@ def _count(lesson, name):
         return 0
 
 
-def counters(lessons):
-    """``{id: {counter: n}}``: the counts a long run started from."""
-    return {lesson.get("id"): {name: _count(lesson, name)
-                               for name in COUNTERS}
-            for lesson in lessons or [] if lesson.get("id")}
+def merge_run(lessons, start, disk):
+    """The lessons to save after a long run (#452).
 
-
-def merge_counters(lessons, start, disk):
-    """Add to ``lessons`` the counts others recorded since ``start`` (#74).
-
-    A distillation holds the lessons for minutes while ``rh feedback``,
-    ``rh learn`` or a review bump counters on disk; saving its own list
-    would undo those. For each lesson known at the start and on disk, the
-    change on disk since the start is added."""
-    on_disk = {lesson.get("id"): lesson for lesson in disk or []
-               if lesson.get("id")}
+    ``start`` has the lessons as the run read them, ``lessons`` what the run
+    made of them and ``disk`` what is there now. A distillation holds the
+    lessons for minutes while commands add, retire, edit and count them
+    (#74), so what is on disk stands and only what the run changed is added
+    to it: its new lessons, under a free id, its counts, its sources, and
+    each other field nobody else changed."""
+    before = {lesson.get("id"): lesson for lesson in start or []}
+    merged = [dict(lesson) for lesson in disk or []]
+    on_disk = {lesson.get("id"): lesson for lesson in merged}
     for lesson in lessons or []:
         lid = lesson.get("id")
-        if lid not in start or lid not in on_disk:
+        old = before.get(lid)
+        if old is None:
+            if lid in on_disk:
+                lesson = dict(lesson, id=next_id(merged))
+            merged.append(lesson)
+            on_disk[lesson.get("id")] = lesson
             continue
-        for name in COUNTERS:
-            delta = _count(on_disk[lid], name) - start[lid].get(name, 0)
-            if delta:
-                lesson[name] = _count(lesson, name) + delta
-    return lessons
+        now = on_disk.get(lid)
+        if now is None:
+            continue  # removed meanwhile
+        for name, value in lesson.items():
+            if value == old.get(name):
+                continue
+            if name in COUNTERS:
+                now[name] = (_count(now, name) + _count(lesson, name)
+                             - _count(old, name))
+            elif name == "source":
+                had = list(now.get(name) or [])
+                now[name] = had + [item for item in value if item not in had]
+            elif now.get(name) == old.get(name):
+                now[name] = value
+    return merged
 
 
 def is_active(lesson):
@@ -305,43 +304,82 @@ def save_and_regenerate(root, lessons, memory_dir=None):
     regenerate_md(root, lessons, memory_dir)
 
 
+def save_with(root, lessons, write, memory_dir=None):
+    """Save ``lessons`` and then call ``write()``, which saves what they
+    come from. When that fails, the lessons on disk are taken back, so the
+    same command run again counts everything once."""
+    before = load_lessons(root, memory_dir)
+    save_lessons(root, lessons, memory_dir)
+    try:
+        write()
+    except Exception:
+        save_lessons(root, before, memory_dir)
+        raise
+    regenerate_md(root, lessons, memory_dir)
+
+
+def count_with(root, changes, write, memory_dir=None):
+    """Add ``changes``, ``{(lesson id, counter): number}``, to the counts of
+    the lessons and save them with ``write()`` (:func:`save_with`)."""
+    if not any(changes.values()):
+        write()
+        return
+    lessons = load_lessons(root, memory_dir)
+    for (lesson_id, name), delta in changes.items():
+        lesson = get_lesson(lessons, lesson_id)
+        if lesson is None or not delta:
+            continue
+        lesson[name] = max(0, _count(lesson, name) + delta)
+    check_retirement(lessons)
+    save_with(root, lessons, write, memory_dir)
+
+
 def add_lesson(root, kind, scope, text, source="manual",
-               memory_dir=None):
+               memory_dir=None, replaces=None):
     """Append one lesson; returns the new record.
 
     ``scope`` is a list of globs (``[]`` = whole repo). ``text`` must be
-    1-300 chars.
+    1-300 chars. ``replaces`` is the id of the lesson that the new one
+    retires, in the same write (#363).
     """
     if kind not in KINDS:
         raise ValueError("bad kind: %r" % (kind,))
     text = str(text or "")
     if not 1 <= len(text) <= 300:
         raise ValueError("lesson text must be 1-300 chars")
-    lessons = load_lessons(root, memory_dir)
-    record = {
-        "id": next_id(lessons),
-        "kind": kind,
-        "scope": list(scope or []),
-        "text": text,
-        "source": [source] if isinstance(source, str) else list(source or []),
-        "hits": 0,
-        "accepted": 0,
-        "declined": 0,
-        "miss_catches": 0,
-        "created": _now(),
-        "last_used": _now(),
-        "retired": False,
-    }
-    lessons.append(record)
-    save_and_regenerate(root, lessons, memory_dir)
+    from . import feedback as feedback_mod
+
+    with feedback_mod.store_lock(root, memory_dir):
+        lessons = load_lessons(root, memory_dir)
+        record = {
+            "id": next_id(lessons),
+            "kind": kind,
+            "scope": list(scope or []),
+            "text": text,
+            "source": ([source] if isinstance(source, str)
+                       else list(source or [])),
+            "hits": 0,
+            "accepted": 0,
+            "declined": 0,
+            "miss_catches": 0,
+            "created": _now(),
+            "last_used": _now(),
+            "retired": False,
+        }
+        for lesson in lessons:
+            if replaces and lesson.get("id") == replaces:
+                lesson["retired"] = "replaced by %s" % record["id"]
+        lessons.append(record)
+        save_and_regenerate(root, lessons, memory_dir)
     return record
 
 
 def sources_mrs(lesson):
-    """Return the set of MR numbers cited in a lesson's ``source`` list.
+    """Return the set of MR and PR numbers in a lesson's ``source`` list.
 
-    Parses sources with ``^[^!]+!(\\d+)#`` (covers import ``#<i>`` and
-    GitLab ``#n<note id>``); ``fp:`` and ``manual`` sources carry no MR.
+    Reads ``<repo>!<mr>#...`` (import ``#<i>`` and GitLab ``#n<note id>``)
+    and GitHub's ``<repo>#<pr>#n<comment id>``; ``fp:`` and ``manual``
+    sources carry no number.
     """
     numbers = set()
     for source in (lesson or {}).get("source") or []:
@@ -449,6 +487,7 @@ __all__ = [
     "LESSONS_PREAMBLE",
     "add_lesson",
     "check_retirement",
+    "count_with",
     "get_lesson",
     "is_active",
     "lesson_line",
@@ -460,6 +499,7 @@ __all__ = [
     "render_section",
     "save_and_regenerate",
     "save_lessons",
+    "save_with",
     "select_for_chunk",
     "sources_mrs",
     "usefulness",

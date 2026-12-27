@@ -566,6 +566,15 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(merged["minutes"], 1.5)
         self.assertEqual(merged["deduped"], 1)
 
+    def test_the_failure_kinds_are_those_of_the_newer_run(self):
+        old, new = {"timed out": 2}, {"exit 1": 1}
+        for resumed, expected in ((new, new), ({}, old), (None, old)):
+            merged = resume_mod.merge_payload(
+                {"failure_kinds": old}, {"failure_kinds": resumed},
+                "20260103-000000-aaaaaaa", "9.9.9", [],
+                resumed_ran_probe=True)
+            self.assertEqual(merged["failure_kinds"], expected)
+
     def test_time_by_pass_and_grouping_merged(self):
         merged, _chunks, _scope = self._merged()
         by_pass = {row["pass"]: row
@@ -879,7 +888,8 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
             calls={"count": 0},
             chunks=[{"files": ["a.py"], "diff_lines": 1}],
             questions=[_question(1, "ok"), _question(2, "failed")],
-            findings=[], mode_hidden=[_finding("H1")])
+            findings=[], mode_hidden=[
+                dict(_finding("H1"), group=1, group_head=True)])
         (reviews_dir / (source["id"] + ".json")).write_text(
             json.dumps(source), encoding="utf-8")
 
@@ -899,6 +909,9 @@ class ResumedKeepsSourceModeHiddenTest(unittest.TestCase):
         fps = [item.get("fp") for item in (data.get("mode_hidden") or [])
                if isinstance(item, dict)]
         self.assertEqual(fps.count("H1"), 1)
+        # The groups of the first run are numbered on their own.
+        self.assertNotIn("group", data["mode_hidden"][0])
+        self.assertNotIn("group_head", data["mode_hidden"][0])
 
 
 class FilterNewFindingsMissingFpTest(unittest.TestCase):

@@ -49,6 +49,19 @@ class ScopedPinsTest(unittest.TestCase):
         self.assertIn("(scoped)", findings[0]["title"])
         self.assertIn("Scope:", findings[0]["body"])
 
+    def test_the_scope_is_named_without_its_comments(self):
+        test = (
+            'val t = read("src/Foo.kt")\n'
+            'assertThat(t.substringAfter("x") // the body\n'
+            '    .substringBefore("y")).contains("keep")\n'
+        )
+        repo, base, head = _repo("x[ gone ]y", test, base_foo="x[ keep ]y")
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        findings = structure_mod.stale_text_pins(repo, _scope(base, head), _cfg())
+        self.assertEqual(len(findings), 1)
+        self.assertIn('.substringAfter("x") .substringBefore("y").',
+                      findings[0]["body"])
+
     def test_chained_named_scope(self):
         base_foo = "x[ keep ]y tail"
         head_foo = "x[ gone ]y tail"

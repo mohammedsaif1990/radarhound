@@ -1,4 +1,4 @@
-"""Review --mr/--post: diff_refs range, missing head, dry-run (B3)."""
+"""Review --mr/--post: diff_refs range, missing head, one note (B3)."""
 
 import io
 import json
@@ -46,16 +46,22 @@ def _make_repo():
 
 
 class FakeGlab:
-    """Fake GlabClient: MR fetch + discussions (GET only)."""
+    """Fake GlabClient: MR fetch, discussions and one posted note."""
 
     def __init__(self, mr_data):
         self.mr_data = mr_data
         self.paths = []
+        self.posted = []
 
-    def api(self, path):
+    def api(self, path, method="GET", fields=None):
         self.paths.append(path)
-        if isinstance(path, (list, tuple)):
-            raise AssertionError("post should never call the client")
+        if path == "user":
+            return {"username": "reviewer"}
+        if method == "POST":
+            self.posted.append(fields["body"])
+            return {"id": 1}
+        if "/notes" in path:
+            return []
         if "merge_requests/10" in path and "discussions" not in path:
             return dict(self.mr_data)
         if "discussions" in path:
@@ -170,7 +176,7 @@ class MrPostTest(unittest.TestCase):
             run_review(repo=self.repo, post=True, engines=_engines())
         self.assertEqual(raised.exception.code, 2)
 
-    def test_post_prints_dry_run_with_positions_and_marker(self):
+    def test_post_writes_one_note(self):
         from radarhound.review import run_review
 
         client = FakeGlab(self._mr_data())
@@ -178,20 +184,11 @@ class MrPostTest(unittest.TestCase):
         with redirect_stdout(out):
             info = run_review(repo=self.repo, mr=10, post=True,
                               client=client, engines=_engines())
-        text = out.getvalue()
-        self.assertIn("DRY-RUN:", text)
-        self.assertIn("position[base_sha]=%s" % self.base, text)
-        self.assertIn("position[start_sha]=%s" % self.base, text)
-        self.assertIn("position[head_sha]=%s" % self.head, text)
-        self.assertIn("position[new_path]", text)
-        self.assertIn("position[new_line]", text)
-        self.assertIn("position[position_type]", text)
-        self.assertIn("<!-- radarhound fp=", text)
-        # Real posting never happens: the fake saw only GET paths.
-        self.assertTrue(client.paths)
-        for path in client.paths:
-            self.assertNotIn("POST", path)
-            self.assertIsInstance(path, str)
+        self.assertNotIn("DRY-RUN", out.getvalue())
+        self.assertEqual(len(client.posted), 1)
+        self.assertIn("Wrong print", client.posted[0])
+        self.assertIn("<!-- radarhound fp=", client.posted[0])
+        self.assertIsNone(info["post_error"])
         self.assertIn("diff_refs", info)
 
 

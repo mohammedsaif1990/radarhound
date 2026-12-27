@@ -125,6 +125,12 @@ class ModeFilterScoutTest(unittest.TestCase):
         self.assertEqual(len(shown), 1)
         self.assertEqual(hidden, [])
 
+    def test_minor_code_confirmed_users_shown(self):
+        finding = _finding("minor users", stakes="users")
+        shown, hidden = review_mod.mode_filter([finding], "scout")
+        self.assertEqual(shown, [finding])
+        self.assertEqual(hidden, [])
+
     def test_minor_code_confirmed_unknown_stakes_shown(self):
         finding = _finding("unknown stakes", stakes=None)
         shown, hidden = review_mod.mode_filter([finding], "scout")

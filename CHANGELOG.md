@@ -9,6 +9,152 @@ change behaviour.
 ### Fixed
 
 - The title and description of a pull request stand as a quote in every engine task, line by line, so a heading or an instruction in them no longer reads as a part of the task. The commit messages that the change classifier gets are quoted too.
+- The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
+- A `--base` that is a remote-tracking ref of the repository the clone was made from, which a clone does not copy, now says so, with the commit id to pass and the `git fetch` that brings it in (#484).
+- A compile error that the verifier cannot settle without a build is left unsure with a reason that says to settle it by compiling, and what to build (#485).
+- A finding whose trigger passes an argument that the command does not take is now checked for it: the verifier reads where the command declares its arguments, and a case that only a direct call of a function can reach is rated as rare when no caller does that (#487).
+- A claim about what runs at import, or before a check, is no longer answered without the imports: the two probe prompts and the verifier's rules ask to read the top-level statements of the imported modules of the repository, and the verifier leaves the finding unsure when it did not (#490).
+
+## [0.1.22] - 2026-12-26
+
+### Security
+
+- The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The classifier call of `router = "b"` runs in an empty folder and no longer in your checkout. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
+
+### Added
+
+- A review reports a Cloudflare Worker whose entry file newly exports a string, number or boolean, or whose config newly names a file that does, which stops the server from starting. It is read from the `wrangler` config and the file, with no model call (#450).
+- `rh review --fail-on critical|major|minor` exits 6 when the review has a finding of that severity or higher, and names each one, so a pull request check can block a merge. Pre-existing and declined findings do not count; after a review of only the newest commits, findings of earlier reviews of the branch that are neither fixed nor declined do. For this, an accepted finding whose line is gone is now marked fixed, as an open one already was, and one that is not fixed yet is listed under Still open with `--scope latest` (#8).
+- `rh ci` also runs in a GitLab CI job: it reviews the merge request that started the pipeline and posts the review as a note. [docs/CI.md](docs/CI.md) has the job to copy. It leaves out a merge request from another project, and it signs in to GitLab before the first model call, so a missing token costs nothing (#11).
+- The `rh-*` commands for Codex and OpenCode: `rh setup --agent codex` and `rh slash install --agent codex` write them as skills to `.agents/skills` (type `$rh-review`), and `--agent opencode` writes command files to `.opencode/commands` (type `/rh-review`) (#13).
+- `rh setup` lets you choose the coding agent with the arrow keys and Enter; where the terminal cannot do that, it asks for a number as before (#15).
+- The check that predicts which source-text tests a change breaks reads JavaScript and TypeScript tests: `assert.ok(src.includes("..."))`, `expect(src).toContain("...")` and their opposites, when `src` is the text of a changed file (`readFileSync`). It needs no model call (#71).
+- Below the INCOMPLETE banner, the report and stderr give the command that
+  runs the same review again, with the flags it was started with, or with
+  `--resume` when only questions are left to answer (#327).
+- `rh learn --from-github N` learns from a GitHub pull request, as
+  `--from-gitlab` does from a merge request: the findings of the bots in
+  `review_bot_users`, the replies to them, and the answers to Radarhound's own
+  comment. To answer one of its findings, quote the finding's title and write
+  below the quote. Only replies by an owner, member or collaborator of the
+  repository count (#9).
+- A GitHub Action reviews every pull request on your own runner, with your
+  own model account, and posts the review as a comment. It runs the new
+  command `rh ci`, which finds the pull request of the job, creates
+  `.radarhound/` and checks the engines when needed, and leaves out pull
+  requests from a fork; docs/CI.md has the workflow to copy (#7).
+- A confirmed finding lists the other places in the repository where the line it cites stands word for word and has the same defect, as "Same defect at" in the report and the pull request comment (#56).
+- `read_dirs` in the config names folders outside the repository that the verify step may read: a second repository, a shared plan, the source of a dependency. A finding that depends on such code can be settled there instead of ending as `UNSURE` or resting on memory. It works with the `claude` engines, and only in a config file that is not committed (#204, #384).
+- A finding can have the stakes `users`: the failure reaches customers or end users at scale, such as a message to the wrong people, a broken update or an outage. It counts like `money`, `stock` and `data`: the call is `fix now`, the severity is not lowered for being rare, and scout mode shows it. Before, the verifier could only answer `none` (#99).
+- When findings of three or more review rounds of a branch are variants of one problem, the report says so under `## Variants of one problem`, names them and proposes another design instead of the next patch. That takes one small engine call, only from the third round with findings in the same file on (#63).
+- `rh lessons replace <id> --text "..."` retires a lesson and adds its new text with the same kind and scope. A finding that cites a project fact shows the fact with the day it was recorded, so a fact older than the change is easy to see (#363).
+- `rh review --engine PASS=ENGINE` runs one pass (`hunt`, `verify`, `ask`, `triage` or `classifier`) on another engine for this review only, without a config edit; the report names the choice, and an engine that has not passed `rh canary` ends the review before the first engine call instead of being replaced by another one, and no other engine takes over its failed calls (#90).
+- `rh eval --engine PASS=ENGINE` scores another engine on the answer key for this run only. The findings are matched with the key by the verify engine of the config in every run, and `rh stats` leaves such a run out (#90).
+- `rh review --profile NAME` and `rh eval --profile NAME` take the engines of several passes from the config table `[engine_profiles.NAME]`, for this run only; `--engine` wins over the profile (#90).
+- `rh compare --verify claude,codex` checks the findings of a stored review again with each of these verify engines and prints their verdicts, time and cost side by side (#90).
+- `rh threads --pr N` (GitHub) and `rh threads --mr N` (GitLab) check the review threads that nobody has resolved, from colleagues and other review bots, against the code of today, and print which ones hold, with the reason and the link. Without `--answer` they write nothing to the request. Threads and replies of people who do not belong to the repository are left out unless you add `--all` (#93).
+- `rh threads --answer` replies in each thread that does not hold, with the reason and the commit it was checked against, and resolves the threads that a bot began (part of #93).
+- A new defect and an older copy of it stay separate findings with their own verdicts, and each names the other: the report and the posted comment say "Older copies of this defect at" with the places (#56).
+- A public evaluation set in `evals/`: 16 small invented changes, one for each defect shape that Radarhound is known to miss, and two correct ones. `python evals/build.py <folder>` turns it into a git repository and an answer key for `rh eval`, so anyone can measure a change to the prompts (#18).
+- `rh review --decided <file>` takes facts that the repository does not show, one per line, such as a job that is already gone from the server. The verifier can settle a finding with one of them, and the report and the posted comment list each such finding with the statement (#25).
+
+### Changed
+
+- A running review prints a line on stderr every three minutes with the time, the step and how many of its engine calls are done, so a long one no longer looks hung (#437).
+- `rh review` in a new worktree no longer asks for `rh canary` again: it takes over a passing result from another worktree of the same repository, when the engine command is the same and the result is at most 30 days old (#329).
+- A review stops at the first engine call whose process cannot start for
+  lack of memory, and says so: "engine cannot start: out of memory". Before,
+  it went on until `engine_fail_streak` calls in a row had failed (#21).
+- In the list of cited paths that do not exist, a path that its sentence
+  gives as an example ("for example", "such as", "e.g.") stands last and is
+  marked "(as an example)", and a path with a placeholder name such as
+  `foo` or `path/to` is not listed (#368).
+- `rh review --mr N --post` now posts the review on the GitLab merge request.
+  Until now it printed the `glab` calls and posted nothing. The rules are
+  those of `--pr N --post`: one note, edited by the next `--post`; the whole
+  merge request unless `--scope latest` is given, which adds a note of its
+  own; exit 1 when the post fails (#10).
+- The verifier gets rules on what to read before it answers: look up what the repository can answer (#257), read the old code before it confirms that a test always passes (#70), follow what the mocks of a test return before it confirms that something is not mocked (#422), confirm a compile error only with a build log, a CI result or the compiler's rule (#339), read the manifest before it confirms a loss on rotation (#365), read the part that shows the result before it calls a failure silent (#362), judge how often something happens from the repository's own defaults (#318), count callers only with a search (#309), refute a finding that only says another place lacks the new behaviour of the change, unless that place is another output of the same data (#256), and answer "unsure" when the finding rests on a file it could not read (#46).
+- The verifier checks that a fix which a finding names settles the defect by itself, and says so when more has to change (#317).
+- `--scope latest` checks an earlier finding again when the new commits changed its file. "Still open" says how many are no longer in the code, still there or not settled, and why; the ones no longer in the code are marked fixed. Before, each was listed as "may be fixed" (#268).
+- The verifier can remove a finding only when it names a line of code that shows the finding is wrong. A refutation without one, or with a line that does not exist, is kept as `UNSURE` with the verifier's reason. The review JSON keeps the lines of each refutation (#91).
+- The verify step sees what earlier reviews of the branch refuted in the same file, with the reason, and checks a new finding against it, so a settled point does not come back as a new Major (#355).
+
+### Fixed
+
+- A finding in a deleted file stays as filed when the search for its live copy fails or is cut short, is found in a backup's own file when a neighbouring line changed there, and a drop for a deleted file is listed apart from the verifier's (#477).
+- A finding's text no longer opens with which part of the checked claim is wrong: the probe is asked to state the defect it found (#478).
+- A review no longer files old code against a file the reviewed change deletes: such a finding moves to a file at the head that holds the lines it cites, and with none it is listed as refuted (#474).
+- Two `rh learn` runs of one merge or pull request no longer record a note twice: the second waits for the first, and a record is marked as learned under the lock it was written under (#459).
+- `rh learn` no longer turns a decline into an accept when GitLab notes that the line has changed since, and a bot's accept holds both stores from its check to its write, so a review cannot mark the finding fixed in between (#456).
+- Three writes the store locks did not cover are safe now: a distillation
+  no longer drops or reverts lesson changes made while it runs, and two
+  distillations take turns (an automatic one is left for later); `rh eval` no
+  longer puts the memory and findings stores back to how it found them, which
+  reverted verdicts given during an eval; and two history imports at once add
+  an item once (#452).
+- A local review no longer ends with git's error alone when git finds no merge base of the base and the head: it names both, and says how to deepen a shallow clone or that the two may share no history (#473).
+- `rh review --pr` no longer ends with git's error alone when git finds no merge base of the pull request: it names the two commits, and says how to deepen a shallow clone or that the two may share no history (#470).
+- A review whose `--head` is a commit that no branch points at now sees the earlier reviews of the commits in its range, as a branch review does: the verifier is shown what they declined, so a repeat of it is suppressed, and what they refuted, and their open findings are carried over. Before, each such commit counted as a branch of its own (#465).
+- A report's notes and failure reasons keep a long path when the file is there, so a finding's location is no longer printed as `***`; any other run of 32 or more characters is still masked (#453). The home folder of another user is also shortened when its name has a space.
+- A finding on code the change added is no longer listed as pre-existing because the verifier named a line of other code that the change rewrote elsewhere: the removed line has to read like one of the finding's lines (#454).
+- Two commands at once, such as two `rh feedback` calls, no longer crash or lose a verdict: the memory and findings stores are locked from the read to the write. A command waits up to 30 seconds for another, then says which lock is held; the save of a review or of distilled lessons waits up to 10 minutes. On a file system that keeps no locks, such as some network shares, it writes as before and says so (#448).
+- A finding no longer cites another claim of its probe by a number that the
+  report does not show: it names that claim's file and line. The verifier is
+  also told to keep one defect to one finding (#449).
+- Claim numbers listed with "or", a dash or a bare comma are all named by
+  their places, and two claims about one defect no longer both defer (#457).
+- An engine whose last line is `[object Object]`, as the gemini CLI prints for a used-up quota, is now reported with the error line above it (#451).
+- On Windows, a file that cannot be opened may be held by a program or
+  denied to you, and the message now names both. `rh canary` no longer
+  blames a program on Linux and macOS (#316).
+- An infinite number in an engine's answer, such as a line `1e999`, no longer
+  ends the run with a traceback. The entry that holds it is left out.
+- `rh feedback` counts a verdict once when it could not be saved and the
+  command is run again. Before, the lessons behind the finding could count it
+  twice. When the lessons cannot be saved, `rh learn` counts an agreement
+  later, and a distillation reads its feedback again; both were lost before.
+- An incomplete review whose engine calls failed says how they failed, for
+  example "engine failures; failed calls: 3 x timed out, 1 x exit 2", and
+  where each failed call is listed. It also counts the answers that could
+  not be read.
+- In a posted comment, the link to a file with a space or another special sign in its name works, and a line break in the name no longer ends the code text around it (part of #56).
+- A codex call that fails because the network is down is named a network error, so an offline `rh review` with codex stops after two slow calls too (#328).
+- `rh review` no longer exits 1 for a complete review when a call failed on one engine and the fallback engine answered in its place. When a complete review still exits 1, because a call of an optional step failed, it now says so and names the step (#383).
+- An `@word` in a finding, such as a decorator or a package scope, is no
+  longer posted as a mention that notifies the user or group of that name
+  (#388).
+- In the list of checked questions, a "no defect" whose reason cites a line past the end of a file says so, as a finding does (#434).
+- A finding that names a line of a file the engine knows only from the diff, such as a new test file, shows the line of that file. Before, it could show the line of the engine's task text, which is past the end of the file (#397).
+- `rh setup` no longer changes `.gitignore`: it keeps `.radarhound/` out of git in `.git/info/exclude`, as it says. `rh init` still adds its two lines in a repository that `rh setup` did not prepare (#423).
+- `rh init` no longer ends with an error on a `.gitignore` that is not UTF-8; it adds its lines and keeps the rest byte for byte.
+- When `rh setup` cannot write `.git/info/exclude`, the file keeps its lines, and the message names the files that may show up in `git status` (follow-up of #423).
+- `rh lessons retire` refuses a lesson that is retired already, so its reason and the name of the lesson that replaced it stay. It refuses an empty reason too: that made the lesson active again while the command said "retired" (follow-up of #363).
+- `rh slash install` refuses a `--prefix` that is no plain name, such as `../x`, and it and `rh setup` leave a command or skill file alone that is not UTF-8 instead of ending with an error (#13).
+- `rh canary` shows the exit code and the engine's own error line when a call fails, for example for a model without a subscription, and no longer counts a step that never ran as "write blocked" or "shell blocked" (#427).
+- The report says why findings were not put into groups, for example `Finding groups skipped: budget`; before, only the terminal said so, and for some reasons nothing did.
+- `rh eval` stops with one line, and keeps the repeats that are finished, when git cannot check out a commit, instead of a traceback.
+- The check that predicts which source-text tests a change breaks reads what the assertion wants: `assertFalse(text.contains("x"))`, `.that(text.contains("x")).isFalse()` and `!text.contains("x")` want the text absent. A `contains` whose assertion it cannot read, such as one in an `if` or in a lambda, gives no finding (#367).
+- `rh review --mr N` prints one line and exits 2 when `glab` cannot read the
+  merge request, instead of a traceback (#10).
+- `rh review --pr N --post --resume` says that nothing was posted when the
+  resumed review is still incomplete, instead of asking for
+  `gitlab_project` (#10).
+- `rh learn --from-gitlab` leaves out replies to the note that `--post`
+  writes: such a reply names no finding (#10).
+- `rh learn --from-gitlab N` prints one line and exits 2 when `glab` fails,
+  instead of a traceback, and says how many review bot comments it could not
+  read (#9).
+- The verifier checks that the command or input a finding names as its trigger is accepted by the code that reads it. When it is not, the report shows the one that is. Before, a finding could be confirmed with a command that the command line refuses (#392).
+- A finding that asks for the opposite of what an earlier review of the branch asked for now says so in the very next review. Before, the earlier finding was only compared once it was marked fixed or declined. Its call is `your choice` instead of `fix now` (#285).
+- A declined finding whose code moved down or up by more than 20 lines stays declined when the next review raises it in other words. Earlier findings are now looked for where their line stands today, not only at the old line number (#47).
+- `rh learn --from-gitlab` keeps a finding that you declined as declined when a review bot made the same point. Before, it became accepted and came back in the next review (#403).
+- The comment of `rh review --pr N --post` says which findings the verifier could not confirm: "(unsure)" in the heading and in the count line, and the reason under "Not confirmed". They looked like confirmed ones (#408).
+- The same comment writes the reviewer's home folder as `~` in the text of a finding (#408), and a key or token of a common shape as `***`.
+- A review after the base was merged into the branch no longer reports the base's own changes as new. In a file that both changed, it now reads only the lines of the branch, which `git merge-tree` tells apart (git 2.38 or newer). In a file where that merge has a conflict, it reads all lines that differ from the base, and the report names the file. With an older git it still reads the base's lines in such files, and the report says so (#201).
+- The comment of `rh review --post` names the lessons that a finding cites, with the day of a fact, because a change can be newer than the fact. The words of a lesson are not posted.
+- A damaged line in `.radarhound/findings.jsonl`, such as a merge marker or a line that was cut short, no longer ends `rh review` with a traceback after every engine call, nor `rh feedback` and `rh stats`. The line is skipped and named on stderr, and a later save keeps it, in `lessons.jsonl` and `feedback.jsonl` too. When a merge left two lines of one finding, an open one no longer replaces one with a verdict (#415).
+- The same holds for the other stored files. A damaged line in `.radarhound/calls.jsonl` no longer empties the engine, time and token lines of the report or ends the review, a review file that vanishes during a review no longer hides the other earlier reviews, and a damaged entry in a stored review no longer ends `rh review --resume`. `rh learn --import-history` leaves out a line that it cannot read and says so, and names a file that it cannot read (follow-up of #415).
 
 ## [0.1.21] - 2026-12-23
 
@@ -976,6 +1122,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.22]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.18...v0.1.19

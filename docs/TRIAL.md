@@ -3,7 +3,9 @@
 Every number here comes from the author's own records up to 2026-11-30. The
 code is private, so projects are called A to D and merge requests MR 1 to
 MR 11. Nobody outside has checked these numbers; `rh eval` and `rh stats`
-exist so that you can produce your own.
+exist so that you can produce your own, and the
+[evaluation set](../evals/README.md) gives everyone the same changes to
+score.
 
 RH is Radarhound. "The paid reviewer" is a commercial AI code review
 service that ran on the same merge requests. It is not named here.

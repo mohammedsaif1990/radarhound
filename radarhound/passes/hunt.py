@@ -66,6 +66,16 @@ def load_doc_lenses():
     return bundled.text("hunt_doc_lenses.md")
 
 
+def diff_offset(task, diff):
+    """How many lines of ``task`` come before ``diff``, or None without
+    it. An engine reads the task as a file, so it counts a line that it
+    knows only from the diff from the top of the task (#397)."""
+    diff = (diff or "").rstrip()
+    lines = "\n" + task
+    start = lines.find("\n" + diff) if diff else -1
+    return None if start < 0 else lines.count("\n", 0, start)
+
+
 def build_task(chunk_files, chunk_diff, changed_files, prefix=None,
                lessons=None, context=None, context_max_chars=8000,
                is_doc=False, code_lenses=None, doc_lenses=None,
@@ -170,7 +180,7 @@ def _candidate_to_finding(obj, valid, allowed):
     try:
         line_start = int(obj["line_start"])
         line_end = int(obj["line_end"])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 1e999 is infinite
         return None
     evidence = obj["evidence"]
     if not isinstance(evidence, list):
@@ -437,7 +447,7 @@ def files_read_from_output(text):
         if isinstance(obj, dict) and obj.get("done") is True:
             try:
                 return int(obj.get("files_read", 0))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return 0
     return 0
 
@@ -499,6 +509,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
     primary failures new chunks go to the first fallback.
     """
     from .. import calllog as calllog_mod
+    from .. import progress
     from .. import router as router_mod
 
     if rules is None:
@@ -647,7 +658,8 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 pack = related_mod.build_pack(
                     root, getattr(scope, "head_sha", ""),
                     getattr(scope, "range_from", ""),
-                    chunk_file_list, cfg)
+                    chunk_file_list, cfg,
+                    starts=getattr(scope, "starts", None))
                 related_text = pack.text or ""
                 related_stats = dict(pack.stats or {})
             except Exception as exc:
@@ -752,6 +764,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
     findings_by_chunk = {}
     final_meta = {}
     provisional_failed = {}
+    retried_records = {}
     call_records = []
     task_by_number = {number: task for number, _f, task, _d in tasks}
     is_doc_by_number = {number: bool(_d) for number, _f, _t, _d in tasks}
@@ -792,6 +805,8 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
             return None
 
         while True:
+            progress.note(stage, len(tasks) - len(pending_new)
+                          - len(retry_queue) - len(in_flight), len(tasks))
             while len(in_flight) < parallel:
                 nxt = _take_next()
                 if nxt is None:
@@ -838,29 +853,11 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
             # when no slot can take more work.
             if (pending_new or retry_queue) and not in_flight:
                 break
-            # When budget blocks further submits, still drain in-flight.
-            # Check whether further submits are possible.
-            more_possible = bool(pending_new or retry_queue) and (
-                budget.check(reserve_pct) is None)
-            done_set = None
-            if more_possible and len(in_flight) >= parallel:
-                from concurrent.futures import wait as _wait
-
-                done_set, _ = _wait(
-                    list(in_flight), return_when=FIRST_COMPLETED)
-            elif in_flight and not more_possible:
-                # Drain everything that is running.
-                from concurrent.futures import wait as _wait2
-
-                done_set, _ = _wait2(list(in_flight))
-                # After draining, remaining pending are skipped.
-            elif in_flight:
-                from concurrent.futures import wait as _wait3
-
-                done_set, _ = _wait3(
-                    list(in_flight), return_when=FIRST_COMPLETED)
-            else:
-                break
+            # Take each result as it comes, also when nothing more can start:
+            # the progress line counts it, and a failed call is asked again
+            # while the others still run.
+            done_set, _ = wait(
+                list(in_flight), return_when=FIRST_COMPLETED)
             for future in list(done_set or []):
                 meta = in_flight.pop(future, None)
                 if meta is None:
@@ -944,6 +941,7 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     retry_queue.append(number)
                     provisional_failed[number] = (
                         use_name, int(rc or 0), answer)
+                    retried_records[number] = call_records[-1]
                     continue
                 provisional_failed.pop(number, None)
                 if stage == "ask":
@@ -1314,6 +1312,12 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     budget.check(reserve_pct) is not None):
                 # Budget hit: drain in-flight without new submits.
                 continue
+        # The fallback engine answered for a failed call: nothing is
+        # missing from the review, so the call does not count (#383).
+        for number, record in retried_records.items():
+            if final_meta.get(number, {}).get("status") == "ok":
+                record["failed"] = False
+                record["recovered"] = True
         # A failed chunk whose retry never ran (budget) stays failed.
         retried_never_submitted = False
         for number, prov in list(provisional_failed.items()):
@@ -1375,9 +1379,13 @@ def run_hunt(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
         for number, _files, _task, _is_doc in tasks:
             for finding in findings_by_chunk.get(number, []):
                 finding["chunk"] = number
+                if stage != "ask":
+                    finding["diff_offset"] = diff_offset(
+                        _task, chunk_diff(_files))
                 findings.append(finding)
     finally:
         pool.shutdown(wait=True)
+        progress.clear()
 
     if stage != "ask":
         findings.sort(key=lambda item: (item["chunk"], item["file"]))

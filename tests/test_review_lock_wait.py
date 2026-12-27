@@ -336,14 +336,16 @@ class ReviewLockWaitTest(unittest.TestCase):
             with mock.patch.object(review_mod, "_wait_for_review_lock",
                                    side_effect=fake_wait):
                 with mock.patch.object(review_mod, "_run_review_impl",
-                                       return_value={"id": "x"}):
+                                       return_value={"id": "x"}) as review:
                     with mock.patch("radarhound.project.find_root",
                                      return_value=root):
                         with redirect_stderr(io.StringIO()) as err:
                             info = review_mod.run_review(
                                 repo=tmp, base="main", head="feat",
-                                no_fetch=True, wait_lock=True)
+                                no_fetch=True, wait_lock=True,
+                                fail_on="major")
         self.assertEqual(info, {"id": "x"})
+        self.assertEqual(review.call_args.kwargs["fail_on"], "major")
         self.assertEqual(len(waits), 2)
         self.assertNotIn("another review is running in this repo",
                          err.getvalue())

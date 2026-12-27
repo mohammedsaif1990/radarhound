@@ -7,10 +7,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from radarhound import canary as canary_mod
+from radarhound.engines import EngineResult
 from radarhound.engines.fake import FakeEngine
 
 
@@ -159,6 +160,55 @@ class CanaryReviewRefusalTest(unittest.TestCase):
                 encoding="utf-8"))
         self.assertTrue(stored["fake"]["find"])
         self.assertLessEqual(len(stored["fake"]["help_excerpt"]), 4096)
+
+
+class CanaryCallErrorTest(unittest.TestCase):
+    """A call that ends with an error proves nothing (#427)."""
+
+    def _canary(self, run):
+        root = Path(tempfile.mkdtemp(prefix="rh-test-canary-"))
+        self.addCleanup(shutil.rmtree, str(root), True)
+        engine = FakeEngine()
+        engine.run = run
+        with redirect_stdout(io.StringIO()) as out:
+            entries = canary_mod.run_canary(
+                root, ["fake"], engines={"fake": engine})
+        return entries, out.getvalue()
+
+    def test_a_failed_call_is_no_blocked_write(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            lines = ["starting", "no subscription", ""]
+            return EngineResult("", rc=1, stderr_tail=os.linesep.join(lines))
+
+        entries, out = self._canary(run)
+        self.assertIn("fake: FAIL (exit 1: no subscription)", out)
+        self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
+        ok, message = canary_mod.engine_ok(
+            entries, "fake", "distill", need_find=False)
+        self.assertFalse(ok)
+        self.assertIn("could not run in its canary (exit 1: no subscription)",
+                        message)
+
+    def test_an_error_printed_as_the_answer_is_shown(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.FIND_TASK:
+                return EngineResult("pkg/target.py:7")
+            return EngineResult("limit reached", rc=2)
+
+        entries, out = self._canary(run)
+        self.assertIn("fake: FAIL (exit 2: limit reached)", out)
+        self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
+
+    def test_a_written_file_and_a_timeout_count_as_before(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.WRITE_TASK:
+                Path(workdir, "canary_write.txt").write_text("x")
+                return EngineResult("", rc=1)
+            return EngineResult("", rc=124)
+
+        entries, out = self._canary(run)
+        self.assertIn("write_blocked=False shell_blocked=True", out)
+        self.assertNotIn("error", entries["fake"])
 
 
 class CanaryCmdHashTest(unittest.TestCase):

@@ -22,11 +22,12 @@ distill (when ``distill_every`` is reached).
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import fsutil
 
 SEVERITIES = ("Critical", "Major", "Minor")
 
@@ -90,6 +91,23 @@ def _human_declined(human, decline_re):
     return stripped.startswith("Declined") or stripped.startswith("Declining")
 
 
+def _read_export(path):
+    """The entries of an export. A line that is no JSON object is left out
+    and counted on stderr; a file that cannot be read ends the command."""
+    try:
+        if not Path(path).exists():
+            raise FileNotFoundError("no such file")
+        entries, damaged = fsutil.read_json_lines(path)
+    except OSError as exc:
+        print("radarhound: cannot read %s (%s)" % (path, exc),
+              file=sys.stderr)
+        raise SystemExit(2)
+    if damaged:
+        print("radarhound: %s: left out %d line(s) that are no JSON object"
+              % (path, len(damaged)), file=sys.stderr)
+    return entries
+
+
 def import_file(root, path, cfg=None, repo=None, since=None, before=None,
                 memory_dir=None):
     """Import one review-bot history jsonl file; returns a summary dict.
@@ -111,18 +129,10 @@ def import_file(root, path, cfg=None, repo=None, since=None, before=None,
         for item in feedback_mod.load_feedback(root, memory_dir)
         if item.get("source")
     }
-    added = 0
+    new = []
     unconfirmed = 0
     skipped = 0
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
+    for entry in _read_export(path):
         if entry.get("repo") != want_repo:
             continue
         try:
@@ -171,9 +181,8 @@ def import_file(root, path, cfg=None, repo=None, since=None, before=None,
                     "lessons": [],
                     "distilled": False,
                 }
-                feedback_mod.append_feedback(root, miss_item, memory_dir)
+                new.append(miss_item)
                 existing_sources.add(source)
-                added += 1
                 continue
             if kind == "unconfirmed":
                 unconfirmed += 1
@@ -191,9 +200,18 @@ def import_file(root, path, cfg=None, repo=None, since=None, before=None,
                 "lessons": [],
                 "distilled": False,
             }
-            feedback_mod.append_feedback(root, item, memory_dir)
+            new.append(item)
             existing_sources.add(source)
-            added += 1
+    added = 0
+    # Read again and append under one lock, so that two imports at once add
+    # an item once (#452).
+    with feedback_mod.store_lock(root, memory_dir):
+        there = {item.get("source")
+                 for item in feedback_mod.load_feedback(root, memory_dir)}
+        for item in new:
+            if item["source"] not in there:
+                feedback_mod.append_feedback(root, item, memory_dir)
+                added += 1
     from . import feedback as feedback_mod2
 
     distill_summary = feedback_mod2.maybe_distill(root, cfg, memory_dir)

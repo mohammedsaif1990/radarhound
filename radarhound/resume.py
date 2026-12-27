@@ -199,6 +199,15 @@ def validate_resume_args(args, source_pre_existing=None):
         _fail("--resume cannot be used with --hunt-mode sweep")
     if _get("again"):
         _fail("--resume cannot be used with --again")
+    if _get("engine_choice"):
+        _fail("--resume cannot be used with --engine: a resumed review keeps "
+              "the engines of its first part")
+    if _get("profile") is not None:
+        _fail("--resume cannot be used with --profile: a resumed review "
+              "keeps the engines of its first part")
+    if _get("decided") is not None:
+        _fail("--resume cannot be used with --decided: a resumed review keeps "
+              "the statements of its first part")
     pre = _get("pre_existing")
     if (pre is not None and source_pre_existing is not None
             and str(pre) != str(source_pre_existing)):
@@ -502,7 +511,14 @@ def merge_tokens(source, resumed, calls):
 
 
 def merge_grouping(*groupings):
-    """Merge grouping dicts: findings/groups summed, ran ORed."""
+    """Merge grouping dicts: findings/groups summed, ran ORed. The reason is
+    the last one that the report shows, else that of the last part."""
+    from .output import QUIET_GROUPING
+
+    reasons = [""] + [str(group.get("reason") or "")
+                      for group in groupings if isinstance(group, dict)]
+    reason = ([text for text in reasons if text not in QUIET_GROUPING]
+              or reasons)[-1]
     findings = sum(int(_num((group or {}).get("findings"))) or 0
                    for group in groupings if isinstance(group, dict))
     groups = sum(int(_num((group or {}).get("groups"))) or 0
@@ -510,7 +526,7 @@ def merge_grouping(*groupings):
     ran = any(bool((group or {}).get("ran")) for group in groupings
               if isinstance(group, dict))
     return {"ran": bool(ran), "findings": int(findings),
-            "groups": int(groups)}
+            "groups": int(groups), "reason": reason}
 
 
 def _union_by_fp(*lists):
@@ -621,6 +637,8 @@ def merge_payload(source, resumed, new_review_id, running_version,
     merged["budget_hit"] = (resumed.get("budget_hit")
                             if resumed.get("budget_hit") is not None
                             else source.get("budget_hit"))
+    merged["failure_kinds"] = (resumed.get("failure_kinds")
+                               or source.get("failure_kinds") or {})
     for key in ("findings", "refuted", "suppressed", "still_open",
                 "carried", "tracked", "mode_hidden", "hunt_failures",
                 "verify_failures", "rules_errors"):
@@ -644,6 +662,8 @@ def merge_payload(source, resumed, new_review_id, running_version,
     try:
         merged["lesson_texts"] = output_mod.cited_lessons(
             merged, all_lessons or [])
+        merged["lesson_facts"] = output_mod.fact_dates(
+            merged["lesson_texts"], all_lessons)
     except Exception:
         pass
     try:

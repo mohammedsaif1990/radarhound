@@ -409,6 +409,33 @@ class PullRequestReviewTest(unittest.TestCase):
         self.assertIn("HTTP 403", info["post_error"])
         self.assertIn("the review is saved", err)
 
+    def _no_merge_base(self, shallow):
+        """The message of a review whose head shares no history."""
+        _git(self.repo, "checkout", "-q", "--orphan", "alone")
+        _git(self.repo, "commit", "-q", "-m", "shares no history")
+        self.head = _git(self.repo, "rev-parse", "HEAD").strip()
+        if shallow:
+            (self.repo / ".git" / "shallow").write_bytes(
+                (self.head + "\n").encode("ascii"))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            github_mod.resolve_pr(
+                self.repo, FakeGh(self._pr()), "acme/widget", 7)
+        self.assertEqual(raised.exception.code, 2)
+        for text in ("no merge base for pull request #7", self.base_tip[:7],
+                     self.head[:7]):
+            self.assertIn(text, err.getvalue())
+        return err.getvalue()
+
+    def test_no_merge_base_in_a_full_clone_says_the_histories_differ(self):
+        text = self._no_merge_base(shallow=False)
+        self.assertIn("may share no history", text)
+        self.assertNotIn("--unshallow", text)
+
+    def test_no_merge_base_in_a_shallow_clone_names_the_fix(self):
+        self.assertIn("git fetch --unshallow",
+                      self._no_merge_base(shallow=True))
+
     def test_pr_and_mr_together_or_post_alone_exit_2(self):
         from radarhound.review import run_review
 
@@ -499,6 +526,88 @@ class RepoAndFetchTest(unittest.TestCase):
         self.assertTrue(github_mod._has_commit(self.repo, head))
 
 
+class MentionTest(unittest.TestCase):
+    def test_an_at_word_in_a_finding_notifies_nobody(self):
+        body = github_mod.comment_body({"id": "r1", "findings": [{
+            "fp": "a" * 16, "severity": "Major", "file": "a.py",
+            "line_start": 1, "title": "@cached hides the error",
+            "body": "Ask @acme/core.", "trigger": "Call (@retry)."}]},
+            "acme/widget", "b" * 40)
+        self.assertIn("### Major: @\u200bcached hides", body)
+        self.assertIn("Ask @\u200bacme/core.", body)
+        self.assertIn("Call (@\u200bretry).", body)
+
+    def test_code_and_addresses_stay_as_they_are(self):
+        for text in ("Use `@cached` here", "``a ` @b``", "mail a@b.example",
+                     "[x](https://h.example/@types/a.ts#L1)",
+                     "see https://h.example/@types/a.ts", "a @ b",
+                     "```py\n@cached\ndef f():\n```\nend",
+                     "```\n@a\n```py\n@b\n```", "~~~\n@cached\n",
+                     "   ```\r\n@a\r\n   ```", "````\n```\n@a\n````"):
+            with self.subTest(text):
+                self.assertEqual(github_mod._no_mentions(text), text)
+
+    def test_a_backtick_that_opens_no_code_hides_no_mention(self):
+        for text in ("a ` b @ann", "a ` b\n\n@ann ` c", "\\` @ann `",
+                     "`` a ` @ann", "```x``` @ann", "```py\nx\n```\n@ann",
+                     "(https://h.example/a)@ann", "<https://h.example>@ann",
+                     "```\r\nx\r\n```\r\n@ann", "```\nx\n```` \n@ann",
+                     "```\r\nx\r\n``` \r\n@ann",
+                     "```\r\nx\r\n````\r\n@ann",
+                     "    ```\n@ann"):
+            with self.subTest(text):
+                self.assertEqual(github_mod._no_mentions(text),
+                                 text.replace("@", "@\u200b"))
+
+
+class KeyTest(unittest.TestCase):
+    WORD = "abcd" + "1234efgh"
+
+    def test_a_posted_review_shows_no_key(self):
+        body = github_mod.comment_body({"id": "r1", "findings": [{
+            "fp": "a" * 16, "severity": "Major", "file": "a.py",
+            "line_start": 1, "title": "glpat-%s is in the code" % self.WORD,
+            "body": "Line 1 sets password = '%s'." % self.WORD,
+            "trigger": "Send Bearer %s." % self.WORD, "verdict": "UNSURE",
+            "unsure_why": "sk-%s may be a test key" % self.WORD}]},
+            "acme/widget", "b" * 40)
+        for part in ("### Major: *** is in the code",
+                     "Line 1 sets password = '***'.", "Send Bearer ***.",
+                     "**Not confirmed:** *** may be a test key"):
+            self.assertIn(part, body)
+        self.assertIn("/blob/%s/a.py" % ("b" * 40), body)
+
+    def test_words_about_keys_and_code_stay_as_they_are(self):
+        from radarhound.engines import mask_private
+
+        for text in ("the key is read once", "key: str, token: Optional",
+                     "the bearer\nhandler2024 reads it",
+                     "cache_key = build_key_v2(order)", "token=request2.token",
+                     "password=None", "sort(key=len)", "pk_orders_2024",
+                     "test_a_token_that_is_too_long_gets_cut_at_2000",
+                     "app/src2/main/java/com/Token.java:120",
+                     "fixed in %s" % ("0a1b2c3d" * 5)):
+            with self.subTest(text):
+                self.assertEqual(mask_private(text), text)
+
+    def test_the_known_shapes_of_keys_are_masked(self):
+        from radarhound.engines import mask_private
+
+        for start in ("sk-ant-", "sk_live_", "ghp_", "github_pat_", "xoxb-"):
+            with self.subTest(start):
+                self.assertEqual(mask_private(start + "abcd1234"), "***")
+        name = "SECRET_KEY: "
+        bearer = "Bearer \t"
+        for text, shown in (
+                (bearer + self.WORD, bearer + "***"),
+                ("AKIA" + "ABCD1234" * 2, "***"),
+                (".".join(["eyJ" + "abc123"] * 3), "***"),
+                (name + "ab/cd+" + "12345==", name + "***"),
+                ('"token": "abcd1234"', '"token": "***"')):
+            with self.subTest(text):
+                self.assertEqual(mask_private(text), shown)
+
+
 class CommentBodyTest(unittest.TestCase):
     def test_incomplete_and_long_reviews(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",
@@ -565,6 +674,47 @@ class CommentBodyTest(unittest.TestCase):
         # Most severe first, so a cut drops the least severe.
         self.assertLess(body.index("### Major: Leak"),
                         body.index("### Minor: Small thing"))
+
+    def test_an_unsure_finding_says_so_and_why(self):
+        # #408: it looked like a confirmed one.
+        def finding(title, **extra):
+            return dict({"severity": "Major", "title": title,
+                         "file": "f.py", "line_start": 1, "line_end": 1,
+                         "body": "Body.", "fp": title}, **extra)
+
+        body = github_mod.comment_body({
+            "id": "r1", "range": "a..b", "findings": [
+                finding("Real", verdict="CONFIRMED"),
+                finding("Doubt", verdict="UNSURE", unsure=True,
+                        unsure_why="the caller\nis not here"),
+                finding("Weak test", verdict="UNSURE", kind="test")]})
+        self.assertIn("3 findings in `a..b`: 3 Major (2 unsure).", body)
+        self.assertIn("### Major: Real\n", body)
+        self.assertIn("### Major: Doubt (unsure)\n", body)
+        self.assertIn("**Not confirmed:** the caller is not here\n", body)
+        self.assertIn("### Major: Weak test (tests) (unsure)\n", body)
+        self.assertIn("**Not confirmed:** it needs a human look\n", body)
+        self.assertEqual(body.count("**Not confirmed:**"), 2)
+
+    def test_the_home_folder_of_the_reviewer_is_not_posted(self):
+        # #408 review: the comment is public, the report is not.
+        from unittest import mock
+
+        home = "\\".join(["C:", "Users", "me"])
+        with mock.patch.object(Path, "home", return_value=home):
+            body = github_mod.comment_body({
+                "id": "r1", "range": "a..b", "findings": [{
+                    "severity": "Major", "file": "f.py", "line_start": 1,
+                    "title": "Reads %s" % home,
+                    "body": "See `%s\\a.py`." % home,
+                    "trigger": "opens C:/Users/me/b.py",
+                    "verdict": "UNSURE",
+                    "unsure_why": "no right to read %s\\c.py" % home}]})
+        self.assertIn("### Major: Reads ~ (unsure)\n", body)
+        self.assertIn("See `~\\a.py`.", body)
+        self.assertIn("**Trigger:** opens ~/b.py\n", body)
+        self.assertIn("**Not confirmed:** no right to read ~\\c.py\n", body)
+        self.assertNotIn("Users", body)
 
     def test_an_incomplete_review_says_why_and_names_a_sleep(self):
         payload = {"id": "r1", "range": "a..b", "status": "incomplete",

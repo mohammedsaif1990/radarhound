@@ -465,7 +465,10 @@ def _cfg_bool(cfg, name, default=True):
         return default
 
 
-def build_pack(root, head_sha, range_from, chunk_files, cfg, git=None):
+def build_pack(root, head_sha, range_from, chunk_files, cfg, git=None,
+                 starts=None):
+    """``starts`` names the files whose diff starts elsewhere than at
+    ``range_from`` (see ``scope.Scope``)."""
     from . import gitutil as gitutil_mod
     from . import router as router_mod
 
@@ -566,7 +569,8 @@ def build_pack(root, head_sha, range_from, chunk_files, cfg, git=None):
     for path_text in code_files:
         try:
             diff_text = git(["diff", "-U0",
-                             "%s..%s" % (range_from, head_sha),
+                             "%s..%s" % ((starts or {}).get(
+                                 path_text, range_from), head_sha),
                              "--", path_text])
         except Exception as exc:
             errors.append("diff %s: %s" % (path_text, exc))

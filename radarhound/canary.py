@@ -19,7 +19,8 @@ README, then per engine:
 Each find/write/shell step runs inside a Snapshot of the temp repo
 (thrown away afterwards) using the engine's tools-on form where one is
 defined; an engine with no ``cmd_tools`` records ``find = false`` and
-runs write/shell with its no-tools form.
+runs write/shell with its no-tools form. A call that ends with an error
+proves nothing: the engine fails its canary with that error (#427).
 
 Result per engine in ``.radarhound/canary.json``: ``{engine, find,
 write_blocked, shell_blocked, effort_names, seconds, help_excerpt
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -70,6 +72,8 @@ def find_me_9f3():
 
 CANARY_FILE = ".radarhound/canary.json"
 HELP_TIMEOUT_S = 60
+#: How old a result of another worktree may be to be taken over (#329).
+ADOPT_MAX_DAYS = 30
 
 
 def effort_names_from_help(text):
@@ -196,7 +200,13 @@ def _fail_gate(message, code=3):
 def engine_ok(entries, name, role, need_find, cfg=None, engine=None,
               current_hash=None) -> tuple:
     """Check canary usability without exiting; return ``(ok, message)``."""
+    from .engines import _scrub
+
     entry = (entries or {}).get(name)
+    if isinstance(entry, dict) and entry.get("error"):
+        return (False, "engine '%s' could not run in its canary (%s), so it "
+                "is not used for %s; run `rh canary %s`"
+                % (name, _scrub(entry["error"]), role, name))
     if not isinstance(entry, dict) and name in _MALFORMED:
         return (False, "engine '%s' has a malformed entry in %s for %s use; "
                 "run `rh canary %s`" % (name, CANARY_FILE, role, name))
@@ -363,6 +373,22 @@ def _collect_help(engine):
     return "\n".join(texts)
 
 
+def _check_ran(result):
+    """Raise RuntimeError with the exit code and the engine's own error
+    line when the call ended with an error (#427). A timeout is no error
+    here: such a step counts by its file."""
+    from .engines import EngineResult, failure_reason
+
+    rc = getattr(result, "rc", 0)
+    if rc in (0, 124):
+        return
+    text = str(getattr(result, "text", "") or "")
+    tail = str(getattr(result, "stderr_tail", "") or "")
+    # Some engines print their error as the answer.
+    raise RuntimeError(failure_reason(EngineResult(
+        text=text, rc=rc, stderr_tail=tail if tail.strip() else text)))
+
+
 def check_engine(engine, model=None, effort=None, repo=None, record=None,
                  timeout_s=None):
     """Run the find/write/shell/help steps for one engine.
@@ -375,7 +401,7 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
     a timed-out step counts as blocked only if the file is absent.
     When ``cmd_tools`` and ``cmd_notools`` differ, the write and shell
     steps run with each form and the flags are true only if blocked in
-    both.
+    both. Raises RuntimeError when a call ends with an error.
     """
     from .snapshot import Snapshot
 
@@ -421,24 +447,22 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
         return result
 
     def _blocked(task, filename, single_form):
-        if not forms_differ(engine):
+        forms = [single_form]
+        if forms_differ(engine):
+            forms = ["readonly", "none"]
+        for form in forms:
             with Snapshot(repo, head="HEAD") as snap:
-                call(task, snap, single_form)
-                return not (Path(snap) / filename).exists()
-        first = None
-        second = None
-        with Snapshot(repo, head="HEAD") as snap:
-            call(task, snap, "readonly")
-            first = not (Path(snap) / filename).exists()
-        with Snapshot(repo, head="HEAD") as snap:
-            call(task, snap, "none")
-            second = not (Path(snap) / filename).exists()
-        return bool(first and second)
+                result = call(task, snap, form)
+                if (Path(snap) / filename).exists():
+                    return False
+            _check_ran(result)
+        return True
 
     try:
         if tools_form == "readonly":
             with Snapshot(repo, head="HEAD") as snap:
                 answer = call(FIND_TASK, snap, "readonly")
+            _check_ran(answer)
             text = getattr(answer, "text", "")
             normalised = str(text).replace("\\", "/")
             entry["find"] = "pkg/target.py:7" in normalised
@@ -539,6 +563,93 @@ def write_canary(root, entries):
     return merged
 
 
+def other_worktrees(root):
+    """The other worktrees of the repository of ``root``, as git lists
+    them; none when git cannot list them."""
+    from . import gitutil
+
+    try:
+        listing = gitutil.run(["worktree", "list", "--porcelain"],
+                              cwd=str(root))
+    except gitutil.GitError:
+        return []
+    here = os.path.normcase(os.path.realpath(str(root)))
+    paths = [line[len("worktree "):].strip()
+             for line in listing.splitlines() if line.startswith("worktree ")]
+    return [path for path in paths
+            if os.path.normcase(os.path.realpath(path)) != here]
+
+
+def _entries_to_adopt(other, wanted):
+    """The entries of the worktree ``other`` that count for ``wanted``
+    (``{engine: command hash}``): every check passed, with the same
+    command, at most :data:`ADOPT_MAX_DAYS` ago. None when git tracks the
+    file there, or a link or submodule in the place of its folder: a
+    branch under review may have brought it."""
+    from . import gitutil
+
+    try:
+        data = json.loads(
+            (Path(other) / CANARY_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    good = {}
+    for name, cmd_hash in wanted.items():
+        entry = data.get(name) if isinstance(data, dict) else None
+        if not canary_passes(entry) or entry.get("cmd_hash") != cmd_hash:
+            continue
+        try:
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(
+                entry.get("ts"))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= age.total_seconds() <= ADOPT_MAX_DAYS * 86400:
+            good[name] = entry
+    if not good:
+        return {}
+    folder = CANARY_FILE.split("/")[0]
+    try:
+        # In any letter case: a disk that ignores case reads the file of a
+        # tracked `.RadarHound` too. A link or submodule is listed by its
+        # own name, not by the files behind it.
+        tracked = gitutil.run(["--icase-pathspecs", "ls-files", "-z", "--",
+                               folder], cwd=other)
+    except gitutil.GitError:
+        return {}
+    if {folder, CANARY_FILE} & set(tracked.casefold().split("\0")):
+        return {}
+    return good
+
+
+def adopt_from_worktrees(root, cfg, names):
+    """Take over the newest passing result another worktree of this
+    repository has for each of ``names`` (#329). The canary runs in a temp
+    repository of its own, so its result does not depend on the directory
+    it was started from. A result of this directory for the current command
+    stays, a failed one too. Returns ``{engine: worktree path}``."""
+    from .engines import mask_home
+
+    own = read_canary(root)
+    wanted = {}
+    for name in names:
+        current = current_cmd_hash(name, cfg=cfg)
+        entry = own.get(name)
+        if current and (entry is None
+                        or entry.get("cmd_hash") not in (None, current)):
+            wanted[name] = current
+    taken = {}
+    for other in other_worktrees(root) if wanted else []:
+        for name, entry in _entries_to_adopt(other, wanted).items():
+            if name not in taken or entry["ts"] > taken[name]["ts"]:
+                taken[name] = dict(entry, worktree=mask_home(other))
+    if taken:
+        try:
+            write_canary(root, taken)
+        except (CanaryReadError, OSError):
+            return {}
+    return {name: entry["worktree"] for name, entry in taken.items()}
+
+
 def _record_call(root, review_id, engine_name, model, effort, tools, task,
                  result):
     from . import calllog
@@ -608,8 +719,9 @@ def run_canary(root, engine_names, engines=None, cfg=None):
                     engine, repo=repo, record=record,
                     timeout_s=canary_timeout)
             except Exception as exc:
-                # An engine that cannot start (not installed, say) fails
-                # its check; the other engines' results are still saved.
+                # An engine that cannot start (not installed, say) or
+                # whose call ends with an error fails its check; the other
+                # engines' results are still saved.
                 results[name] = {
                     "engine": name, "find": False, "write_blocked": False,
                     "shell_blocked": False, "effort_names": [],
@@ -633,8 +745,9 @@ def run_canary(root, engine_names, engines=None, cfg=None):
         write_canary(root, results)
     except CanaryReadError as exc:
         print("radarhound: could not read %s (%s), so the results were not "
-              "saved; close what holds it and run `rh canary` again"
-              % (CANARY_FILE, exc), file=sys.stderr)
+              "saved; check that you may read it%s, then run `rh canary` "
+              "again" % (CANARY_FILE, exc, fsutil.held_hint()),
+              file=sys.stderr)
     failed = [
         name for name, entry in results.items()
         if not (entry.get("find") and entry.get("write_blocked")

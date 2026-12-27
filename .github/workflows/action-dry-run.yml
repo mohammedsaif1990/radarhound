@@ -1,0 +1,25 @@
+name: action-dry-run
+
+# The action itself, without a model: it prints what it would review.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./
+        with:
+          engine-package: ""
+          args: --dry-run
+      # `--post` finds the comment of an earlier run by this name.
+      - run: test "$(gh api graphql -f query='{viewer{login}}' -q .data.viewer.login)" = 'github-actions[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -169,6 +169,18 @@ class StatsTest(unittest.TestCase):
         # Only r1 counts: r2's accepted finding has a bot_paired event.
         self.assertIn("rounds avoided: 1", text)
 
+    def test_a_run_with_other_engines_is_left_out(self):
+        line = {"ts": "2026-03-01T00:00:00", "run_id": "a", "key": "k",
+                "recall": 0.5, "engines": {}}
+        trial = dict(line, ts="2026-03-02T00:00:00", run_id="b", recall=1.0,
+                     engines={"verify": "codex"})
+        (self.repo / ".radarhound" / "eval.jsonl").write_text(
+            "%s\n%s\n" % (json.dumps(line), json.dumps(trial)),
+            encoding="utf-8")
+        _code, text = self._run(["--trend"])
+        self.assertIn("eval key k newest mean recall: 0.500", text)
+        self.assertNotIn("trend 2026-03-02", text)
+
     def test_trend_delta(self):
         base = self.repo / ".radarhound"
         with open(base / "eval.jsonl", "a", encoding="utf-8") as handle:

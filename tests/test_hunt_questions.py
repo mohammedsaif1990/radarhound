@@ -520,6 +520,23 @@ class ProbeStageB7Test(unittest.TestCase):
             "the report's Questions checked line shows them (#270)",
             changelog)
 
+    def test_probe_tasks_keep_the_claim_out_of_a_finding(self):
+        from radarhound.passes import questions as questions_mod
+
+        question = _question()
+        files = _scope_for(["a.py"]).files
+        tasks = {
+            "one claim": questions_mod.build_probe_task(
+                question, ["a.py"], "diff", files),
+            "a group": questions_mod.build_group_probe_task(
+                [question, _question(line=20)], ["a.py"], "diff", files),
+        }
+        for name, task in tasks.items():
+            with self.subTest(task=name):
+                self.assertIn(
+                    "say nothing about the claim or which part of it is "
+                    "wrong", " ".join(task.split()))
+
     def test_three_findings_truncated_to_two_by_run_questions(self):
         from radarhound.passes import questions as qmod
 

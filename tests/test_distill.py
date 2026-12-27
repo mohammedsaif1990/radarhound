@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import distill as distill_mod
 from radarhound import feedback as feedback_mod
@@ -172,6 +173,56 @@ class DistillTest(unittest.TestCase):
         self.assertIn("app!301#1", old["source"])
         for item in feedback_mod.load_feedback(self.repo):
             self.assertTrue(item["distilled"])
+
+    def test_a_lesson_changed_while_it_runs_stays_changed(self):
+        # #452: the save at the end wrote the list read at the start.
+        feedback_mod.save_feedback(
+            self.repo, [_item("accepted", "app/sync/a.py", 0)])
+        lessons_mod.save_lessons(self.repo, [_base_lesson()])
+        answer = "\n".join([
+            json.dumps({"op": "add", "kind": "check",
+                        "scope": ["**/sync/**"], "text": "Flush sync writes.",
+                        "items": [0]}), json.dumps({"done": True})])
+
+        def meanwhile(*_args):
+            lessons = lessons_mod.load_lessons(self.repo)
+            lessons[0]["retired"] = "by hand"
+            lessons.append(_base_lesson("L2", text="Added by hand."))
+            lessons_mod.save_lessons(self.repo, lessons)
+            return answer
+
+        with redirect_stderr(io.StringIO()):
+            distill_mod.run_distillation(
+                self.repo, default_config(),
+                engine=FakeEngine(responses=meanwhile))
+        loaded = lessons_mod.load_lessons(self.repo)
+        self.assertEqual(
+            [(item["id"], item["text"], item["retired"]) for item in loaded],
+            [("L1", "Watch it.", "by hand"),
+             ("L2", "Added by hand.", False),
+             ("L3", "Flush sync writes.", False)])
+
+    def test_items_wait_until_their_lessons_are_saved(self):
+        lesson = _base_lesson()
+        items = [_item("accepted", "app/sync/a.py", 0)]
+        answer = "\n".join([
+            json.dumps({"op": "add", "kind": "check",
+                        "scope": ["**/sync/**"], "text": "Flush sync writes.",
+                        "items": [0]}), json.dumps({"done": True})])
+        feedback_mod.save_feedback(self.repo, items)
+        lessons_mod.save_lessons(self.repo, [lesson])
+        engine = FakeEngine(responses={"*": answer})
+        for broken in ((lessons_mod, "save_lessons"),
+                       (feedback_mod, "save_distilled")):
+            with self.subTest(broken=broken[1]):
+                with mock.patch.object(*broken, side_effect=OSError("full")):
+                    with self.assertRaises(OSError):
+                        distill_mod.run_distillation(
+                            self.repo, default_config(), engine=engine)
+                self.assertEqual(feedback_mod.load_feedback(self.repo), items)
+                self.assertEqual(lessons_mod.load_lessons(self.repo), [lesson])
+        summary, _err = self._run(items, [lesson], answer)
+        self.assertEqual((summary["distilled"], summary["added"]), (1, 1))
 
     def test_scope_keeps_the_patterns_its_findings_back(self):
         # #139: one pattern of the list matches no source file. The lesson
@@ -384,6 +435,8 @@ class DistillTest(unittest.TestCase):
             "feed the lessons in %s" % lessons_mod.lessons_md_path(self.repo))
 
     def test_failed_call_leaves_batch_undistilled(self):
+        from contextlib import redirect_stdout
+
         items = [_item("accepted", "app/zero.py", 0),
                  _item("accepted", "app/one.py", 1)]
 
@@ -396,12 +449,20 @@ class DistillTest(unittest.TestCase):
         cfg.distill_batch = 1
         feedback_mod.save_feedback(self.repo, items)
         lessons_mod.save_lessons(self.repo, [])
-        summary = distill_mod.run_distillation(
-            self.repo, cfg, engine=FakeEngine(responses=respond))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            summary = distill_mod.run_distillation(
+                self.repo, cfg, engine=FakeEngine(responses=respond))
         self.assertEqual(summary["distilled"], 1)
         flags = [item["distilled"]
                  for item in feedback_mod.load_feedback(self.repo)]
         self.assertEqual(flags, [True, False])
+        # #360: one batch worked, so the line names the lessons file.
+        self.assertIn("1 batches failed", out.getvalue())
+        self.assertEqual(
+            out.getvalue().splitlines()[-1],
+            "  this took 2 engine calls (fake); verdicts, declines included, "
+            "feed the lessons in %s" % lessons_mod.lessons_md_path(self.repo))
 
     def test_miss_credited_as_miss_catches(self):
         items = [_item("miss", "app/sync/a.py", 0)]

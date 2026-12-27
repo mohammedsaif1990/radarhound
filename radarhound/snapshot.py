@@ -10,10 +10,27 @@ touching the user's real index or working tree.
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path
+
+from . import fsutil
+
+# The config and instruction files that a coding agent loads by itself from
+# the folder it runs in, or from one below it (#92). ``.env`` is one too:
+# Gemini CLI reads it, and it can point the CLI at another server.
+AGENT_NAMES = {name.lower(): name for name in (
+    ".agent", ".agents", ".claude", ".codex", ".cursor", ".gemini", ".kilo",
+    ".kilocode", ".opencode", ".qwen",
+    ".cursorrules", ".env", ".mcp.json", "AGENTS.md", "AGENTS.override.md",
+    "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "QWEN.md", "kilo.json",
+    "kilo.jsonc", "opencode.json", "opencode.jsonc")}
+# Where strip_agent_files puts them: ``<this>/<path>.txt``. No agent loads
+# a file of that name, and an engine can still read it as text.
+AGENT_COPIES = ".rh-agent-files"
 
 # ``git worktree add`` reads the bookkeeping files of every other worktree
 # of the repository, and can find one that another ``add`` or ``remove``
@@ -40,6 +57,86 @@ def _is_transient(exc):
     """A worktree error that goes away when the command is run again."""
     text = ("%s %s" % (exc, getattr(exc, "stderr", ""))).lower()
     return "lock" in text or "commondir" in text
+
+
+def _drop(path):
+    """Remove a file, a symlink (never what it points to) or a folder.
+    Raises OSError when it is still there after a few tries."""
+    for _attempt in range(5):
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                fsutil.remove_tree(path)
+            elif os.path.lexists(path):
+                os.unlink(path)
+        except OSError:
+            pass
+        if not os.path.lexists(path):
+            return
+        time.sleep(0.05)
+    raise OSError("cannot remove %s" % path)
+
+
+def _walk_error(exc):
+    raise exc
+
+
+def strip_agent_files(snap, cfg=None):
+    """Take the agent config of the reviewed commit out of the way before
+    an engine runs in the snapshot ``snap`` (#92): the change under review
+    could configure its own reviewer. Every file or folder with a name of
+    ``AGENT_NAMES``, at any depth and in any case, moves to
+    ``.rh-agent-files/<path>.txt``; a symlink is removed. With
+    ``keep_agent_files`` in ``cfg`` they stay.
+
+    The folders radarhound itself writes in a snapshot always start empty:
+    a commit could carry one as a symlink to a folder outside.
+
+    Returns ``{name: files moved}``. Raises OSError when a file cannot be
+    moved, and ValueError for a folder that is no snapshot.
+    """
+    snap = Path(snap)
+    if not snap.parent.name.startswith("rh-snap-"):
+        raise ValueError("%s is no snapshot" % snap)
+    for name in (".rh", ".rh-base", AGENT_COPIES):
+        _drop(snap / name)
+    if bool(getattr(cfg, "keep_agent_files", False)):
+        return {}
+    found = []
+    for top, dirs, names in os.walk(snap, onerror=_walk_error):
+        found.extend(os.path.join(top, name) for name in dirs + names
+                     if name.lower() in AGENT_NAMES)
+        dirs[:] = [name for name in dirs if name.lower() not in AGENT_NAMES]
+    counts = {}
+    for path in found:
+        if os.path.isdir(path) and not os.path.islink(path):
+            files = [os.path.join(top, name)
+                     for top, _dirs, names in os.walk(path)
+                     for name in names]
+        else:
+            files = [path]
+        for name in files:
+            if os.path.islink(name):
+                continue
+            copy = snap / AGENT_COPIES / (os.path.relpath(name, snap) + ".txt")
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.replace_retry(name, copy)
+        _drop(path)
+        shown = AGENT_NAMES[os.path.basename(path).lower()]
+        counts[shown] = counts.get(shown, 0) + max(1, len(files))
+    return counts
+
+
+def read_path(snap, file_path):
+    """Where to read ``file_path`` of a snapshot: its own place, or the
+    copy that :func:`strip_agent_files` left."""
+    own = Path(snap) / str(file_path)
+    parts = str(file_path).replace("\\", "/").split("/")
+    if (".." in parts or Path(str(file_path)).is_absolute()
+            or not any(part.lower() in AGENT_NAMES for part in parts)
+            or os.path.lexists(own)):
+        return own
+    copy = Path(snap) / AGENT_COPIES / (str(file_path) + ".txt")
+    return copy if copy.is_file() else own
 
 
 class Snapshot:

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import feedback as feedback_mod
 from radarhound import findings as findings_mod
@@ -226,6 +227,19 @@ class GitLabLearnTest(unittest.TestCase):
             store_path)[FP_PAIRED]["history"]]
         self.assertIn("bot_paired", events)
 
+    def test_a_declined_finding_stays_declined(self):
+        # #403: nobody answered the bot's comment on the same problem.
+        from radarhound.config import load as load_config
+
+        feedback_mod.apply_verdict(self.repo, FP_PAIRED, "decline", "No.")
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertEqual(summary["accepted"], 0)
+        record = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")[FP_PAIRED]
+        self.assertEqual(record["status"], "declined")
+        self.assertEqual(record["history"][-1]["event"], "bot_paired")
+
     def test_an_accept_verdict_in_feedback_is_not_credited_again(self):
         from radarhound.config import load as load_config
 
@@ -235,6 +249,113 @@ class GitLabLearnTest(unittest.TestCase):
         summary = gitlab_mod.learn_from_gitlab(
             self.repo, 10, load_config(self.repo), client=self.client)
         self.assertEqual(summary["accepted"], 0)
+
+    def _on_the_marker(self, *replies):
+        """Learn from the RH note on FP_MARKER with ``replies``."""
+        from radarhound.config import load as load_config
+
+        discussion = [item for item in _page2() if item["id"] == "d4"][0]
+        first = discussion["notes"][0]
+        self.client = FakeClient(
+            [{"id": "d4", "notes": [first] + list(replies)}])
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        record = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")[FP_MARKER]
+        return summary, record["status"]
+
+    def test_the_host_s_note_does_not_replace_a_decline(self):
+        # #456: the decline and the later push are read in one run.
+        summary, status = self._on_the_marker(
+            _reply(21, "Declined: not a bug in this flow."),
+            _reply(22, "changed this line in version 2 of the diff",
+                   system=True))
+        self.assertEqual(status, "declined")
+        self.assertEqual(summary["accepted"], 0)
+
+    def test_the_host_s_note_leaves_a_verdict_given_before(self):
+        # A new note id each time: a note is read once.
+        for number, verb, status in ((31, "decline", "declined"),
+                                     (32, "fixed", "fixed")):
+            feedback_mod.apply_verdict(self.repo, FP_MARKER, verb, "said")
+            summary, found = self._on_the_marker(
+                _reply(number, "changed this line in version 3 of the diff",
+                       system=True))
+            self.assertEqual(found, status)
+            self.assertEqual(summary["accepted"], 0)
+
+    def test_the_host_s_note_accepts_an_open_finding(self):
+        summary, status = self._on_the_marker(
+            _reply(22, "changed this line in version 2 of the diff",
+                   system=True))
+        self.assertEqual(status, "accepted")
+        self.assertEqual(summary["accepted"], 1)
+
+    def test_a_person_s_fixed_reply_still_replaces_a_decline(self):
+        feedback_mod.apply_verdict(self.repo, FP_MARKER, "decline", "said")
+        summary, status = self._on_the_marker(
+            _reply(41, "fixed in abc1234"))
+        self.assertEqual(status, "accepted")
+        self.assertEqual(summary["accepted"], 1)
+
+    def test_a_standing_decline_item_is_a_verdict(self):
+        # A later review opened the finding again; the decline still stands.
+        feedback_mod.append_feedback(self.repo, {
+            "ts": "2026-01-01T00:00:00+00:00", "kind": "declined",
+            "fp": FP_MARKER, "file": "app/x.py", "title": "t"})
+        summary, status = self._on_the_marker(
+            _reply(22, "changed this line in version 2 of the diff",
+                   system=True))
+        self.assertEqual(status, "open")
+        self.assertEqual(summary["accepted"], 0)
+
+    def test_a_bot_accept_holds_both_locks_from_the_check(self):
+        # #456: a review writes "fixed" under the findings lock only.
+        import threading
+
+        from radarhound import fsutil
+
+        store_path = self.repo / ".radarhound" / "findings.jsonl"
+        free = []
+        real = gitlab_mod._has_verdict
+
+        def check(*args):
+            def review():
+                try:
+                    with findings_mod.store_lock(store_path, 0):
+                        free.append(True)
+                except fsutil.LockTimeout:
+                    free.append(False)
+
+            other = threading.Thread(target=review)
+            other.start()
+            other.join()
+            return real(*args)
+
+        with mock.patch.object(gitlab_mod, "_has_verdict", check):
+            self.assertTrue(
+                gitlab_mod._accept_finding(self.repo, FP_PAIRED))
+        self.assertEqual(free, [False])
+
+    def test_a_reply_to_the_posted_review_declines_no_finding(self):
+        # The note of --post lists every finding; the first one is not
+        # what a reply is about.
+        from radarhound import github as github_mod
+        from radarhound.config import load as load_config
+
+        posted = github_mod.comment_body({"id": "r1", "findings": [
+            {"fp": FP_MARKER, "severity": "Major", "title": "t"}]})
+        self.assertIn("<!-- radarhound fp=%s -->" % FP_MARKER, posted)
+        self.client = FakeClient([{"id": "d9", "notes": [
+            {"id": 40, "type": None, "body": posted, "system": False,
+             "author": {"username": "bot"}},
+            _reply(41, "Declined: we ship this as it is.")]}])
+        summary = gitlab_mod.learn_from_gitlab(
+            self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertEqual(summary["declined"], 0)
+        store = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")
+        self.assertEqual(store[FP_MARKER]["status"], "open")
 
     def test_learn_splits_kinds_and_updates(self):
         from radarhound.config import load as load_config
@@ -269,6 +390,150 @@ class GitLabLearnTest(unittest.TestCase):
             learned["%s!10" % PROJECT], [11, 12, 13, 21])
         self.assertTrue(
             any("page=2" in path for path in self.client.paths))
+
+    def test_an_agreement_whose_save_failed_counts_once(self):
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        store_path = self.repo / ".radarhound" / "findings.jsonl"
+        save = lessons_mod.save_lessons
+
+        def full(root, lessons, *rest):
+            if lessons_mod.get_lesson(lessons, "L2")["accepted"]:
+                raise OSError("full")
+            return save(root, lessons, *rest)
+
+        for module, name, broken in (
+                (lessons_mod, "save_lessons", full),
+                (feedback_mod, "mark_finding",
+                 mock.Mock(side_effect=OSError("full")))):
+            with self.subTest(broken=name):
+                with mock.patch.object(module, name, broken):
+                    with self.assertRaises(OSError):
+                        gitlab_mod.learn_from_gitlab(
+                            self.repo, 10, cfg, client=self.client)
+                store = findings_mod.load_store(store_path)
+                self.assertEqual(store[FP_PAIRED]["status"], "open")
+        gitlab_mod.learn_from_gitlab(self.repo, 10, cfg, client=self.client)
+        store = findings_mod.load_store(store_path)
+        self.assertEqual(store[FP_PAIRED]["status"], "accepted")
+        lesson = lessons_mod.get_lesson(
+            lessons_mod.load_lessons(self.repo), "L2")
+        self.assertEqual(lesson["accepted"], 1)
+
+    def test_a_run_that_fails_part_way_records_no_item_twice(self):
+        from radarhound import fsutil
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        record = feedback_mod.record_imported
+        calls = []
+
+        def held(root, item, memory_dir=None):
+            calls.append(item["source"])
+            if len(calls) == 2:
+                raise fsutil.LockTimeout("held")
+            return record(root, item, memory_dir=memory_dir)
+
+        with mock.patch.object(feedback_mod, "record_imported", held):
+            with self.assertRaises(fsutil.LockTimeout):
+                gitlab_mod.learn_from_gitlab(
+                    self.repo, 10, cfg, client=self.client)
+        self.assertEqual(
+            gitlab_mod.load_learned(self.repo).get("%s!10" % PROJECT),
+            [11, 12, 21])
+        gitlab_mod.learn_from_gitlab(self.repo, 10, cfg, client=self.client)
+        sources = [item["source"]
+                   for item in feedback_mod.load_feedback(self.repo)]
+        self.assertEqual(sources.count("app!10#n12"), 1)
+
+    def test_a_second_run_of_the_same_request_waits_for_the_first(self):
+        # #459: both read the learned notes before either marked one.
+        import threading
+
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        record = feedback_mod.record_imported
+        second = []
+
+        def start_another(root, item, memory_dir=None):
+            if not second:
+                second.append(threading.Thread(
+                    target=gitlab_mod.learn_from_gitlab,
+                    args=(self.repo, 10, cfg),
+                    kwargs={"client": FakeClient(_page2())}))
+                second[0].start()
+                second[0].join(2)
+            return record(root, item, memory_dir=memory_dir)
+
+        with mock.patch.object(
+                feedback_mod, "record_imported", start_another):
+            gitlab_mod.learn_from_gitlab(
+                self.repo, 10, cfg, client=self.client)
+            second[0].join(60)
+        self.assertFalse(second[0].is_alive())
+        sources = [item["source"]
+                   for item in feedback_mod.load_feedback(self.repo)]
+        self.assertEqual(sorted(sources), sorted(set(sources)))
+
+    def test_a_record_and_its_mark_are_written_under_one_lock(self):
+        # #459: a wait that timed out between them left the note to be
+        # recorded again.
+        import threading
+
+        from radarhound import fsutil
+        from radarhound.config import load as load_config
+
+        record = feedback_mod.record_imported
+        free = []
+
+        def take():
+            try:
+                with feedback_mod.store_lock(self.repo, None, 0):
+                    free.append(True)
+            except fsutil.LockTimeout:
+                free.append(False)
+
+        def watched(root, item, memory_dir=None):
+            out = record(root, item, memory_dir=memory_dir)
+            other = threading.Thread(target=take)
+            other.start()
+            other.join()
+            return out
+
+        with mock.patch.object(feedback_mod, "record_imported", watched):
+            gitlab_mod.learn_from_gitlab(
+                self.repo, 10, load_config(self.repo), client=self.client)
+        self.assertTrue(free and not any(free), free)
+
+    def test_a_run_keeps_what_another_run_learned_meanwhile(self):
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        record = feedback_mod.record_imported
+        save = gitlab_mod.save_learned
+        lock = self.repo / ".radarhound" / "memory" / "store.lock"
+        locked = []
+
+        def other_run(root, item, memory_dir=None):
+            learned = gitlab_mod.load_learned(root, memory_dir)
+            learned["other!11"] = [99]
+            save(root, learned, memory_dir)
+            return record(root, item, memory_dir=memory_dir)
+
+        def watched(root, learned, memory_dir=None):
+            locked.append(lock.exists())
+            save(root, learned, memory_dir)
+
+        with mock.patch.object(feedback_mod, "record_imported", other_run), \
+                mock.patch.object(gitlab_mod, "save_learned", watched):
+            gitlab_mod.learn_from_gitlab(
+                self.repo, 10, cfg, client=self.client)
+        learned = gitlab_mod.load_learned(self.repo)
+        self.assertEqual(learned.get("other!11"), [99])
+        self.assertEqual(learned["%s!10" % PROJECT], [11, 12, 13, 21])
+        self.assertTrue(locked and all(locked), locked)
 
     def test_second_run_adds_nothing(self):
         from radarhound.config import load as load_config

@@ -39,7 +39,6 @@ on Windows, with Claude Code:
 [Milestone 4](https://github.com/mohammedsaif1990/radarhound/milestone/4). Close
 known misses and measure the result:
 
-- a public evaluation set, so anyone can score a change with `rh eval`
 - a missed defect shape: an amount rounded before it is multiplied
 - names in new test code that cannot resolve
 - a verifier from a different model family

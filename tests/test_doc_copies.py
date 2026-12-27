@@ -105,6 +105,10 @@ class ChangedLinesTest(unittest.TestCase):
                                             ["a.md", "gone.md"])
         self.assertEqual(out["a.md"], ({"# New", "New line"}, {"# Old"}))
         self.assertEqual(out["gone.md"], (set(), set()))
+        # A file can have a start of its own (#201).
+        scope.starts = {"a.md": head}
+        self.assertEqual(review_mod._doc_changed_lines(
+            repo, scope, ["a.md"]), {"a.md": (set(), set())})
 
     def test_no_range_or_an_unreadable_diff_reads_nothing(self):
         scope = SimpleNamespace(range_from=None, base_sha=None,

@@ -294,7 +294,7 @@ def install(root, out_dir, prefix="rh", pkg_root=None, user=None,
         if target.exists():
             try:
                 existing = target.read_text(encoding="utf-8")
-            except OSError:
+            except (OSError, UnicodeDecodeError):
                 existing = ""
             if not _is_generated(existing):
                 skipped.append(filename)

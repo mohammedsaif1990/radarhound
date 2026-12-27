@@ -25,21 +25,12 @@ def _parse_since(value):
 
 
 def _load_json_lines(path):
-    items = []
+    from . import fsutil
+
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        return fsutil.read_json_lines(path)[0]
     except OSError:
-        return items
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(obj, dict):
-            items.append(obj)
-    return items
+        return []
 
 
 def _review_date(review_id, since):
@@ -88,7 +79,10 @@ def run_stats(root, cfg=None, trend=False, usage=False, since=None,
             item for item in calls
             if str(item.get("ts") or "")[:10] >= since_date.isoformat()
         ]
-    evals = _load_json_lines(base / "eval.jsonl")
+    # A run that tried other engines (`rh eval --engine`) says nothing
+    # about the engines of the config.
+    evals = [item for item in _load_json_lines(base / "eval.jsonl")
+             if not item.get("engines")]
     if since_date is not None:
         evals = [
             item for item in evals

@@ -353,7 +353,7 @@ def parse_eval_matches(text, key_count, rh_count):
             continue
         try:
             key = int(obj.get("key"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if key < 0 or key >= key_count or key in mapping:
             continue
@@ -364,7 +364,7 @@ def parse_eval_matches(text, key_count, rh_count):
         else:
             try:
                 rh_index = int(rh)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 mapping[key] = (None, "miss")
                 continue
             if rh_index < 0 or rh_index >= rh_count:
@@ -439,7 +439,7 @@ def _context_for_mr(context_map, mr_key):
 def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
              repeat=2, seed=1, allow_unverifiable=False, engines=None,
              memory_dir=None, context_file=None, parallel_mrs=1,
-             hunt_mode=None):
+             hunt_mode=None, engine_choice=None):
     """Run the eval; returns ``(run_id, recalls)``.
 
     Writes ``.radarhound/eval/<run_id>/<mr>-r<k>.json`` + ``.md``,
@@ -448,14 +448,16 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     of recall. Exits 2/3 on key/sha/leakage problems, and 1 when an
     engine keeps failing: the run stops there, and the repeat it was in
     gets no recall (#316). ``context_file`` is an optional per-MR
-    title/description JSON file (B4).
+    title/description JSON file (B4). ``engine_choice`` is ``{pass:
+      engine}`` for this run (``--engine``, #90).
     """
     from threading import Lock
 
     from . import budget as budget_mod
     from . import calllog
     from . import config as config_mod
-    from . import lessons as lessons_mod
+    from . import enginechoice
+    from . import gitutil
     from . import output as output_mod
     from . import review as review_mod
     from .engines import failure_reason
@@ -465,6 +467,10 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         cfg = config_mod.load(root)
     if hunt_mode is not None:
         cfg.hunt_mode = hunt_mode
+    # The matcher keeps the verify engine of the config: runs with other
+    # engines are then scored by the same one.
+    verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
+    enginechoice.use(root, cfg, engine_choice, cfg.hunt_mode, engines)
     try:
         repeat = int(repeat)
     except (TypeError, ValueError):
@@ -508,18 +514,6 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         lessons_active = len(active)
         use_memory = True
 
-    # Snapshot the files eval must not touch.
-    state_file = root / ".radarhound" / "state.json"
-    findings_file = root / ".radarhound" / "findings.jsonl"
-    lessons_file = lessons_mod._lessons_file(root, memory_dir)
-    md_file = lessons_mod.lessons_md_path(root, memory_dir)
-    before = {}
-    for path in (state_file, findings_file, lessons_file, md_file):
-        try:
-            before[str(path)] = Path(path).read_bytes()
-        except OSError:
-            before[str(path)] = None
-
     decline_re = _decline_re()
     key_denominator = {}
     key_all = {}
@@ -534,7 +528,6 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     eval_dir = _eval_dir(root, run_id)
     eval_dir.mkdir(parents=True, exist_ok=True)
 
-    verify_name = getattr(cfg, "verify_engine", "claude") or "claude"
     from . import canary as canary_mod
     from . import engines as engines_mod
 
@@ -580,12 +573,16 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             eval_review_context, has_context = _context_for_mr(
                 context_map, mr_key)
             raw_dir = str(eval_dir / "raw" / review_id)
-            result = review_mod.run_eval_review(
-                root, base, head, cfg, engines=engines,
-                memory_lessons=memory_lessons, review_id=review_id,
-                context=eval_review_context, raw_dir=raw_dir,
-                use_profile=not no_memory,
-            )
+            try:
+                result = review_mod.run_eval_review(
+                    root, base, head, cfg, engines=engines,
+                    memory_lessons=memory_lessons, review_id=review_id,
+                    context=eval_review_context, raw_dir=raw_dir,
+                    use_profile=not no_memory,
+                )
+            except gitutil.GitError as exc:
+                stopped.append("MR %s: git error: %s" % (mr_key, exc))
+                return None
             payload = result["payload"]
             chunks = result["chunks"]
             scope = result["scope"]
@@ -595,7 +592,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             if result.get("failing"):
                 stopped.append("MR %s: %s" % (mr_key, result["failing"]))
                 return None
-            # Matcher call on verify_engine, tools off.
+            # Matcher call on the config's verify_engine, tools off.
             key_findings = key_all[mr_key]
             task = build_eval_matcher_task(key_findings, rh_findings)
             workdir = tempfile.mkdtemp(prefix="rh-eval-")
@@ -894,26 +891,11 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             "recall": recall,
             "minutes": total_minutes,
             "calls": total_calls,
+            "engines": dict(engine_choice or {}),
         }
         eval_jsonl.parent.mkdir(parents=True, exist_ok=True)
         with open(eval_jsonl, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(line) + "\n")
-
-    # Restore anything the pipeline should not have touched (paranoia:
-    # run_eval_review writes none of these, but a regression would).
-    for path_str, content in before.items():
-        path = Path(path_str)
-        try:
-            if content is None:
-                if path.exists():
-                    path.unlink()
-            else:
-                if (not path.exists()
-                        or path.read_bytes() != content):
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(content)
-        except OSError:
-            pass
 
     # Extras sample: up to 10 across the whole run, stable with seed.
     sampled = list(all_extras)
@@ -936,6 +918,8 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     # Printed table per MR (last repeat) plus mean and spread.
     print("eval %s key %s memory %s lessons %d" % (
         run_id, key_path, "on" if use_memory else "off", lessons_active))
+    for note in enginechoice.notes(engine_choice, "run"):
+        print(note)
     last_line = None
     if recalls:
         try:

@@ -1,16 +1,20 @@
 """Review-bot history import: split, filters, idempotency (B2)."""
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import botimport as botimport_mod
 from radarhound import feedback as feedback_mod
 from radarhound.cli import main
+from tests.test_damaged_lines import NESTED, NOT_UTF8
 
 
 def _git(repo, *args):
@@ -84,6 +88,43 @@ class ImportTest(unittest.TestCase):
         return sorted(
             item["kind"] for item in feedback_mod.load_feedback(self.repo))
 
+    def test_an_import_that_runs_meanwhile_adds_nothing_twice(self):
+        # #452: both read the store before either had written to it.
+        real = botimport_mod._entry_head_sha
+        ran = []
+
+        def another(entry):
+            if not ran:
+                ran.append(True)
+                botimport_mod.import_file(self.repo, str(self.data))
+            return real(entry)
+
+        with mock.patch.object(botimport_mod, "_entry_head_sha", another), \
+                redirect_stdout(io.StringIO()):
+            summary = botimport_mod.import_file(self.repo, str(self.data))
+        sources = [item["source"]
+                   for item in feedback_mod.load_feedback(self.repo)]
+        self.assertTrue(sources)
+        self.assertEqual(len(sources), len(set(sources)))
+        self.assertEqual(summary["added"], 0)
+
+    def test_the_duplicates_are_read_under_the_store_lock(self):
+        # #452
+        lock = self.repo / ".radarhound" / "memory" / "store.lock"
+        real = feedback_mod.load_feedback
+        held = []
+
+        def watched(*args):
+            held.append(lock.exists())
+            return real(*args)
+
+        with mock.patch.object(feedback_mod, "load_feedback", watched), \
+                mock.patch.object(feedback_mod, "maybe_distill",
+                                  return_value=False), \
+                redirect_stdout(io.StringIO()):
+            botimport_mod.import_file(self.repo, str(self.data))
+        self.assertEqual(held, [False, True])
+
     def test_decline_split_and_reason_and_source(self):
         summary = botimport_mod.import_file(
             self.repo, str(self.data), repo="app", since=301)
@@ -121,6 +162,30 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(second["added"], 0)
         self.assertEqual(
             len(feedback_mod.load_feedback(self.repo)), 2)
+
+    def test_a_damaged_line_does_not_end_the_import(self):
+        good = self.data.read_bytes()
+        memory = self.repo / ".radarhound" / "memory"
+        for damaged in (NOT_UTF8, NESTED):
+            # What the first line has imported is not added a second time.
+            shutil.rmtree(str(memory), ignore_errors=True)
+            memory.mkdir()
+            with self.subTest(damaged=damaged[:9]), \
+                    redirect_stderr(io.StringIO()) as err:
+                self.data.write_bytes(damaged + b"\n" + good)
+                summary = botimport_mod.import_file(
+                    self.repo, str(self.data), repo="app", since=301)
+                self.assertEqual(summary["added"], 2)
+                self.assertIn("history.jsonl: left out 1 line(s)",
+                              err.getvalue())
+
+    def test_an_export_that_cannot_be_read_is_named(self):
+        for name in ("missing.jsonl", "."):
+            with self.subTest(name=name), \
+                    redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main(["learn", "--import-history", name]), 2)
+                self.assertIn("radarhound: cannot read %s (" % name,
+                              err.getvalue())
 
     def test_cli_learn_import(self):
         self.assertEqual(

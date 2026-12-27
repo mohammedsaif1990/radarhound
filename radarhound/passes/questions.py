@@ -8,6 +8,7 @@ access.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -38,6 +39,42 @@ def load_probe_group_prefix():
     """Return the shipped group probe prompt prefix."""
     from .. import bundled
     return bundled.text("probe_group_prefix.md")
+
+
+# One claim or a range of them; a list only after "claims".
+_CLAIM_NUMBER = re.compile(
+    r"\b(?:(?:the|this|that|a|an) )?"
+    r"(?:claims #?\d+(?:(?:,? and |,? or |, ?| & |-|–| to )#?\d+)*"
+    r"|claim #?\d+(?:(?:-|–| to )#?\d+)?)\b", re.IGNORECASE)
+_CLAIM_SPAN = re.compile(r"(\d+)(?:(?:-|–| to )#?(\d+))?")
+
+
+def _name_claims(text, claims):
+    """``text`` with the place of claim N where it cites it by number: the
+    report does not show the numbers of a probe's claims (#449). ``claims``
+    are the claims of that probe, in the order it numbered them."""
+    def place(match):
+        cited = {}  # claim number -> None, each once, in the order cited
+        for first, last in _CLAIM_SPAN.findall(match.group(0)):
+            low, high = int(first), int(last or first)
+            if not 1 <= low <= high <= len(claims):
+                return match.group(0)
+            cited.update(dict.fromkeys(range(low, high + 1)))
+        places = ["%s:%s" % (claims[n - 1].get("file"),
+                             claims[n - 1].get("line")) for n in cited]
+        if len(places) > 1:
+            places = [", ".join(places[:-1]), places[-1]]
+        before = match.string[:match.start()].rstrip()
+        # An alternative stays one: "claims 1 or 3" is not both.
+        word = "or" if re.search(r"\bor\b", match.group(0), re.I) else "and"
+        return "%s %s about %s" % (
+            "the" if before and before[-1] not in ".!?" else "The",
+            "claim" if len(cited) == 1 else "claims",
+            (" %s " % word).join(places))
+
+    if not isinstance(text, str):
+        return text
+    return _CLAIM_NUMBER.sub(place, text)
 
 
 def _probe_group_max(cfg):
@@ -321,7 +358,7 @@ def _candidate_to_question(obj, valid):
     else:
         try:
             line = int(raw_line)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
     if line is None or line < 1:
         return None
@@ -939,6 +976,7 @@ def find_sibling_sites(snapshot, guard, cfg, changed_paths, max_sites,
     from pathlib import Path as _Path
 
     from .. import related as related_mod
+    from ..snapshot import read_path
 
     try:
         guard_file = str(guard.get("file", ""))
@@ -979,7 +1017,7 @@ def find_sibling_sites(snapshot, guard, cfg, changed_paths, max_sites,
         _guard_inside = False
     if snap is not None and _guard_inside:
         try:
-            g_lines = (snap / guard_file).read_text(
+            g_lines = read_path(snap, guard_file).read_text(
                 encoding="utf-8", errors="replace").splitlines()
         except Exception:
             g_lines = None
@@ -1459,7 +1497,10 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
             ask_use_name, ask_use_engine = engine_name, engine
     else:
         ask_use_name, ask_use_engine = engine_name, engine
-    if ask_pair is not None and ask_use_name != engine_name:
+    if "ask" in getattr(cfg, "chosen_passes", ()):
+        # #90: no engine takes over from one a person chose.
+        ask_fallbacks = []
+    elif ask_pair is not None and ask_use_name != engine_name:
         ask_fallbacks = [(engine_name, engine)] + list(fallback_engines or [])
     else:
         ask_fallbacks = fallback_engines
@@ -1821,7 +1862,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     _parallel_n = 3
                 if _parallel_n < 1:
                     _parallel_n = 1
-                from concurrent.futures import ThreadPoolExecutor as _SibPool
+                from concurrent.futures import (
+                    ThreadPoolExecutor as _SibPool, as_completed)
+                from .. import progress
                 from threading import Lock as _SibLock
                 _sib_lock = _SibLock()
 
@@ -1868,7 +1911,9 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 try:
                     _futures = [_pool.submit(_run_one, _job)
                                 for _job in list(_sibling_jobs)]
-                    for _fut in _futures:
+                    progress.note("sibling", 0, len(_futures))
+                    for _done, _fut in enumerate(as_completed(_futures), 1):
+                        progress.note("sibling", _done, len(_futures))
                         try:
                             _gn_done, _res_done, _why_done = _fut.result()
                         except Exception:
@@ -1883,6 +1928,7 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                         _pool.shutdown(wait=True)
                     except Exception:
                         pass
+                    progress.clear()
                 _sib_skipped = [_gn_n for _gn_n, _res_n in _sib_results.items()
                                 if _res_n is None]
                 if _sib_skipped:
@@ -2323,6 +2369,12 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                 _number = int(_finding.get("chunk", 0) or 0)
             except (TypeError, ValueError):
                 continue
+            if (1 <= _number <= len(_group_lists)
+                    and len(_group_lists[_number - 1]) > 1):
+                for _key in ("title", "body", "trigger"):
+                    if _key in _finding:
+                        _finding[_key] = _name_claims(
+                            _finding[_key], _group_lists[_number - 1])
             _by_group.setdefault(_number, []).append(_finding)
         _rank_to_group = {}
         _rank_to_pos = {}
@@ -2392,7 +2444,8 @@ def run_questions(chunks, diff_text_by_file, scope, engine, engine_name, cfg,
                     _per["status"] = "ok"
                     _per["findings"] = int(len(_kept_f))
                     try:
-                        _per["no_defect_why"] = _info.get("no_defect_why")
+                        _per["no_defect_why"] = _name_claims(
+                            _info.get("no_defect_why"), _group_lists[_gi - 1])
                     except Exception:
                         _per["no_defect_why"] = None
                     try:

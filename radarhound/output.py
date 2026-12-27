@@ -11,7 +11,9 @@ grouped Critical/Major/Minor, then "Still open",
 from __future__ import annotations
 
 import json
+import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 SEVERITY_ORDER = ("Critical", "Major", "Minor")
@@ -66,10 +68,20 @@ def _shown_severity(finding):
         return None
 
 
+#: Why findings were not grouped, when that is nothing to tell the reader.
+QUIET_GROUPING = ("", "off", "fewer than 2")
+
+
 def _one_line(text):
     """``text`` on one line: the verdict block is pasted into a shell,
     so a newline in an engine-written title must not start a command."""
     return " ".join(str(text or "").split())
+
+
+def _code(text):
+    """``text`` as Markdown code. A file name can hold a backquote or a line
+    break, and the rest of it must not become Markdown in a comment."""
+    return "`%s`" % _one_line(text).replace("`", "'")
 
 
 def findings_breakdown(payload):
@@ -166,13 +178,62 @@ def carried_note(finding):
         if finding.get("first_review") else "an earlier review")]
     if finding.get("origin") == "pre-existing":
         parts.append("pre-existing, outside this change")
-    if finding.get("touched"):
+    if finding.get("status") == "accepted":
+        parts.append("accepted, not fixed yet")
+    recheck = {
+        "there": "checked again: still there",
+        "unsettled": "checked again, but not settled",
+        "stated": "checked again: settled by a statement you gave",
+        "skipped": "its file changed in this range, but it was not "
+                   "checked again",
+    }.get(finding.get("recheck"))
+    if recheck:
+        why = _one_line(finding.get("recheck_why"))
+        parts.append(recheck + (" (%s)" % why if why else ""))
+    elif finding.get("touched"):
         parts.append("its file changed in this range and it was not "
                      "raised again, so it may be fixed; a full review "
                      "re-checks it")
     else:
         parts.append("not re-checked in this range")
     return "; ".join(parts)
+
+
+def recheck_line(payload):
+    """What became of the earlier findings whose file this range changed
+    (#268), or None when there are none."""
+    gone = len(payload.get("carried_gone") or [])
+    checked = [item.get("recheck") for item in payload.get("carried") or []
+               if item.get("recheck")]
+    if not gone and not checked:
+        return None
+    there = checked.count("there")
+    stated = checked.count("stated")
+    return ("Earlier findings in files this range changed: %d. No longer in "
+            "the code: %d, still there: %d, not settled: %d%s."
+            % (gone + len(checked), gone, there,
+               len(checked) - there - stated,
+               ", settled by a statement: %d" % stated if stated else ""))
+
+
+def _refuted_pairs(payload):
+    """``(entry, finding)`` of each refuted claim that can be shown. A stored
+    review that a resumed one continues may hold something else (#355)."""
+    return [(entry, entry.get("finding", entry))
+            for entry in payload.get("refuted") or []
+            if isinstance(entry, dict)
+            and isinstance(entry.get("finding", entry), dict)]
+
+
+def statement_lines(payload):
+    """One line for each finding that a statement of ``--decided`` settled,
+    with the statement (#25)."""
+    return ["- %s: %s (%s): \"%s\"; %s" % (
+                _shown_severity(finding), _one_line(finding.get("title")),
+                _where(finding), _one_line(entry["decided"]),
+                _one_line(entry.get("reason")) or "no reason given")
+            for entry, finding in _refuted_pairs(payload)
+            if entry.get("decided")]
 
 
 def _cite_in_text(path, number, text):
@@ -251,6 +312,46 @@ def _note_path(path):
     return text.replace("_", "\\_").replace("*", "\\*")
 
 
+def _unread_name(path):
+    """A path the verifier says it could not read, as a note names it. The
+    token mask hides a long path of a file that is not there (#482): the
+    note then keeps the leading folders that are in the checkout and says
+    the file is not."""
+    from .project import find_root
+
+    name = _note_path(path)
+    file = re.sub(r"(:\d+(-\d+)?)+$", "", str(path).strip())
+    parts = file.split("/")
+    # Only a plain relative path is looked up: a network path would open a
+    # connection.
+    if (r"\*\*\*" not in name or "\\" in file or ":" in file
+            or any(part in ("", ".", "..") for part in parts)):
+        return name
+    try:
+        root = str(find_root())
+    except Exception:
+        root = "."
+    step, here = root, 0
+    for part in parts:
+        step = os.path.join(step, part)
+        # A link can point to another machine: none is followed.
+        if os.path.islink(step):
+            return name
+        if not os.path.isdir(step):
+            break
+        here += 1
+    if here >= len(parts) - 1 and os.path.exists(step):
+        return name
+    # Nothing more of the path is printed than the folders on disk: any
+    # other part could be a secret. A mask that stops before a later "/"
+    # (at a "." in a folder name) already names what follows it.
+    tail = name.rsplit(r"\*\*\*", 1)[1]
+    if here and "/" not in tail:
+        name = "/".join([_note_path(part) for part in parts[:here]]
+                        + [r"\*\*\*" + tail])
+    return name + " (not in this checkout)"
+
+
 def _unread_paths(finding, most=3):
     """What the verifier says it could not read, masked for a posted
     comment (#251): up to ``most`` paths and "N more", or "" when it named
@@ -258,7 +359,7 @@ def _unread_paths(finding, most=3):
     paths = finding.get("unread") if isinstance(finding, dict) else None
     if not isinstance(paths, list):
         return ""
-    names = [_note_path(path) for path in paths if str(path or "").strip()]
+    names = [_unread_name(path) for path in paths if str(path or "").strip()]
     if not names:
         return ""
     text = ", ".join(names[:most])
@@ -277,6 +378,31 @@ def source_unread_line(finding):
             "verdict rests partly on what it remembers of that code." % (
                 paths or "a dependency, or a path outside the reviewed "
                 "tree"))
+
+
+def same_at_line(finding):
+    """The other places with the same line and the same defect (#56), or
+    None."""
+    places = finding.get("same_at") if isinstance(finding, dict) else None
+    if not isinstance(places, list) or not places:
+        return None
+    return "Same defect at: %s (the same line stands there)." % ", ".join(
+        _code(place) for place in places)
+
+
+def other_age_line(finding, most=5):
+    """The older copies of a new defect, or the new copy of an older one
+    (#56), or None. Each age has its own verdict (#94)."""
+    places = finding.get("other_age") if isinstance(finding, dict) else None
+    if not isinstance(places, list) or not places:
+        return None
+    text = ", ".join(_code(place) for place in places[:most])
+    if len(places) > most:
+        text += " and %d more" % (len(places) - most)
+    return "%s at: %s." % (
+        "An older copy of the new defect"
+        if finding.get("origin") == "pre-existing"
+        else "Older copies of this defect", text)
 
 
 def source_unread_run_note(findings, most=3):
@@ -650,7 +776,8 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
                   probe_failures=None, probe_skipped=None,
                   rules_errors=None, grouping=None,
                   scope_choice="auto", time_by_pass=None,
-                  scope_note=None, carried=None, tracked=None, pre_existing=None,
+                  scope_note=None, carried=None, carried_gone=None,
+                  tracked=None, pre_existing=None,
                   pre_existing_config=None, call_budget=None,
                   minute_budget=None, call_budget_base=None,
                   calls_per_file=None, max_calls_ceiling=None,
@@ -741,6 +868,7 @@ def build_payload(review_id, scope, decision, chunks, findings, refuted,
         "scope_note": str(scope_note or ""),
         "time_by_pass": list(time_by_pass or []),
         "carried": list(carried or []),
+        "carried_gone": list(carried_gone or []),
         "tracked": list(tracked or []),
         "pre_existing": pre_existing,
         "pre_existing_config": pre_existing_config,
@@ -825,6 +953,47 @@ def cited_lessons(payload, lessons):
     return out
 
 
+def local_day(stamp):
+    """The day of the time ``stamp`` where the reader is, or ""."""
+    try:
+        moment = datetime.fromisoformat(str(stamp)).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return moment.date().isoformat()
+
+
+def fact_dates(ids, lessons):
+    """``{id: "2026-12-01"}``, the day each ``fact`` among the lessons
+    ``ids`` was recorded: a change can be newer than the fact (#363). A
+    retired fact is left out, because there is nothing to replace."""
+    return {str(lesson.get("id")): local_day(lesson.get("created"))
+            for lesson in lessons or []
+            if isinstance(lesson, dict) and lesson.get("kind") == "fact"
+            and not lesson.get("retired")
+            and str(lesson.get("id")) in ids}
+
+
+def cited_ids_line(payload, finding):
+    """The lessons that ``finding`` cites, with the day of each fact, for a
+    reader who has no list of them. Their words stay with the reviewer:
+    a lesson may tell more than this change does."""
+    texts, facts = payload.get("lesson_texts"), payload.get("lesson_facts")
+    if not isinstance(texts, dict):
+        return ""
+    if not isinstance(facts, dict):
+        facts = {}
+    cited = lesson_ids_in("\n".join(
+        str(finding.get(key) or "")
+        for key in ("title", "body", "trigger", "unsure_why")))
+    named = [lesson_id + (" (a fact of %s)" % (
+                 facts[lesson_id] or "an unknown day")
+                 if lesson_id in facts else "")
+             for lesson_id in sorted(cited.intersection(texts),
+                                     key=_lesson_sort_key)]
+    return ("Cites lessons that the reviewer keeps for this project: %s."
+            % ", ".join(named)) if named else ""
+
+
 def _lesson_sort_key(lesson_id):
     try:
         return (0, int(lesson_id[1:]))
@@ -846,6 +1015,27 @@ def _context_record(context):
     return {"title": title, "description_chars": len(desc)}
 
 
+def _failure_kinds_text(kinds):
+    """``"3 x timed out, 1 x exit 2"`` from a payload's ``failure_kinds``,
+    the most frequent first, or ""."""
+    try:
+        ranked = sorted(kinds.items(), key=lambda row: (-row[1], row[0]))
+        return ", ".join("%d x %s" % (n, kind) for kind, n in ranked)
+    except (AttributeError, TypeError):
+        return ""
+
+
+def _unreadable_answers(record):
+    """How many of the unanswered chunks and questions got an answer that
+    could not be read."""
+    rows = []
+    for key in ("hunt_failures", "probe_failures"):
+        part = (record or {}).get(key)
+        rows += part if isinstance(part, list) else []
+    return sum(isinstance(row, dict) and row.get("reason") == "unparsed"
+               for row in rows)
+
+
 def incomplete_summary(record):
     """Return ``(n, m, unit, reason, verify_failed)`` for an incomplete run.
 
@@ -854,8 +1044,10 @@ def incomplete_summary(record):
     unanswered questions (ask failures plus failed/skipped probes)
     over kept questions; sweep mode counts failed/skipped hunt chunks
     over chunks. ``reason`` is ``budget_hit`` when set, else
-    ``"engine failures"``. ``cli.py`` reads the same summary so the
-    stderr warning agrees with the report line.
+    ``"engine failures"`` with the number of unreadable answers and the
+    kinds of all failed calls behind it.
+    ``cli.py`` reads the same summary so the stderr warning agrees with
+    the report line.
     """
     try:
         status = (record or {}).get("status", "")
@@ -867,7 +1059,12 @@ def incomplete_summary(record):
         budget_hit = (record or {}).get("budget_hit")
     except Exception:
         budget_hit = None
-    reason = budget_hit if budget_hit else "engine failures"
+    kinds = _failure_kinds_text((record or {}).get("failure_kinds"))
+    unread = _unreadable_answers(record)
+    reason = budget_hit if budget_hit else (
+        "engine failures"
+        + ("; unreadable answers: %d" % unread if unread else "")
+        + ("; failed calls: " + kinds if kinds else ""))
     try:
         verify_failed = len((record or {}).get("verify_failures") or [])
     except TypeError:
@@ -952,18 +1149,23 @@ def incomplete_warning(record):
 
     A review during which the computer slept gets one more sentence:
     the failures are then the sleep's, and running it again is the fix.
+    An engine that cannot start lacks memory, with or without a sleep.
     """
     summary = incomplete_summary(record)
     if summary is None:
         return None
     slept = _slept_minutes_text(record)
     tail = " This is not a clean result."
-    if slept:
+    n, m, unit, reason, verify_failed = summary
+    if str(reason or "").startswith("engine cannot start"):
+        tail += (" Free some memory, then run the review again. The failed "
+                 "call is in .radarhound/calls.jsonl (with the engine's last "
+                 "error line, when it printed one).")
+    elif slept:
         tail += (" The computer slept for %s during this review; run the "
                  "review again." % slept)
-    n, m, unit, reason, verify_failed = summary
-    if not slept and str(reason or "").startswith("engine failing"):
-        if "; last: " in str(reason):
+    elif str(reason or "").startswith(("engine failing", "engine failures;")):
+        if "; last: " in str(reason) or "; failed calls: " in str(reason):
             tail += (" Each failed call is in .radarhound/calls.jsonl "
                      "(with the engine's last error line, when it printed "
                      "one); fix the cause, then run the review again.")
@@ -995,11 +1197,38 @@ def incomplete_warning(record):
     return None
 
 
+def rerun_line(record):
+    """The report line with the command that runs an incomplete review
+    again, or None (#327): a complete review, or no command saved."""
+    command = str((record or {}).get("command") or "")
+    if not command or incomplete_summary(record) is None:
+        return None
+    runs = re.findall("`+", command)
+    fence = "`" * (1 + max(map(len, runs), default=0))
+    return "> Run it again with: %s%s%s" % (fence, command, fence)
+
+
 def _chunk_of(path, chunks):
     for number, chunk in enumerate(chunks, 1):
         if path in chunk.files:
             return number
     return ""
+
+
+def _agent_files_line(counts):
+    """The report line for the agent config files that the engines did not
+    load (#92), or "" when there were none."""
+    if not isinstance(counts, dict) or not counts:
+        return ""
+    try:
+        names = sorted(counts, key=lambda name: (-counts[name], name))
+        return ("Agent files: %d not loaded by the engines (%s); "
+                "keep_agent_files = true lets them load"
+                % (sum(counts.values()),
+                   ", ".join("%s %d" % (name, counts[name])
+                             for name in names)))
+    except TypeError:
+        return ""
 
 
 def _tokens_line(tokens):
@@ -1080,13 +1309,21 @@ def _question_outcome(question, rank, payload):
         for finding in mine(key):
             parts.append("%s, %s: %s" % (
                 word(finding), where, finding.get("title", "")))
+    stated = [entry.get("finding") for entry in payload.get("refuted") or []
+              if isinstance(entry, dict) and entry.get("decided")]
+    dropped = [entry.get("finding") for entry in payload.get("refuted") or []
+               if isinstance(entry, dict) and entry.get("deleted_file")]
     for finding in mine("refuted"):
-        parts.append("refuted: %s" % finding.get("title", ""))
+        parts.append("%s: %s" % (
+            "settled by a statement you gave" if finding in stated
+            else "dropped with its deleted file" if finding in dropped
+            else "refuted", finding.get("title", "")))
     if parts:
         return "; ".join(parts)
     why = question.get("no_defect_why")
     if why:
-        return "no defect: %s" % why
+        warning = bad_cites_line(dict(question, body=why))
+        return "no defect: %s%s" % (why, " [%s]" % warning if warning else "")
     if question.get("probe_findings"):
         return ("found, but not listed on its own (merged into another "
                 "finding, pre-existing or filtered out)")
@@ -1098,6 +1335,26 @@ def _question_outcome(question, rank, payload):
     return "not answered"
 
 
+def variants_lines(variants):
+    """The section that says that the findings of several rounds are
+    variants of one problem (#63), empty when there is none."""
+    if not (isinstance(variants, dict) and variants.get("findings")):
+        return []
+    lines = ["", "## Variants of one problem", "",
+             "%d findings in %d rounds are variants of one problem in %s: %s. "
+             "One more patch may leave the next variant. Another design that "
+             "would end it: %s." % (
+                 len(variants["findings"]), variants["rounds"],
+                 variants["where"], variants["problem"],
+                 variants["instead"]), ""]
+    for item in variants["findings"]:
+        lines.append("- %s:%s %s (%s)" % (
+            item["file"], item["line_start"], item["title"],
+            "review %s" % item["review"] if item["review"]
+            else "this review"))
+    return lines + [""]
+
+
 def render_markdown(payload, chunks, scope):
     """Render the ``reviews/<id>.md`` text for a payload."""
     lines = []
@@ -1107,6 +1364,9 @@ def render_markdown(payload, chunks, scope):
         warning = None
     if warning:
         lines.append(warning)
+        rerun = rerun_line(payload)
+        if rerun:
+            lines.extend([">", rerun])
     lines.append("# Radarhound review %s" % payload["id"])
     lines.append("")
     if payload.get("rh_version"):
@@ -1190,6 +1450,9 @@ def render_markdown(payload, chunks, scope):
     if _slept_text:
         lines.append("Slept: the computer slept for %s during this review"
                      % _slept_text)
+    _agent_files_text = _agent_files_line(payload.get("agent_files"))
+    if _agent_files_text:
+        lines.append(_agent_files_text)
     try:
         _tokens_value = payload.get("tokens")
     except Exception:
@@ -1228,14 +1491,16 @@ def render_markdown(payload, chunks, scope):
         )
     except Exception:
         _notes = 0
+    _proposed = "Proposed: %d fix now, %d lean, %d separate task" % (
+        _fix_now, _lean, _separate,
+    )
+    # #285: a finding that asks for the opposite of an earlier one.
+    _choices = sum(
+        1 for item in _code_blocks if item.get("call") == "your choice")
+    if _choices:
+        _proposed += ", %d your choice" % _choices
     if _notes:
-        _proposed = "Proposed: %d fix now, %d lean, %d separate task, %d notes" % (
-            _fix_now, _lean, _separate, _notes,
-        )
-    else:
-        _proposed = "Proposed: %d fix now, %d lean, %d separate task" % (
-            _fix_now, _lean, _separate,
-        )
+        _proposed += ", %d notes" % _notes
     lines.append(_proposed)
     _breakdown = findings_breakdown(payload)
     if _breakdown:
@@ -1243,6 +1508,10 @@ def render_markdown(payload, chunks, scope):
     _next = next_step_line(payload)
     if _next:
         lines.append(_next)
+    _stated = statement_lines(payload)
+    if payload.get("decided"):
+        lines.append("Statements: %d given with --decided; findings they "
+                     "settled: %d" % (len(payload["decided"]), len(_stated)))
     lines.append("Reason: %s" % payload["decision"]["reason"])
     if payload.get("status") == "incomplete":
         try:
@@ -1511,6 +1780,13 @@ def render_markdown(payload, chunks, scope):
         except (TypeError, ValueError):
             _group_g = 0
         lines.append("Grouped: %d findings into %d" % (_group_n, _group_g))
+    _group_why = _one_line(_grouping.get("reason"))
+    if _group_why not in QUIET_GROUPING:
+        # Both is said of a resumed review: one part grouped, one did not.
+        lines += ["Finding groups skipped%s: %s" % (
+            " for a part of the review" if _grouping.get("ran") else "",
+            _group_why), ""]
+    lines += variants_lines(payload.get("variants"))
     lines.append("## Walk-through")
     lines.append("")
     lines.append("| file | + | - | chunk |")
@@ -1567,7 +1843,17 @@ def render_markdown(payload, chunks, scope):
         lines.append("(none)")
     lines.append("")
 
+    _lesson_texts = payload.get("lesson_texts") or {}
+    if not isinstance(_lesson_texts, dict):
+        _lesson_texts = {}
+    _facts = payload.get("lesson_facts")
+    _facts = {
+        _id: "fact of %s" % (_day or "an unknown day")
+        for _id, _day in (_facts.items() if isinstance(_facts, dict) else ())
+        if _id in _lesson_texts}
+
     def _render_block(severity_label, finding):
+        _start = len(lines)
         is_code = _is_code_finding(finding)
         # The heading carries the same notes as the verdict line (#164);
         # a code finding's section already says it is pre-existing.
@@ -1630,6 +1916,12 @@ def render_markdown(payload, chunks, scope):
         _moved = relocated_cites_line(finding)
         if _moved:
             lines.append(_moved)
+        _same_at = same_at_line(finding)
+        if _same_at:
+            lines.append(_same_at)
+        _other_age = other_age_line(finding)
+        if _other_age:
+            lines.append(_other_age)
         _unread = source_unread_line(finding)
         if _unread:
             lines.append(_unread)
@@ -1659,6 +1951,9 @@ def render_markdown(payload, chunks, scope):
                 else:
                     _line += (" Look for the shared root (a backlog row, "
                               "or a rule two places disagree on).")
+                if finding.get("call") == "your choice":
+                    _line += (" The choice is yours: keep one and decline "
+                              "the other, so that it does not come back.")
                 lines.append(_line)
         _repeats = finding.get("repeats") if isinstance(finding, dict) else None
         if isinstance(_repeats, list):
@@ -1706,6 +2001,10 @@ def render_markdown(payload, chunks, scope):
                 except Exception:
                     pass
             lines.append(also_line)
+        _cited = lesson_ids_in("\n".join(lines[_start:]))
+        for _id in sorted(_cited.intersection(_facts), key=_lesson_sort_key):
+            lines.append("Cites: %s, a %s: %s" % (
+                _id, _facts[_id], _one_line(_lesson_texts[_id])))
         lines.append("")
 
     by_severity = {name: [] for name in SEVERITY_ORDER}
@@ -1803,6 +2102,9 @@ def render_markdown(payload, chunks, scope):
                 _shown_severity(finding), finding.get("title", ""),
                 _where(finding),
             ))
+            _other_age = other_age_line(finding)
+            if _other_age:
+                lines.append("  - " + _other_age)
             # #206: the other members of its group were nowhere in the
             # report; list them under their head.
             for member in _group_members(payload, finding):
@@ -1873,6 +2175,9 @@ def render_markdown(payload, chunks, scope):
             if _head_is_preexisting(finding):
                 _td_line += " (pre-existing)"
             lines.append(_td_line)
+            _other_age = other_age_line(finding)
+            if _other_age:
+                lines.append("  - " + _other_age)
         if _td_docs:
             lines.append(
                 "- doc: %d Minor doc mismatch(es)" % len(_td_docs))
@@ -1892,12 +2197,19 @@ def render_markdown(payload, chunks, scope):
                 if _head_is_preexisting(finding):
                     _doc_line += " (pre-existing)"
                 lines.append(_doc_line)
+                _other_age = other_age_line(finding)
+                if _other_age:
+                    lines.append("    - " + _other_age)
     lines.append("")
     lines.append("## Still open")
     lines.append("")
     _still = list(payload.get("still_open") or [])
     _carried = list(payload.get("carried") or [])
-    if _still or _carried:
+    _gone = list(payload.get("carried_gone") or [])
+    _recheck = recheck_line(payload)
+    if _recheck:
+        lines.extend([_recheck, ""])
+    if _still or _carried or _gone:
         for finding in _still:
             lines.append("- %s (%s)" % (
                 finding.get("title", ""),
@@ -1908,6 +2220,12 @@ def render_markdown(payload, chunks, scope):
                 finding.get("title", ""),
                 _where(finding),
                 carried_note(finding),
+            ))
+        for finding in _gone:
+            lines.append("- No longer in the code: %s (%s): %s" % (
+                finding.get("title", ""),
+                _where(finding),
+                _one_line(finding.get("reason")) or "no reason given",
             ))
     else:
         lines.append("(none)")
@@ -1920,10 +2238,11 @@ def render_markdown(payload, chunks, scope):
         lines.append("## Paths cited in changed docs that do not exist")
         lines.append("")
         for entry in _missing_refs:
-            lines.append("- %s:%s cites `%s`" % (
+            lines.append("- %s:%s cites `%s`%s" % (
                 _one_line(entry.get("doc", "")),
                 _one_line(entry.get("line", "")),
-                _one_line(entry.get("ref", "")).replace("`", "'")))
+                _one_line(entry.get("ref", "")).replace("`", "'"),
+                " (as an example)" if entry.get("example") else ""))
         try:
             _missing_more = (int(payload.get("doc_missing_refs_total") or 0)
                              - len(_missing_refs))
@@ -2019,11 +2338,23 @@ def render_markdown(payload, chunks, scope):
     else:
         lines.append("(none)")
     lines.append("")
+    if _stated:
+        lines += ["## Settled by a statement you gave", "",
+                  "Left out because of the statement, not because of the "
+                  "code: check that it is right.", ""] + _stated + [""]
+    _gone = [pair for pair in _refuted_pairs(payload)
+             if pair[0].get("deleted_file")]
+    if _gone:
+        lines += ["## Dropped with a deleted file", ""] + [
+            "- %s (%s): %s" % (finding.get("title", ""), _where(finding),
+                               entry.get("reason", ""))
+            for entry, finding in _gone] + [""]
     lines.append("## Refuted by the verifier")
     lines.append("")
-    if payload.get("refuted"):
-        for entry in payload["refuted"]:
-            finding = entry.get("finding", entry)
+    _refuted = [pair for pair in _refuted_pairs(payload)
+                if not (pair[0].get("decided") or pair[0].get("deleted_file"))]
+    if _refuted:
+        for entry, finding in _refuted:
             reason = entry.get("reason", "")
             lines.append("- %s (%s): %s" % (
                 finding.get("title", ""),
@@ -2103,8 +2434,7 @@ def render_markdown(payload, chunks, scope):
     else:
         lines.append("(none)")
     lines.append("")
-    _lesson_texts = payload.get("lesson_texts") or {}
-    if isinstance(_lesson_texts, dict) and _lesson_texts:
+    if _lesson_texts:
         _cited = lesson_ids_in("\n".join(lines))
         _shown_ids = sorted((i for i in _lesson_texts if i in _cited),
                             key=_lesson_sort_key)
@@ -2114,10 +2444,17 @@ def render_markdown(payload, chunks, scope):
             lines.append("Ids like L29 in this report are lessons learned "
                          "from this project's past reviews "
                          "(`rh lessons show <id>`).")
+            if any(_lesson_id in _facts for _lesson_id in _shown_ids):
+                lines.append("A fact that no longer holds: `rh lessons "
+                             "replace <id> --text \"...\"` or `rh lessons "
+                             "retire <id> --reason \"...\"`.")
             lines.append("")
             for _lesson_id in _shown_ids:
-                lines.append("- %s: %s" % (
-                    _lesson_id, _one_line(_lesson_texts[_lesson_id])))
+                lines.append("- %s%s: %s" % (
+                    _lesson_id,
+                    " (%s)" % _facts[_lesson_id]
+                    if _lesson_id in _facts else "",
+                    _one_line(_lesson_texts[_lesson_id])))
             lines.append("")
     _tbp = list(payload.get("time_by_pass") or [])
     if _tbp:

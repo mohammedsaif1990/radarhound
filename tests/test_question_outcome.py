@@ -47,6 +47,16 @@ class QuestionOutcomeTest(unittest.TestCase):
             self._line(_q(1, why="checked"), [_f("Unrelated")]),
             "no defect: checked")
 
+    def test_a_wrong_line_in_the_reason_is_said(self):
+        why = "the caller checks it (b.py:314-316)"
+        self.assertEqual(
+            self._line(dict(_q(1, why=why), bad_cites=[
+                "b.py:314 (the file has 62 lines)",
+                "b.py:316 (the file has 62 lines)"])),
+            "no defect: %s [Check the citation: `b.py:314` (the file has 62 "
+            "lines), `b.py:316` (the file has 62 lines) are past the end of "
+            "the file, so the line it means is elsewhere.]" % why)
+
     def test_found_names_every_finding_of_the_question(self):
         self.assertEqual(
             self._line(_q(2, found=2), [_f("One", 2), _f("Other", 1),

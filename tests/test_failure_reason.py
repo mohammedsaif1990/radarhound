@@ -25,6 +25,22 @@ class FailureReasonTest(unittest.TestCase):
         long_line = EngineResult(text="", rc=1, stderr_tail="x" * 500)
         self.assertLessEqual(len(failure_reason(long_line)), 210)
 
+    def test_an_error_object_is_named_by_its_message(self):
+        lines = ["Error: {", '  "name": "UnknownError",', '  "data": {',
+                 '    "message": "no subscription",', '    "ref": "err_1"',
+                 "  }", "}"]
+        result = EngineResult(text="", rc=1, stderr_tail="\n".join(lines))
+        self.assertEqual(failure_reason(result), "exit 1: no subscription")
+        lines[3:5] = [r'    "x": {"message":"no \"pro\" plan","ref":"err_1"}']
+        result.stderr_tail = "\n".join(lines)
+        self.assertEqual(failure_reason(result), r'exit 1: no \"pro\" plan')
+        result.stderr_tail = "\n".join([
+            '{"level": "warn", "message": "retrying in 2s"}', "Error: {",
+            '  "code": 401', "}"])
+        self.assertEqual(failure_reason(result), 'exit 1: "code": 401')
+        result.stderr_tail = "\n".join(["quota exceeded", "}", ""])
+        self.assertEqual(failure_reason(result), "exit 1: quota exceeded")
+
 
 class ScrubTest(unittest.TestCase):
     def test_keys_home_paths_and_mentions_are_masked(self):
@@ -49,6 +65,15 @@ class BudgetLastFailureTest(unittest.TestCase):
         budget.note_outcome(1, 0)
         self.assertEqual(budget.check(0),
                          "engine failing: 1 calls in a row failed")
+
+    def test_every_failure_is_counted_by_its_kind(self):
+        budget = budget_mod.Budget(max_calls=40, max_minutes=30)
+        budget.note_outcome(124, 0, error="timed out: killed")
+        budget.note_outcome(0, 5)
+        budget.note_outcome(2, 0, error="exit 2: Error: secret")
+        budget.note_outcome(124, 0, error="timed out")
+        budget.note_outcome(1, 0)
+        self.assertEqual(budget.failure_kinds, {"timed out": 2, "exit 2": 1})
 
     def test_the_streak_stop_names_the_last_error(self):
         budget = budget_mod.Budget(max_calls=40, max_minutes=30,

@@ -3,9 +3,11 @@
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
+from radarhound.engines import buried_error, failure_reason
 from radarhound.engines.template import (
     EngineError,
     SHIPPED_ENGINES,
@@ -193,6 +195,54 @@ class TemplateRunTest(unittest.TestCase):
         params = {"timeout_s": 60, "inline_max_chars": 30000}
         params.update(kwargs)
         return TemplateEngine("t", spec, **params)
+
+    def _reason(self, *lines):
+        code = "import sys\n" + "".join(
+            "print(%r, file=sys.stderr)\n" % line for line in lines
+        ) + "sys.exit(1)"
+        result = self._engine(code).run("task", self.tmp, "readonly")
+        return failure_reason(result)
+
+    def test_a_named_error_beats_an_object_printed_last(self):
+        frames = ["    at frame%d (gemini.js:1)" % i for i in range(200)]
+        reason = self._reason(
+            "TerminalQuotaError: daily quota used up", *frames,
+            "An unexpected critical error occurred:[object Object]")
+        self.assertEqual(
+            reason, "exit 1: TerminalQuotaError: daily quota used up")
+
+    def test_the_object_line_and_color_codes_name_nothing(self):
+        reason = self._reason(
+            "\x1b[31mError [ERR_QUOTA]: daily quota used up\x1b[0m",
+            *["    at frame%d (gemini.js:1)" % i for i in range(200)],
+            "Error: [object Object]\x1b[0m")
+        self.assertEqual(
+            reason, "exit 1: Error (ERR_QUOTA): daily quota used up")
+
+    def test_an_object_with_no_named_error_keeps_its_line(self):
+        self.assertEqual(
+            self._reason("retrying", "failed: [object Object]"),
+            "exit 1: failed: (object Object)")
+
+    def test_a_last_line_that_says_something_stays(self):
+        self.assertEqual(
+            self._reason("ValueError: tried again", "fatal: no model"),
+            "exit 1: fatal: no model")
+
+    def test_every_form_of_a_named_error_is_found(self):
+        for line in ("ValueException: broke", "Error: broke",
+                     "Exception: broke"):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    buried_error("  %s  \r\n\r\n[object Object]\r\n" % line),
+                    line)
+
+    def test_long_blank_runs_are_read_once(self):
+        cause = "Error: a" + " " * 60000 + "b"
+        stderr = cause + "\n" * 40000 + "[object Object]"
+        started = time.monotonic()
+        self.assertEqual(buried_error(stderr), cause)
+        self.assertLess(time.monotonic() - started, 3)
 
     def test_cwd_is_workdir(self):
         engine = self._engine("import os; print(os.getcwd())")

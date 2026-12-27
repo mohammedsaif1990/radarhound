@@ -35,6 +35,13 @@ def _memory_base(root, memory_dir=None):
     return Path(root) / candidate
 
 
+def store_lock(root, memory_dir=None, wait_s=None):
+    """Hold this from the read to the write of feedback.jsonl and
+    lessons.jsonl: two commands at once lost verdicts (#448)."""
+    return fsutil.file_lock(
+        _memory_base(root, memory_dir) / "store.lock", wait_s)
+
+
 def feedback_path(root, memory_dir=None):
     """Return the ``feedback.jsonl`` path for a repo ``root``."""
     return _memory_base(root, memory_dir) / "feedback.jsonl"
@@ -45,25 +52,13 @@ def _now():
 
 
 def load_feedback(root_or_path, memory_dir=None):
-    """Load feedback items (``[]`` when missing). Blank lines skipped."""
+    """Load feedback items (``[]`` when missing). Damaged lines skipped."""
     candidate = Path(root_or_path)
     if candidate.suffix == ".jsonl" and "feedback" in candidate.name:
         path = candidate
     else:
         path = _memory_base(root_or_path, memory_dir) / "feedback.jsonl"
-    if not path.exists():
-        return []
-    items = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            items.append(record)
-    return items
+    return fsutil.load_json_lines(path)
 
 
 def decline_reasons(root_or_path, memory_dir=None):
@@ -107,13 +102,7 @@ def save_feedback(root_or_path, items, memory_dir=None):
         path = candidate
     else:
         path = _memory_base(root_or_path, memory_dir) / "feedback.jsonl"
-    if path.parent and str(path.parent) not in ("", "."):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for item in items:
-            handle.write(json.dumps(item) + "\n")
-    fsutil.replace_retry(tmp, path)
+    fsutil.write_json_lines(path, items)
     return path
 
 
@@ -132,20 +121,22 @@ def save_distilled(root, items, memory_dir=None):
     to it."""
     done = {_item_key(item) for item in items
             if isinstance(item, dict) and item.get("distilled")}
-    fresh = load_feedback(root, memory_dir)
-    for item in fresh:
-        if isinstance(item, dict) and _item_key(item) in done:
-            item["distilled"] = True
-    return save_feedback(root, fresh, memory_dir)
+    with store_lock(root, memory_dir):
+        fresh = load_feedback(root, memory_dir)
+        for item in fresh:
+            if isinstance(item, dict) and _item_key(item) in done:
+                item["distilled"] = True
+        return save_feedback(root, fresh, memory_dir)
 
 
 def append_feedback(root, item, memory_dir=None):
     """Append one feedback item; returns the item."""
     path = feedback_path(root, memory_dir)
-    if path.parent and str(path.parent) not in ("", "."):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(item) + "\n")
+    with store_lock(root, memory_dir):
+        if path.parent and str(path.parent) not in ("", "."):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(item) + "\n")
     return item
 
 
@@ -159,6 +150,15 @@ def undistilled_count(root, memory_dir=None):
 
 def apply_verdict(root, fp, verb, reason="", source=None,
                    memory_dir=None, own=False):
+    """:func:`_apply_verdict` with the three stores locked (#448)."""
+    from . import findings as findings_mod
+
+    store_path = Path(root) / ".radarhound" / "findings.jsonl"
+    with store_lock(root, memory_dir), findings_mod.store_lock(store_path):
+        return _apply_verdict(root, fp, verb, reason, source, memory_dir, own)
+
+
+def _apply_verdict(root, fp, verb, reason, source, memory_dir, own):
     """Apply ``verb`` to finding ``fp``; returns the feedback item.
 
     Shared path for ``rh feedback`` and GitLab learning: updates the
@@ -268,8 +268,8 @@ def apply_verdict(root, fp, verb, reason="", source=None,
         covered.append(member_fp)
     covered_where = [(member_fp, _where(store.get(member_fp)))
                      for member_fp in covered]
-    findings_mod.save_store(store_path, store)
     if unchanged:
+        findings_mod.save_store(store_path, store)
         # Nothing new for this finding, but a head still covers members
         # that joined its group since (they were open).
         result = {"fp": fp, "kind": kind, "status": status, "already": "same"}
@@ -285,6 +285,7 @@ def apply_verdict(root, fp, verb, reason="", source=None,
         if reason:
             entry["reason"] = reason
         save_feedback(root, items, memory_dir)
+        findings_mod.save_store(store_path, store)
         result = dict(entry)
         result.update(already="updated", status=status)
         if covered:
@@ -309,8 +310,7 @@ def apply_verdict(root, fp, verb, reason="", source=None,
     }
     if covered:
         item["group_members"] = covered
-    # Lesson counts: take back every superseded item's, add the new one's,
-    # and save once.
+    # Lesson counts: take back every superseded item's, add the new one's.
     changes = {}
     for entry in earlier:
         field = "declined" if entry.get("kind") == "declined" else "accepted"
@@ -319,18 +319,6 @@ def apply_verdict(root, fp, verb, reason="", source=None,
     field = "declined" if kind == "declined" else "accepted"
     for lesson_id in lesson_ids:
         changes[(lesson_id, field)] = changes.get((lesson_id, field), 0) + 1
-    if any(changes.values()):
-        lessons = lessons_mod.load_lessons(root, memory_dir)
-        for (lesson_id, name), delta in changes.items():
-            lesson = lessons_mod.get_lesson(lessons, lesson_id)
-            if lesson is None or not delta:
-                continue
-            try:
-                lesson[name] = max(0, int(lesson.get(name, 0)) + delta)
-            except (TypeError, ValueError):
-                lesson[name] = max(0, delta)
-        lessons_mod.check_retirement(lessons)
-        lessons_mod.save_and_regenerate(root, lessons, memory_dir)
     if earlier:
         item["replaces"] = earlier[-1].get("kind")
         if any(entry.get("distilled") for entry in earlier):
@@ -339,10 +327,18 @@ def apply_verdict(root, fp, verb, reason="", source=None,
             entry["superseded"] = True
             # A superseded item is never distilled again.
             entry["distilled"] = True
-        # One write: the earlier items superseded and the new one added.
-        save_feedback(root, items + [item], memory_dir)
-    else:
-        append_feedback(root, item, memory_dir)
+
+    def write():
+        if earlier:
+            # One write: the earlier items superseded and the new one added.
+            save_feedback(root, items + [item], memory_dir)
+        else:
+            append_feedback(root, item, memory_dir)
+
+    lessons_mod.count_with(root, changes, write, memory_dir)
+    # The finding is marked last: a verdict that was not saved leaves it as
+    # it was, and one that was saved is not counted again.
+    findings_mod.save_store(store_path, store)
     if covered:
         item = dict(item, group_members_where=covered_where)
     if released:
@@ -431,7 +427,8 @@ def maybe_distill(root, cfg=None, memory_dir=None):
 
     Returns the distill summary dict when a run happened, else False.
     When the run had failed batches the caller (``rh learn`` / ``rh
-    feedback``) exits 4 after printing the summary.
+    feedback``) exits 4 after printing the summary. False too while another
+    distillation runs: a later call takes up the items.
     """
     from . import config as config_mod
 
@@ -447,7 +444,8 @@ def maybe_distill(root, cfg=None, memory_dir=None):
         return False
     from . import distill as distill_mod
 
-    summary = distill_mod.run_distillation(root, cfg, memory_dir=memory_dir)
+    summary = distill_mod.run_distillation(
+        root, cfg, memory_dir=memory_dir, skip_if_busy=True)
     return summary
 
 
@@ -460,17 +458,18 @@ def mark_finding(root, fp, status, review="feedback"):
     from . import findings as findings_mod
 
     store_path = Path(root) / ".radarhound" / "findings.jsonl"
-    store = findings_mod.load_store(store_path)
-    if fp not in store:
-        raise KeyError(fp)
-    record = store[fp]
-    record["status"] = status
-    history = record.get("history")
-    if not isinstance(history, list):
-        history = []
-        record["history"] = history
-    history.append({"review": review, "event": status})
-    findings_mod.save_store(store_path, store)
+    with findings_mod.store_lock(store_path):
+        store = findings_mod.load_store(store_path)
+        if fp not in store:
+            raise KeyError(fp)
+        record = store[fp]
+        record["status"] = status
+        history = record.get("history")
+        if not isinstance(history, list):
+            history = []
+            record["history"] = history
+        history.append({"review": review, "event": status})
+        findings_mod.save_store(store_path, store)
     return record
 
 

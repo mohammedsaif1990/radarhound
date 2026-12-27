@@ -3,7 +3,8 @@
 Thanks for looking. The project is early, so the most useful contributions
 are the open [issues](https://github.com/mohammedsaif1990/radarhound/issues);
 [ROADMAP.md](ROADMAP.md) groups them into releases. Real reviews on Linux and
-macOS, more verified engines, and a public evaluation set help the most.
+macOS, more verified engines, and new cases for the
+[evaluation set](evals/README.md) help the most.
 
 ## Set up
 
@@ -27,8 +28,9 @@ need no model and no account.
   working tree or run a shell command. If you touch an engine template, run
   `rh canary <engine>` and say what it printed.
 - **Measure prompt changes.** A change to a file in `radarhound/resources/`
-  changes what the reviewer finds. Say how you checked it (`rh eval`, or the
-  reviews before and after on a named public commit).
+  changes what the reviewer finds. Say how you checked it (`rh eval` on the
+  [evaluation set](evals/README.md), or the reviews before and after on a
+  named public commit).
 - **No private code.** Do not paste code, names or review text from a private
   repository into an issue, a test fixture or a prompt.
 
@@ -46,6 +48,7 @@ need no model and no account.
 | `radarhound/structure.py` | Source-text test prediction (no model) |
 | `radarhound/gitlab.py` | GitLab client (`glab`) |
 | `radarhound/github.py` | GitHub pull requests (`gh`) |
+| `evals/` | Seeded changes with known defects, for `rh eval` |
 
 Tags such as `B24` in docstrings are the order the features were built in.
 They carry no other meaning.
