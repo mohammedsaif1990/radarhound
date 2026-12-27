@@ -696,8 +696,9 @@ def _warn_once(text):
     print(text, file=sys.stderr)
 
 
-#: The engine keys that say which program runs, and with what.
-_RUN_KEYS = ("cmd_tools", "cmd_notools", "env")
+#: The engine keys that say which program runs, in which form and with
+#: what.
+_RUN_KEYS = ("cmd_tools", "cmd_notools", "env", "tools", "stdin")
 
 
 def _merge_engines(cfg, table, root):

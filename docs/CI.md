@@ -53,7 +53,7 @@ the new commits only.
 
 Commit a `.radarhound/config.toml` to change the engines, the time budget or
 the report; `rh init` writes one. Without it, the job uses the defaults. The
-`cmd_tools`, `cmd_notools` and `env` of an engine are not used from a committed
+`cmd_tools`, `cmd_notools`, `env`, `tools` and `stdin` of an engine are not used from a committed
 file.
 
 ## What to know

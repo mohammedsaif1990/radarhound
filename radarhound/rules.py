@@ -400,9 +400,8 @@ def settings_at(base_dir, cfg, base):
 
         tree = _tree(base_dir, base)
         held = [name for name in tree if name.lower() == CONFIG_PATH]
-        if not held and not gitutil.run(
-                ["ls-files", "--", ":(icase)" + CONFIG_PATH],
-                cwd=str(base_dir)).strip():
+        # Also a committed link named .radarhound, which hides the file.
+        if not held and not config_mod._came_with_repository(Path(base_dir)):
             return cfg, False
         try:
             then = tomllib.loads(

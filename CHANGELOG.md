@@ -8,7 +8,7 @@ change behaviour.
 
 ### Security
 
-- The `cmd_tools`, `cmd_notools` and `env` of `[engines.<name>]` count only in a config file that git does not have, so a branch you review cannot make your computer run its own program. A committed config that changed an engine's command prints a warning and the shipped command runs; a new engine defined only there is unknown. Take the file out of git (`git rm --cached .radarhound/config.toml`) to keep your own commands.
+- The `cmd_tools`, `cmd_notools`, `env`, `tools` and `stdin` of `[engines.<name>]` count only in a config file that git does not have, so a branch you review cannot make your computer run its own program. A committed config that changed an engine's command prints a warning and the shipped command runs; a new engine defined only there is unknown. Take the file out of git (`git rm --cached .radarhound/config.toml`) to keep your own commands.
 - The review rules (`.review-rules.yaml`, the `rules_files` such as `CLAUDE.md`, and a committed `.radarhound/project.md`) are read from the commit the change starts from, not from the change itself, so a change cannot set the rules it is reviewed by. The report names the rules files that the change edits; new rules take effect once they are merged. A rules file that is a symbolic link is followed inside the repository only. When git has `.radarhound/config.toml`, the settings that choose the rules (`project_rules`, `project_profile`, `rules_files`, `rules_yaml`, `rules_yaml_file`) are read from that commit too.
 
 ### Fixed

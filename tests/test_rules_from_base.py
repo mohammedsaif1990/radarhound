@@ -77,6 +77,15 @@ class RulesFromBaseTest(unittest.TestCase):
         self.assertTrue(changed)
         self.assertTrue(used.rules_yaml)
 
+    def test_a_committed_link_for_the_folder_does_not_hide_the_config(self):
+        self._link(".radarhound", "conf")
+        base = self._commit()
+        self._write(".radarhound/config.toml", "project_rules = false\n")
+        used, changed = rules_mod.settings_at(
+            self.repo, config_mod.load(self.repo), base)
+        self.assertTrue(changed)
+        self.assertTrue(used.project_rules)
+
     def test_the_users_own_config_counts_as_it_is(self):
         base = self._commit()
         self._write(".radarhound/config.toml", "project_rules = false\n")
