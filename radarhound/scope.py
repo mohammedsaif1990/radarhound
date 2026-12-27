@@ -357,9 +357,13 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
                     else "--base %r" % base)
             fix = ("set it with `rh config set target_branch <name>` or pass "
                    "--base" if from_config else "pass a branch that exists")
+            from .review import _source_tracking_hint
+
+            tail = _source_tracking_hint(repo, base) or "branches: %s; %s" % (
+                config_mod.branch_list(repo), fix)
             raise gitutil.GitError(
-                "%s is not a branch, tag or commit in this clone; "
-                "branches: %s; %s" % (what, config_mod.branch_list(repo), fix),
+                "%s is not a branch, tag or commit in this clone; %s"
+                % (what, tail),
                 stderr=exc.stderr, returncode=exc.returncode) from exc
         if exc.returncode != 1:
             raise
