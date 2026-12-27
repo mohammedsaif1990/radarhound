@@ -24,7 +24,7 @@ import os
 import re
 from pathlib import Path
 
-from .snapshot import read_path
+from .snapshot import is_network_path, read_path
 
 from . import fsutil
 
@@ -1496,7 +1496,8 @@ def opens_a_cite(evidence, snapshot_dir, read_dirs=()):
                          re.split(r"[(\[<`'\"]", word)[-1]):
                 tried = [(root, name) for name in (
                     path, _cite_path(path), path.lstrip("/"))]
-                for top in roots if os.path.isabs(path) else ():
+                for top in (roots if os.path.isabs(path)
+                              and not is_network_path(path) else ()):
                     try:
                         tried.append((top, os.path.relpath(
                             os.path.realpath(path), top).replace(

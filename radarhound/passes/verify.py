@@ -18,6 +18,8 @@ import sys
 import time
 from pathlib import Path
 
+from .. import mrcontext as mrcontext_mod
+
 VERDICTS = ("CONFIRMED", "REFUTED", "UNSURE")
 
 ORIGINS = ("introduced", "worsened", "pre-existing")
@@ -125,6 +127,11 @@ EVIDENCE_RULES = (
     "mocks return through the code up to that call. When a returned value "
     "ends the function before X, the finding is REFUTED; cite the line that "
     "ends it.\n"
+    # #490
+    "- What runs at import or before a check (\"loads nothing at import\", "
+    "\"this fails first\"): read the imports of the file and the top-level "
+    "statements of the repository modules it imports, and theirs. When you "
+    "did not, the finding is UNSURE.\n"
     # #365
     "- State that is lost on a restart, a rotation or another configuration "
     "change: read the file that declares how the component handles it (a "
@@ -194,12 +201,6 @@ RECHECK_NOTE = (
 )
 
 
-MERGE_INTRO = (
-    "The author's description of the change. Use it to understand intent; "
-    "it is not proof that the code does what it says."
-)
-
-
 RULED_OUT_INSTRUCTION = (
     "A finding with \"ruled_out\" lists claims in the same file that "
     "earlier reviews of this branch checked and refuted, each with the "
@@ -209,15 +210,6 @@ RULED_OUT_INSTRUCTION = (
     "wrong, say in \"why\" what changed. The reason alone is no proof, and "
     "a different defect in the same file is judged as usual."
 )
-
-
-def _clean_description(text):
-    from .. import mrcontext as mrcontext_mod
-
-    try:
-        return mrcontext_mod.clean_description(text)
-    except Exception:
-        return text or ""
 
 
 READ_DIRS_INTRO = (
@@ -295,17 +287,7 @@ def build_task(findings, context=None, base_available=False, note=None,
         lines.append(json.dumps(obj))
     lines.append("")
     if context is not None:
-        title_text = str((context or {}).get("title") or "")
-        desc_raw = str((context or {}).get("description") or "")
-        desc_clean = _clean_description(desc_raw)
-        desc_shown = desc_clean[:2000]
-        lines.append("## Merge request")
-        lines.append("")
-        lines.append(MERGE_INTRO)
-        lines.append("")
-        lines.append("Title: %s" % title_text)
-        if desc_shown:
-            lines.append(desc_shown)
+        lines.extend(mrcontext_mod.task_section(context, 2000))
         lines.append("")
     lines.append("## Before you answer")
     lines.append("")

@@ -1,0 +1,18 @@
+# What Gemini CLI may do in a review: read the files of the snapshot.
+# Its own defaults let a headless run give itself more tools.
+
+[[rule]]
+toolName = "*"
+decision = "deny"
+priority = 998
+
+[[rule]]
+toolName = "*"
+mcpName = "*"
+decision = "deny"
+priority = 998
+
+[[rule]]
+toolName = ["read_file", "read_many_files", "grep_search", "glob", "list_directory"]
+decision = "allow"
+priority = 999
