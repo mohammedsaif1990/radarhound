@@ -2642,7 +2642,10 @@ def _local_dir(base_dir, url):
     if url[:7].lower() == "file://":
         from urllib.parse import unquote, urlsplit
 
-        parts = urlsplit(url)
+        try:
+            parts = urlsplit(url)
+        except ValueError:  # such as an unclosed [ in the host
+            return None
         if parts.netloc.lower() not in ("", "localhost"):
             return None
         url = unquote(parts.path)
@@ -2674,6 +2677,12 @@ def _source_tracking_hint(root, base):
         remotes = gitutil.run(["remote"], cwd=str(root)).split()
     except gitutil.GitError:
         return ""
+    try:
+        gitutil.run(["rev-parse", "--verify", "-q", ref + "^{commit}"],
+                    cwd=str(root))
+        return ""  # the clone has it: the fetch failed for another reason
+    except gitutil.GitError:
+        pass
     for remote in remotes:
         folder = _local_remote_dir(root, remote)
         if folder is None:

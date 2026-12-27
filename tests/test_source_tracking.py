@@ -64,3 +64,16 @@ class SourceTrackingRefTest(unittest.TestCase):
         self.assertIn("); refs/remotes/origin/dev is a remote-tracking ref of ",
                       err.getvalue())
         self.assertIn("then pass --base " + self.sha, err.getvalue())
+
+    def test_a_ref_the_clone_already_has_gets_no_hint(self):
+        _git(self.clone, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit):
+            review_mod._ensure_base_fresh(self.clone, "origin/dev", False)
+        self.assertIn("pass --no-fetch to review against the local copy",
+                      err.getvalue())
+        self.assertNotIn("remote-tracking ref", err.getvalue())
+
+    def test_an_unreadable_remote_url_gets_no_hint(self):
+        _git(self.clone, "remote", "set-url", "origin", "file://[bad")
+        self.assertIn("in this clone; branches: ", self._error("host/dev"))

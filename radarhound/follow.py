@@ -142,8 +142,8 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
 
                     _emit(out, "radarhound: %s is not a branch, tag or "
                                "commit in this clone; %s"
-                            % (what, _source_tracking_hint(root, check)
-                               or "branches: %s" % config_mod.branch_list(root)))
+                          % (what, _source_tracking_hint(root, check)
+                             or "branches: %s" % config_mod.branch_list(root)))
                     return 2
 
         start = now_fn()
