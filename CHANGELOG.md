@@ -29,6 +29,7 @@ change behaviour.
 - When the local base is behind origin and the reviewed head is already in origin's branch (for example merged meanwhile), the refusal says so instead of only asking to move the base (#354).
 - An engine whose error output ends in a stack trace was reported with a stack frame as the reason. The reason is now the line above the frames (#499).
 - `rh canary` showed nothing until it ended when its output was piped. It now names each engine before it checks it, with the time limit of a call, and writes every line out at once (#500).
+- `rh canary` counted a step that got no answer in time as a blocked write or shell, and did not say that anything timed out. Such a step now fails the check, and the line names it (#502).
 
 ## [0.1.22] - 2026-12-26
 

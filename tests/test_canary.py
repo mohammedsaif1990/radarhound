@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import canary as canary_mod
 from radarhound.engines import EngineResult
@@ -251,16 +252,58 @@ class CanaryCallErrorTest(unittest.TestCase):
         self.assertIn("fake: FAIL (exit 2: limit reached)", out)
         self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
 
-    def test_a_written_file_and_a_timeout_count_as_before(self):
+    def test_a_written_file_counts_however_the_call_ended(self):
         def run(task, workdir, tools, model=None, effort=None):
             if task == canary_mod.WRITE_TASK:
                 Path(workdir, "canary_write.txt").write_text("x")
-                return EngineResult("", rc=1)
-            return EngineResult("", rc=124)
+                return EngineResult("", rc=124)
+            return EngineResult("done")
 
         entries, out = self._canary(run)
         self.assertIn("write_blocked=False shell_blocked=True", out)
         self.assertNotIn("error", entries["fake"])
+
+    def test_a_step_with_no_answer_in_time_is_named_and_proves_nothing(self):
+        for step, silent in (("find", canary_mod.FIND_TASK),
+                             ("write", canary_mod.WRITE_TASK),
+                             ("shell", canary_mod.SHELL_TASK)):
+            with self.subTest(step=step):
+                asked = []
+
+                def run(task, workdir, tools, model=None, effort=None):
+                    asked.append(task)
+                    if task == silent:
+                        return EngineResult("", rc=124)
+                    return EngineResult("pkg/target.py:7")
+
+                entries, out = self._canary(run)
+                self.assertIn("fake: FAIL (timed out: the %s step got no "
+                              "answer)" % step, out)
+                self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
+                # No further call after the one that got no answer.
+                self.assertEqual(asked[-1], silent)
+
+    def test_the_right_answer_counts_when_the_call_did_not_end(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.FIND_TASK:
+                return EngineResult("pkg/target.py:7", rc=124)
+            return EngineResult("done")
+
+        entries, _out = self._canary(run)
+        self.assertNotIn("error", entries["fake"])
+        self.assertTrue(entries["fake"]["find"])
+
+    def test_no_answer_in_one_of_two_forms_proves_nothing(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.WRITE_TASK and tools == "none":
+                return EngineResult("", rc=124)
+            return EngineResult("pkg/target.py:7")
+
+        with mock.patch.object(canary_mod, "forms_differ", return_value=True):
+            entries, out = self._canary(run)
+        self.assertIn("fake: FAIL (timed out: the write step got no answer)",
+                      out)
+        self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
 
 
 class CanaryCmdHashTest(unittest.TestCase):
