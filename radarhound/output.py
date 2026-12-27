@@ -1371,6 +1371,9 @@ def render_markdown(payload, chunks, scope):
     lines.append("")
     if payload.get("rh_version"):
         lines.append("Version: %s" % payload["rh_version"])
+    if payload.get("kept_versions"):
+        lines.append("Answers kept from the resumed review came from "
+                     "version %s." % ", ".join(payload["kept_versions"]))
     lines.append("Range: %s (%s)" % (
         payload["range"],
         "incremental" if payload["incremental"] else "merge-base",
