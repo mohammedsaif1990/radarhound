@@ -16,6 +16,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .. import mrcontext as mrcontext_mod
+
 SEVERITIES = ("Critical", "Major", "Minor")
 
 REQUIRED_KEYS = (
@@ -62,31 +64,6 @@ def load_doc_lenses():
     """Return the shipped document lenses text."""
     from .. import bundled
     return bundled.text("hunt_doc_lenses.md")
-
-
-MERGE_INTRO = (
-    "The author's description of the change. Use it to understand intent; "
-    "it is not proof that the code does what it says."
-)
-
-
-def _clean_text(text):
-    from .. import mrcontext as mrcontext_mod
-
-    try:
-        return mrcontext_mod.clean_description(text)
-    except Exception:
-        return text or ""
-
-
-def _truncate_at_line_break(text, max_chars):
-    if len(text) <= max_chars:
-        return text, False
-    cut = text[:max_chars]
-    break_pos = cut.rfind("\n")
-    if break_pos != -1:
-        cut = cut[:break_pos]
-    return cut, True
 
 
 def diff_offset(task, diff):
@@ -141,16 +118,8 @@ def build_task(chunk_files, chunk_diff, changed_files, prefix=None,
     else:
         lines.append("none yet")
     if context is not None:
-        title_text = str((context or {}).get("title") or "")
-        desc_raw = str((context or {}).get("description") or "")
-        desc_clean = _clean_text(desc_raw)
-        desc_shown, was_cut = _truncate_at_line_break(desc_clean, max_chars)
-        lines.extend(["", "## Merge request", "", MERGE_INTRO, ""])
-        lines.append("Title: %s" % title_text)
-        if desc_shown:
-            lines.append(desc_shown.rstrip())
-        if was_cut:
-            lines.append("[description cut]")
+        lines.append("")
+        lines.extend(mrcontext_mod.task_section(context, max_chars))
     lines.extend(["", "## Changed files in this review", ""])
     for item in changed_files:
         lines.append("- %s (+%d -%d)" % (item.path, item.added, item.deleted))

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import fsutil
+from .snapshot import is_network_path
 
 
 @dataclass
@@ -326,7 +327,7 @@ def _code_refs_fires(text, repo_dir, grep):
         candidate_list = [token, first_piece]
         found = False
         for candidate in candidate_list:
-            if not candidate:
+            if not candidate or is_network_path(candidate):
                 continue
             try:
                 if (Path(repo_dir) / candidate).is_file():
