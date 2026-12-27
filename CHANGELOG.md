@@ -20,6 +20,7 @@ change behaviour.
 - A finding whose trigger passes an argument that the command does not take is now checked for it: the verifier reads where the command declares its arguments, and a case that only a direct call of a function can reach is rated as rare when no caller does that (#487).
 - A claim about what runs at import, or before a check, is no longer answered without the imports: the two probe prompts and the verifier's rules ask to read the top-level statements of the imported modules of the repository, and the verifier leaves the finding unsure when it did not (#490).
 - `rh canary` showed nothing until it ended when its output was piped. It now names each engine before it checks it, with the time limit of a call, and writes every line out at once (#500).
+- `rh canary` counted a step that got no answer in time as a blocked write or shell, and did not say that anything timed out. Such a step now fails the check, and the line names it (#502).
 
 ## [0.1.22] - 2026-12-26
 

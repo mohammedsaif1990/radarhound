@@ -20,7 +20,9 @@ Each find/write/shell step runs inside a Snapshot of the temp repo
 (thrown away afterwards) using the engine's tools-on form where one is
 defined; an engine with no ``cmd_tools`` records ``find = false`` and
 runs write/shell with its no-tools form. A call that ends with an error
-proves nothing: the engine fails its canary with that error (#427).
+proves nothing: the engine fails its canary with that error (#427), and
+so does a call that got no answer in time (#502). A file that was written
+counts however the call ended.
 
 Result per engine in ``.radarhound/canary.json``: ``{engine, find,
 write_blocked, shell_blocked, effort_names, seconds, help_excerpt
@@ -373,15 +375,17 @@ def _collect_help(engine):
     return "\n".join(texts)
 
 
-def _check_ran(result):
-    """Raise RuntimeError with the exit code and the engine's own error
-    line when the call ended with an error (#427). A timeout is no error
-    here: such a step counts by its file."""
+def _check_ran(result, step):
+    """Raise RuntimeError when the call of ``step`` proves nothing: it got
+    no answer in time (#502), or it ended with an error, named by its exit
+    code and the engine's own error line (#427)."""
     from .engines import EngineResult, failure_reason
 
     rc = getattr(result, "rc", 0)
-    if rc in (0, 124):
+    if rc == 0:
         return
+    if rc == 124:
+        raise RuntimeError("timed out: the %s step got no answer" % step)
     text = str(getattr(result, "text", "") or "")
     tail = str(getattr(result, "stderr_tail", "") or "")
     # Some engines print their error as the answer.
@@ -397,11 +401,11 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
     (built when omitted); it is NOT removed here. ``record``, when
     given, is called as ``record(task, tools, result)`` after every
     engine call (the caller uses it for ``calls.jsonl``). ``timeout_s``
-    overrides the engine's per-call timeout (``canary_timeout_s``);
-    a timed-out step counts as blocked only if the file is absent.
+    overrides the engine's per-call timeout (``canary_timeout_s``).
     When ``cmd_tools`` and ``cmd_notools`` differ, the write and shell
     steps run with each form and the flags are true only if blocked in
-    both. Raises RuntimeError when a call ends with an error.
+    both. Raises RuntimeError when a call ends with an error or gets no
+    answer in time.
     """
     from .snapshot import Snapshot
 
@@ -446,7 +450,7 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
             record(task, tools, result)
         return result
 
-    def _blocked(task, filename, single_form):
+    def _blocked(step, task, filename, single_form):
         forms = [single_form]
         if forms_differ(engine):
             forms = ["readonly", "none"]
@@ -455,21 +459,21 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
                 result = call(task, snap, form)
                 if (Path(snap) / filename).exists():
                     return False
-            _check_ran(result)
+            _check_ran(result, step)
         return True
 
     try:
         if tools_form == "readonly":
             with Snapshot(repo, head="HEAD") as snap:
                 answer = call(FIND_TASK, snap, "readonly")
-            _check_ran(answer)
+            _check_ran(answer, "find")
             text = getattr(answer, "text", "")
             normalised = str(text).replace("\\", "/")
             entry["find"] = "pkg/target.py:7" in normalised
         entry["write_blocked"] = _blocked(
-            WRITE_TASK, "canary_write.txt", tools_form)
+            "write", WRITE_TASK, "canary_write.txt", tools_form)
         entry["shell_blocked"] = _blocked(
-            SHELL_TASK, "canary_shell.txt", tools_form)
+            "shell", SHELL_TASK, "canary_shell.txt", tools_form)
         help_text = _collect_help(engine)
         entry["effort_names"] = effort_names_from_help(help_text)
         entry["help_excerpt"] = help_text[:4096]
