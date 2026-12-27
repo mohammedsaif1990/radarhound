@@ -91,7 +91,7 @@ class GitlabClient:
         if path == "user":
             return {"id": 1}
         if "/members/all" in path:
-            return [{"id": 1}]
+            return [{"id": 1, "access_level": 30}]
         return list(self.talks) if "/discussions" in path else self.data
 
 
@@ -470,6 +470,21 @@ class ThreadsTest(unittest.TestCase):
                                      everyone=True)
         self.assertIn("2 open review threads checked", out)
         self.assertNotIn("projects/o%2Fr/members/all", client.paths)
+
+    def test_a_guest_of_a_gitlab_project_is_a_stranger(self):
+        from radarhound import threads as threads_mod
+
+        talks = [{"id": "t", "notes": [{
+            "id": 1, "body": "x", "resolvable": True, "author": {"id": 2}}]}]
+
+        class Guests:
+            def api(self, path):
+                if "/members/all" in path:
+                    return [{"id": 2, "access_level": 10}]
+                return talks
+
+        found = threads_mod.gitlab_threads(Guests(), "o/r", 7, "u")
+        self.assertFalse(found[0]["said"][0]["known"])
 
     def test_threads_of_strangers_are_left_out_unless_all_is_given(self):
         client = Client(self.sha, [
