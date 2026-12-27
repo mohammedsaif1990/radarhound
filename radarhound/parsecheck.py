@@ -28,12 +28,24 @@ _MAX_CHARS = 1_000_000
 #: JSX (a closing or a self-closing tag) or a decorator in code: a dialect
 #: that node cannot read.
 _DIALECT = re.compile(r"(?m)</[A-Za-z>]|/>|^\s*@[A-Za-z_$]")
-#: Files under these folders may be broken on purpose.
-_SAMPLES = re.compile(r"(?i)(?:^|/)(?:fixtures?|testdata|__snapshots__)/")
-_NEEDS = re.compile(
-    r"(?m)^\s*requires-python\s*=\s*[\"'][^\"'\n]*?(?:>=|~=|==)\s*3\.(\d+)")
+#: Files under these folders, or of a template, may be broken on purpose.
+_SAMPLES = re.compile(
+    r"(?i)(?:^|/)(?:fixtures?|testdata|test_data|__snapshots__|samples?"
+    r"|examples?|templates?)/|\{\{")
+#: Where a project says which Python it needs.
+_PYTHON_STATED = ("pyproject.toml", "setup.cfg", "setup.py")
+_NEEDS_PYTHON = re.compile(
+    r"(?m)^\s*(?:requires-python|python_requires|python)\s*=\s*"
+    r"[\"']?[^\"'\n]*?(?:>=|~=|==|\^|~|>)\s*3\.(\d+)")
+_NEEDS_NODE = re.compile(
+    r"\"engines\"\s*:\s*\{[^}]*?\"node\"\s*:\s*\""
+    r"\s*(?:>=|\^|~|>|=)?\s*v?(\d+)")
 _NODE_LINE = re.compile(r"(?:script\.cjs|module\.mjs):(\d+)")
 _NODE_MESSAGE = re.compile(r"(?m)^(SyntaxError: .+?)\r?$")
+
+
+class _Unchecked(Exception):
+    """The checker could not run: the file is neither fine nor broken."""
 
 
 def _node(root):
@@ -61,9 +73,25 @@ def _python_error(text):
             ast.parse(text.lstrip("\ufeff"))
     except SyntaxError as exc:
         return (exc.lineno or 1, "SyntaxError: %s" % exc.msg)
-    except (ValueError, RecursionError, MemoryError):
-        return None
+    except (ValueError, RecursionError, MemoryError) as exc:
+        raise _Unchecked("Python gave %s" % type(exc).__name__)
     return None
+
+
+def _node_env():
+    return {key: value for key, value in os.environ.items()
+            if key.upper() != "NODE_OPTIONS"}
+
+
+def _node_version(node):
+    """``v20.1.0`` of ``node``, or "" when it does not say."""
+    try:
+        done = subprocess.run(
+            [node, "--version"], cwd=tempfile.gettempdir(), env=_node_env(),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.decode("ascii", "replace").strip()
 
 
 def _node_error(node, path, text):
@@ -74,8 +102,6 @@ def _node_error(node, path, text):
         names = names[:1]
     elif path.endswith(".mjs"):
         names = names[1:]
-    env = {key: value for key, value in os.environ.items()
-           if key.upper() != "NODE_OPTIONS"}
     errors = []
     try:
         with tempfile.TemporaryDirectory(prefix="rh-parse-") as folder:
@@ -84,23 +110,35 @@ def _node_error(node, path, text):
                           newline="") as handle:
                     handle.write(text.lstrip("\ufeff"))
                 done = subprocess.run(
-                    [node, "--check", name], cwd=folder, env=env,
+                    [node, "--check", name], cwd=folder, env=_node_env(),
                     stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
                 if done.returncode == 0:
                     return None
                 errors.append(done.stderr.decode("utf-8", "replace"))
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        raise _Unchecked("`node --check` gave %s" % type(exc).__name__)
     # A file with an import or an export is meant as a module.
     module = re.search(r"(?m)^\s*(?:import|export)\b", text)
     error = errors[-1] if module else errors[0]
-    line, message = _NODE_LINE.search(error), _NODE_MESSAGE.search(error)
-    if not message:
-        return None  # node failed for another reason
-    return (int(line.group(1)) if line else 1, message.group(1))
+    # Node prints the source line first: its own message is the last one.
+    line, messages = _NODE_LINE.search(error), _NODE_MESSAGE.findall(error)
+    if not messages:
+        raise _Unchecked("`node --check` failed without a syntax error")
+    return (int(line.group(1)) if line else 1, messages[-1])
 
 
-def _checker(path, node):
+def _is_link(root, sha, path):
+    """True when ``path`` is a symbolic link: its blob is only the target."""
+    from . import gitutil
+
+    try:
+        entry = gitutil.run(["ls-tree", sha, "--", path], cwd=root)
+    except Exception:
+        return False
+    return entry.startswith("120000 ")
+
+
+def _checker(path, node, version):
     """``(check, name of the checker)`` for ``path``, or None."""
     lower = path.lower()
     if lower.endswith(_PYTHON):
@@ -110,7 +148,7 @@ def _checker(path, node):
             if "@flow" in text or _DIALECT.search(_only_code(text, js=True)):
                 return None
             return _node_error(node, lower, text)
-        return check, "`node --check`"
+        return check, "`node --check` of Node %s" % (version or "(unknown)")
     return None
 
 
@@ -120,38 +158,59 @@ def parse_findings(root, scope):
              if item.status != "D"]
     node = _node(root)
     findings, notes = [], []
-    # An older interpreter would refuse syntax that the project may use.
-    needs = _NEEDS.search(_show_text(root, scope.head_sha, "pyproject.toml"))
-    older = bool(needs) and int(needs.group(1)) > sys.version_info[1]
-    if older and any(item.path.lower().endswith(_PYTHON) for item in files):
-        notes.append(
-            "Python files were not parsed: the project needs Python 3.%s, "
-            "radarhound runs on %s"
-            % (needs.group(1), platform.python_version()))
+    paths = [item.path.lower() for item in files]
+    # An older checker would refuse syntax that the project may use.
+    skip, version = (), ""
+    if any(path.endswith(_PYTHON) for path in paths):
+        stated = [int(minor) for name in _PYTHON_STATED
+                  for minor in _NEEDS_PYTHON.findall(
+                      _show_text(root, scope.head_sha, name))]
+        if stated and max(stated) > sys.version_info[1]:
+            skip += _PYTHON
+            notes.append(
+                "Python files were not parsed: the project needs Python 3.%d, "
+                "radarhound runs on %s"
+                % (max(stated), platform.python_version()))
+    if node and any(path.endswith(_JAVASCRIPT) for path in paths):
+        version = _node_version(node)
+        need = _NEEDS_NODE.search(
+            _show_text(root, scope.head_sha, "package.json"))
+        have = re.match(r"v(\d+)", version)
+        if need and not (have and int(have.group(1)) >= int(need.group(1))):
+            skip += _JAVASCRIPT
+            notes.append(
+                "JavaScript files were not parsed: the project needs Node %s, "
+                "this node is %s" % (need.group(1), version or "unknown"))
     for item in files:
-        checker = _checker(item.path, node)
-        if not checker or (older and item.path.lower().endswith(_PYTHON)):
+        checker = _checker(item.path, node, version)
+        if not checker or item.path.lower().endswith(skip):
             continue
         check, name = checker
         text = _show_text(root, scope.head_sha, item.path)
         if not text or len(text) > _MAX_CHARS:
             continue
-        error = check(text)
-        if error is None:
+        try:
+            error = check(text)
+            if error is None or _is_link(root, scope.head_sha, item.path):
+                continue
+            # What stood at the start of this review's range, or at its base.
+            before = [old for old in (
+                _show_text(root, sha, item.old_path or item.path)
+                for sha in (scope.range_from, scope.base_sha)) if old]
+            old_too = bool(before) and all(
+                check(old) is not None for old in before)
+        except _Unchecked as exc:
+            notes.append("%s: syntax not checked (%s)" % (item.path, exc))
             continue
         line, message = error
-        # What stood at the start of this review's range, or at its base.
-        before = [old for old in (
-            _show_text(root, sha, item.old_path or item.path)
-            for sha in (scope.range_from, scope.base_sha)) if old]
-        if before and all(check(old) is not None for old in before):
+        if old_too:
             notes.append(
                 "%s does not parse, and did not before this change either "
                 "(%s, line %d: %s)" % (item.path, name, line, message))
             continue
         if _SAMPLES.search(item.path):
             notes.append(
-                "%s does not parse; it is under a folder of samples "
+                "%s does not parse; it looks like a sample or a template "
                 "(%s, line %d: %s)" % (item.path, name, line, message))
             continue
         was = ("The version before this change parses."

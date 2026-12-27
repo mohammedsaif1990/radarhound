@@ -85,7 +85,14 @@ class ParseCheckTest(unittest.TestCase):
     def test_a_sample_file_is_only_named(self):
         findings, notes = self._check({}, {"tests/fixtures/bad.py": "def f(:\n"})
         self.assertEqual(findings, [])
-        self.assertIn("under a folder of samples", notes[0])
+        self.assertIn("looks like a sample or a template", notes[0])
+
+    def test_other_samples_and_templates_are_only_named(self):
+        findings, notes = self._check({}, {
+            "examples/a.py": "def f(:\n",
+            "{{cookiecutter.slug}}/b.py": "class {{name}}:\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(len(notes), 2)
 
     def test_python_newer_than_the_interpreter_is_not_judged(self):
         findings, notes = self._check(
@@ -93,6 +100,62 @@ class ParseCheckTest(unittest.TestCase):
             {"a.py": "def f(:\n"})
         self.assertEqual(findings, [])
         self.assertIn("the project needs Python 3.99", notes[0])
+
+    def test_other_places_that_state_the_python_are_read(self):
+        for name, stated in (
+                ("setup.cfg", "[options]\npython_requires = >=3.99\n"),
+                ("setup.py", "setup(\n    python_requires='>=3.99',\n)\n"),
+                ("pyproject.toml",
+                 '[tool.poetry.dependencies]\npython = "^3.99"\n')):
+            findings, notes = self._check({name: stated}, {"a.py": "def f(:\n"})
+            self.assertEqual(findings, [], name)
+            self.assertIn("the project needs Python 3.99", notes[0])
+
+    def test_a_symbolic_link_is_not_parsed(self):
+        repo = self._repo({"a.py": "x = 1\n"}, {"b.py": "y = 2\n"})
+        (repo / "target").write_text("../shared/impl.py", encoding="utf-8")
+        blob = _git(repo, "hash-object", "-w", "target")
+        _git(repo, "update-index", "--add", "--cacheinfo",
+             "120000,%s,current.py" % blob)
+        _git(repo, "commit", "-m", "link")
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
+            files=[ChangedFile(path="current.py", added=1, deleted=0,
+                               status="A", old_path=None)])
+        self.assertEqual(parsecheck.parse_findings(repo, scope), ([], []))
+
+    def test_a_check_that_cannot_run_is_a_note(self):
+        real = parsecheck.ast.parse
+        for stuck, head in (("x = 2\n", "x = 2\n"), ("x = 1\n", "x = (\n")):
+            def parse(source, *args, _stuck=stuck, **kwargs):
+                if source == _stuck:
+                    raise RecursionError
+                return real(source, *args, **kwargs)
+
+            with mock.patch.object(parsecheck.ast, "parse", parse):
+                findings, notes = self._check({"a.py": "x = 1\n"},
+                                              {"a.py": head})
+            self.assertEqual(findings, [], head)
+            self.assertEqual(len(notes), 1, head)
+            self.assertIn("a.py: syntax not checked", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_the_message_is_the_one_of_node(self):
+        findings, _notes = self._check(
+            {}, {"a.js": "const a = 1;\nSyntaxError: can't;\n"})
+        self.assertEqual(
+            findings[0]["title"],
+            "This file does not parse: SyntaxError: Invalid or unexpected "
+            "token")
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_node_newer_than_the_installed_one_is_not_judged(self):
+        findings, notes = self._check(
+            {"package.json": '{"engines": {"node": ">=999"}}\n'},
+            {"a.js": BROKEN_JS})
+        self.assertEqual(findings, [])
+        self.assertIn("the project needs Node 999", notes[0])
 
     @unittest.skipUnless(HAS_NODE, "node is not installed")
     def test_a_line_break_in_a_quoted_string_of_a_script(self):
