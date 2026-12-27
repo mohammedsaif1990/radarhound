@@ -21,14 +21,18 @@ class GitError(Exception):
         self.returncode = returncode
 
 
-def run(args, cwd=None, env=None, timeout=None):
+def run(args, cwd=None, env=None, timeout=None, config=()):
     """Run ``git <args>`` in ``cwd`` and return stdout as text.
 
     ``env`` (a dict) is merged over the current environment when given,
     so callers can set ``GIT_INDEX_FILE`` without touching the process
-    environment.
+    environment. Each ``config`` entry (``"name=value"``) holds for this
+    command only.
     """
-    cmd = ["git"] + [str(a) for a in args]
+    cmd = ["git"]
+    for item in config:
+        cmd += ["-c", str(item)]
+    cmd += [str(a) for a in args]
     merged = None
     if env is not None:
         merged = dict(os.environ)

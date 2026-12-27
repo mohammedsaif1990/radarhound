@@ -1,10 +1,12 @@
 """#56: a finding names the other places with the same line and defect."""
 
+import io
 import json
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -156,6 +158,24 @@ class SameLineTest(unittest.TestCase):
         self.assertNotIn("same_line", task)
         self.assertIn("were not searched (no git)", "".join(
             str(call.args[0]) for call in err.write.call_args_list))
+
+    def test_a_failed_grep_names_the_finding_and_the_reason(self):
+        from radarhound import gitutil
+
+        error = gitutil.GitError(
+            "git grep -e secret pattern failed (exit 128): fatal: bad tree",
+            stderr="fatal: bad tree\n", returncode=128)
+        self._files({"tools/deals.js": "x = 1\n"
+                     "await copyOverTheLiveFolder(source, target);\n"})
+        err = io.StringIO()
+        with mock.patch.object(gitutil, "run", side_effect=error):
+            with redirect_stderr(err):
+                out = same_line_mod.with_same_lines(
+                    [_finding()], self.root, config_mod.default_config())
+        self.assertNotIn("same_line", out[0])
+        self.assertIn("were not searched for tools/deals.js:2 "
+                      "(fatal: bad tree)", err.getvalue())
+        self.assertNotIn("secret pattern", err.getvalue())
 
     def test_the_line_is_on_every_surface(self):
         from tests.test_pre_existing_headings import _render
