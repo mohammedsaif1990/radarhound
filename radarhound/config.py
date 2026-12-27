@@ -317,6 +317,21 @@ def _engine_toml(name, spec):
     return "\n".join(lines)
 
 
+def raised_question_limits(cfg):
+    """The question limits ``cfg`` sets above their defaults (#501)."""
+    defaults = default_config()
+    raised = []
+    for name in ("questions_per_mr", "questions_per_file"):
+        try:
+            value = int(getattr(cfg, name))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        default = getattr(defaults, name)
+        if value > default:
+            raised.append("%s %d (default %d)" % (name, value, default))
+    return raised
+
+
 def _default_toml():
     head = """\
 target_branch = "main"          # base for merge-base when --base is not given
