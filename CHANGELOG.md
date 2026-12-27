@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Security
+
+- On Windows, a program committed at the root of a reviewed checkout, such as `git.exe` or `claude.cmd`, was run in place of the real one when `rh` was started from that folder. `rh` and the programs it starts no longer look for a program in the current folder.
+
 ### Fixed
 
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
