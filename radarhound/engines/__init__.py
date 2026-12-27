@@ -257,7 +257,8 @@ def _error_line(tail):
 def failure_reason(result, rc=None, answer=None):
     """One short line on why an engine call failed, or None when it did
     not: "timed out", "exit 2: <last stderr line>", "empty answer" or
-    :data:`NO_START`.
+    :data:`NO_START`. An engine that exits with an error and says why only
+    in its answer gets that one line.
 
     ``result`` is the :class:`EngineResult` (or None when the call
     raised); ``rc`` and ``answer`` override its fields. Never raises.
@@ -287,6 +288,10 @@ def failure_reason(result, rc=None, answer=None):
             return None
         if _network_failure(last, answer):
             reason = "network error"
+        said = str(answer).strip()
+        if (not last and code and code != 124 and reason != NO_START
+                and len(said) <= 300 and len(said.splitlines()) == 1):
+            last = _scrub(said)[:200]
         return "%s: %s" % (reason, last) if last else reason
     except Exception:
         return None

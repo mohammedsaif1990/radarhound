@@ -13,6 +13,8 @@ change behaviour.
 - `rh learn --from-gitlab N` counts a comment only when a member of the project (Reporter or higher) wrote it (a bot in `review_bot_users` too), so nobody else can decline or accept a finding, or name one with a copied marker. The same holds on GitHub already. `rh threads` no longer counts a Guest as a member either.
 - The `cmd_tools`, `cmd_notools`, `env`, `tools` and `stdin` of `[engines.<name>]` count only in a config file that git does not have, so a branch you review cannot make your computer run its own program. A committed config that changed an engine's command prints a warning and the shipped command runs; a new engine defined only there is unknown. Take the file out of git (`git rm --cached .radarhound/config.toml`) to keep your own commands.
 - The review rules (`.review-rules.yaml`, the `rules_files` such as `CLAUDE.md`, and a committed `.radarhound/project.md`) are read from the commit the change starts from, not from the change itself, so a change cannot set the rules it is reviewed by. The report and the posted comment name the rules files that differ from the base commit; new rules take effect once they are merged. A rules file that is a symbolic link is followed inside the repository only. When git has `.radarhound/config.toml`, the settings that choose the rules (`project_rules`, `project_profile`, `rules_files`, `rules_yaml`, `rules_yaml_file`) are read from that commit too.
+- On Windows, a program committed at the root of a reviewed checkout, such as `git.exe` or `claude.cmd`, was run in place of the real one when `rh` was started from that folder. `rh` and the programs it starts no longer look for a program in the current folder. Programs built on Node ignore that setting, so the snapshot an engine works in holds each `.exe` and `.com` file of the reviewed commit under a name that does not run (`.rh-program`).
+- The npm launcher ran `uvx`, `pipx` or `python` of the current folder on Windows, and its Python fallback imported a `radarhound` folder of the current folder on every system. It now looks on `PATH` only and starts Python with `-P`.
 
 ### Fixed
 
@@ -31,6 +33,7 @@ change behaviour.
 - An engine whose error output ends in a stack trace was reported with a stack frame as the reason. The reason is now the line above the frames (#499).
 - `rh canary` showed nothing until it ended when its output was piped. It now names each engine before it checks it, with the time limit of a call, and writes every line out at once (#500).
 - `rh canary` counted a step that got no answer in time as a blocked write or shell, and did not say that anything timed out. Such a step now fails the check, and the line names it (#502).
+- A failed engine call that said why only in its answer was reported as `exit 1` and nothing else; a one-line answer now follows the reason.
 
 ## [0.1.22] - 2026-12-26
 
