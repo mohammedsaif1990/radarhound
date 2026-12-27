@@ -696,7 +696,12 @@ def _warn_once(text):
     print(text, file=sys.stderr)
 
 
-def _merge_engines(cfg, table):
+#: The engine keys that say which program runs, in which form and with
+#: what.
+_RUN_KEYS = ("cmd_tools", "cmd_notools", "env", "tools", "stdin")
+
+
+def _merge_engines(cfg, table, root):
     if not isinstance(table, dict):
         print(
             "radarhound: config key 'engines' must be a table, got %s"
@@ -713,10 +718,9 @@ def _merge_engines(cfg, table):
                 file=sys.stderr,
             )
             raise SystemExit(2)
-        if name in cfg.engines:
-            merged = copy.deepcopy(cfg.engines[name])
-        else:
-            merged = {}
+        new = name not in cfg.engines
+        merged = {} if new else copy.deepcopy(cfg.engines[name])
+        refused = False
         for key, value in override.items():
             key_dotted = "%s.%s" % (dotted, key)
             if key not in _ENGINE_TYPES:
@@ -725,10 +729,21 @@ def _merge_engines(cfg, table):
                     % key_dotted)
                 continue
             _check_engine_type(key_dotted, value)
+            # A program to run counts only from the user's own file: in a
+            # committed one, whoever can change it could run anything.
+            why = (_came_with_repository(root)
+                   if key in _RUN_KEYS and value != merged.get(key) else "")
+            if why:
+                _warn_once("radarhound: warning: %s is not used: %s"
+                           % (key_dotted, why))
+                refused = True
+                continue
             merged[key] = copy.deepcopy(value)
         # An override of a shipped command is warned about where it is
         # used (warn_engine_overrides), not on every load (#49).
-        cfg.engines[name] = merged
+        # A new engine without its command is no engine at all.
+        if not (new and refused):
+            cfg.engines[name] = merged
 
 
 _WARNED_OVERRIDES = set()
@@ -854,6 +869,20 @@ def _in_git(root, pathspec):
         return None
 
 
+def _came_with_repository(root):
+    """Why the config file is not the user's own (git has it, or does not
+    say for a repository), or "" when it is."""
+    came = _in_git(root, ":(icase).radarhound")
+    if came is None:
+        if any((folder / ".git").exists()
+               for folder in (root.resolve(), *root.resolve().parents)):
+            return "git does not say whether it has the config file"
+    elif {name.lower() for name in came} & {
+            ".radarhound", ".radarhound/config.toml"}:
+        return "it counts only in a config file that git does not have"
+    return ""
+
+
 def _holds(folder, inner):
     """Whether ``inner`` is ``folder`` or lies in it (both real paths)."""
     try:
@@ -937,7 +966,7 @@ def load(root=None):
         raise SystemExit(2)
     for key, value in data.items():
         if key == "engines":
-            _merge_engines(cfg, value)
+            _merge_engines(cfg, value, root)
             continue
         if key == "engine_profiles":
             # Checked where a profile is used (enginechoice.with_profile).

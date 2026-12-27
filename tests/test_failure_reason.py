@@ -42,6 +42,42 @@ class FailureReasonTest(unittest.TestCase):
         self.assertEqual(failure_reason(result), "exit 1: quota exceeded")
 
 
+class StackTraceTest(unittest.TestCase):
+    def test_the_frames_that_end_the_output_are_not_the_reason(self):
+        frames = [
+            "    at doSetup (file:///opt/cli/bundle/chunk.js:310019:5)",
+            "    at Array.map (<anonymous>)",
+            "    at process.run (node:internal/process/task_queues:95:5)"]
+        result = EngineResult(text="", rc=1, stderr_tail="\n".join(
+            ["warming up", "IneligibleTierError: not supported"] + frames
+            + [""]))
+        self.assertEqual(failure_reason(result),
+                         "exit 1: IneligibleTierError: not supported")
+        # Nothing but frames: the first one is better than no reason.
+        result.stderr_tail = "\n".join(frames)
+        self.assertEqual(failure_reason(result), "exit 1: " +
+                         frames[0].strip())
+        # A sentence that starts with "at" is no frame.
+        result.stderr_tail = "quota exceeded\nat 10:30:00 it resets"
+        self.assertEqual(failure_reason(result),
+                         "exit 1: at 10:30:00 it resets")
+
+    def test_every_frame_form_and_the_version_under_it_are_passed_over(self):
+        result = EngineResult(text="", rc=1, stderr_tail="\n".join([
+            "Error: quota exceeded",
+            "    at file:///opt/cli/bundle/chunk.js:10:5",
+            "    at JSON.parse (native)",
+            "    at async Promise.all (index 0)",
+            "",
+            "Node.js v22.3.0",
+            ""]))
+        self.assertEqual(failure_reason(result),
+                         "exit 1: Error: quota exceeded")
+        # An indented "at" line that names no place is no frame.
+        result.stderr_tail = "quota exceeded\n    at the next reset"
+        self.assertEqual(failure_reason(result), "exit 1: at the next reset")
+
+
 class ScrubTest(unittest.TestCase):
     def test_keys_home_paths_and_mentions_are_masked(self):
         line = ("Error: invalid API key sk-ant-api03-AbCdEf123456 at "

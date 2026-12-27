@@ -81,8 +81,12 @@ def _long_run(found):
     not tell a path from a secret."""
     run = found.group(0)
     extensions = _EXTENSIONS.match(found.string, found.end())
-    if extensions and os.path.isfile(run + extensions.group(0)):
-        return run
+    if extensions:
+        from ..snapshot import plain_path
+
+        name = run + extensions.group(0)
+        if plain_path(".", name) and os.path.isfile(name):
+            return run
     return "***"
 
 
@@ -197,11 +201,24 @@ def buried_error(stderr):
     return found[-1] if found else ""
 
 
+#: A frame of a Node stack trace: indented, "at", and a place at its end.
+_STACK_FRAME = re.compile(
+    r"\s+at \S.*(?::\d+:\d+\)?|\(native\)|\(<anonymous>\)|\(index \d+\))\s*$")
+#: The line Node prints under the trace of an error that nothing caught.
+_NODE_VERSION = re.compile(r"Node\.js v\d+\.\d+\.\d+\s*$")
+
+
 def _error_line(tail):
     """The line of ``tail`` that names the error: the last one with a
     word in it, or the last message of an error object that an engine
-    prints over several lines (#427)."""
-    lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    prints over several lines (#427). The frames of a stack trace that
+    ends the output, and the Node version under them, name no error
+    (#499)."""
+    kept = [line for line in tail.splitlines() if line.strip()]
+    while len(kept) > 1 and (_STACK_FRAME.match(kept[-1])
+                             or _NODE_VERSION.match(kept[-1])):
+        kept.pop()
+    lines = [line.strip() for line in kept]
     if lines and not re.search(r"\w", lines[-1]):
         # Only in the object that ends the output: it starts at the last
         # line that is not indented and ends with an opening bracket.
