@@ -15,6 +15,7 @@ change behaviour.
 ### Fixed
 
 - The title and description of a pull request stand as a quote in every engine task, line by line, so a heading or an instruction in them no longer reads as a part of the task. The commit messages that the change classifier gets are quoted too.
+- A question answered "no defect" on a line past the end of its file is now listed as not settled instead of "no defect" (#495).
 - A resumed review printed only the new version, also for the answers it kept from the older one. The report now names those versions too (#497).
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
 - A `--base` that is a remote-tracking ref of the repository the clone was made from, which a clone does not copy, now says so, with the commit id to pass and the `git fetch` that brings it in (#484).
