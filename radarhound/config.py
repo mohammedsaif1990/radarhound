@@ -731,11 +731,11 @@ def _merge_engines(cfg, table, root):
             _check_engine_type(key_dotted, value)
             # A program to run counts only from the user's own file: in a
             # committed one, whoever can change it could run anything.
-            if (key in _RUN_KEYS and value != merged.get(key)
-                    and _came_with_repository(root)):
-                _warn_once(
-                    "radarhound: warning: %s is not used: it counts only in "
-                    "a config file that git does not have" % key_dotted)
+            why = (_came_with_repository(root)
+                   if key in _RUN_KEYS and value != merged.get(key) else "")
+            if why:
+                _warn_once("radarhound: warning: %s is not used: %s"
+                           % (key_dotted, why))
                 refused = True
                 continue
             merged[key] = copy.deepcopy(value)
@@ -870,13 +870,17 @@ def _in_git(root, pathspec):
 
 
 def _came_with_repository(root):
-    """Whether git has the config file, or does not say for a repository."""
+    """Why the config file is not the user's own (git has it, or does not
+    say for a repository), or "" when it is."""
     came = _in_git(root, ":(icase).radarhound")
     if came is None:
-        return any((folder / ".git").exists()
-                   for folder in (root.resolve(), *root.resolve().parents))
-    return bool({name.lower() for name in came}
-                & {".radarhound", ".radarhound/config.toml"})
+        if any((folder / ".git").exists()
+               for folder in (root.resolve(), *root.resolve().parents)):
+            return "git does not say whether it has the config file"
+    elif {name.lower() for name in came} & {
+            ".radarhound", ".radarhound/config.toml"}:
+        return "it counts only in a config file that git does not have"
+    return ""
 
 
 def _holds(folder, inner):
