@@ -73,6 +73,7 @@ class VerifyEvidenceTest(unittest.TestCase):
                     ("#70", "read the pre-change code it is about first"),
                     ("#339", "A warning is not a failure"),
                     ("#485", "\"why\" begins \"Settle it by compiling\" and names what to build"),
+                    ("#490", "and theirs. When you did not, the finding is UNSURE"),
                     ("#422", "follow what its mocks return through the code"),
                     ("#422", "ends the function before X"),
                     ("#365", "declares how the component handles it"),
@@ -115,6 +116,16 @@ class VerifyTaskTest(unittest.TestCase):
         self.assertIn("that call is the accepted trigger; when no caller in "
                       "the repository passes such input, give "
                       "\"likelihood\":\"rare\".", task)
+
+    def test_the_probes_ask_for_the_imports(self):
+        # #490: "no defect" about an import that nobody had read.
+        from radarhound.passes import questions as questions_mod
+
+        for prefix in (questions_mod.load_probe_prefix(),
+                       questions_mod.load_probe_group_prefix()):
+            self.assertIn("statements of the repository modules it imports, "
+                          "and theirs, before you say that there is no "
+                          "defect.", " ".join(prefix.split()))
 
 
 class VerifyRunTest(unittest.TestCase):
