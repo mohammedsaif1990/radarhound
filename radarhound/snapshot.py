@@ -134,10 +134,12 @@ def is_network_path(path):
 
 def read_path(snap, file_path):
     """Where to read ``file_path`` of a snapshot: its own place, or the
-    copy that :func:`strip_agent_files` left. A network path is read as a
-    path of the snapshot, where it is not."""
+    copy that :func:`strip_agent_files` left. A network path is no path of
+    the snapshot: it gets a place there that is never a file."""
     if is_network_path(file_path):
-        file_path = str(file_path).lstrip("/\\")
+        # No tree has a ".git" entry. The text is not reused: without its
+        # slashes it can still be a drive or ".." path.
+        return Path(snap) / ".git" / "network-path"
     own = Path(snap) / str(file_path)
     parts = str(file_path).replace("\\", "/").split("/")
     if (".." in parts or Path(str(file_path)).is_absolute()
