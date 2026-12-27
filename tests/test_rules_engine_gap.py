@@ -394,9 +394,9 @@ class RunHuntRulesB8Test(unittest.TestCase):
         calls = {"n": 0}
         real_load = rules_mod.load_rules
 
-        def counting_load(repo_dir, cfg_a, root=None):
+        def counting_load(repo_dir, cfg_a, **kw):
             calls["n"] += 1
-            return real_load(repo_dir, cfg_a, root=root)
+            return real_load(repo_dir, cfg_a, **kw)
 
         with mock.patch.object(hunt_mod, "run_hunt",
                                side_effect=fake_run_hunt):
@@ -508,9 +508,9 @@ class ReviewPayloadB8Test(unittest.TestCase):
         loads = {"n": 0}
         real_load = rules_mod.load_rules
 
-        def counting_load(repo_dir, cfg_a, root=None):
+        def counting_load(repo_dir, cfg_a, **kw):
             loads["n"] += 1
-            return real_load(repo_dir, cfg_a, root=root)
+            return real_load(repo_dir, cfg_a, **kw)
 
         with mock.patch("radarhound.canary.read_canary",
                         return_value={}):
