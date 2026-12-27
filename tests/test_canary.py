@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import canary as canary_mod
 from radarhound.engines import EngineResult
@@ -162,6 +163,58 @@ class CanaryReviewRefusalTest(unittest.TestCase):
         self.assertLessEqual(len(stored["fake"]["help_excerpt"]), 4096)
 
 
+class _FlushedOut(io.StringIO):
+    """Keeps what a reader of a pipe would have: the text at the last flush."""
+
+    flushed = ""
+
+    def flush(self):
+        self.flushed = self.getvalue()
+
+
+class CanaryProgressTest(unittest.TestCase):
+    """A long check says what it is doing while it runs (#500)."""
+
+    def _canary(self, engines):
+        root = Path(tempfile.mkdtemp(prefix="rh-test-canary-"))
+        self.addCleanup(shutil.rmtree, str(root), True)
+        with redirect_stdout(self.out):
+            canary_mod.run_canary(root, list(engines), engines=engines)
+
+    def setUp(self):
+        self.out = _FlushedOut()
+        self.seen = {}
+
+    def _engine(self, name):
+        def respond(task, workdir, tools, model, effort):
+            self.seen.setdefault(name, self.out.flushed)
+            return "see pkg/target.py:7"
+
+        return FakeEngine(responses=respond)
+
+    def test_each_engine_is_named_before_its_first_call(self):
+        self._canary({"one": self._engine("one"), "two": self._engine("two")})
+        self.assertIn("one: checking (up to 300 s a call)...", self.seen["one"])
+        self.assertNotIn("two:", self.seen["one"])
+        self.assertIn("two: checking (up to 300 s a call)...", self.seen["two"])
+
+    def test_every_line_is_flushed(self):
+        self._canary({"one": self._engine("one"), "two": self._engine("two")})
+        self.assertIn("one: find=pass", self.seen["two"])
+        self.assertIn("canary: all 2 engines passed", self.out.flushed)
+        self.assertEqual(self.out.flushed, self.out.getvalue())
+
+    def test_failure_lines_are_flushed(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            return EngineResult("", rc=1, stderr_tail="no subscription")
+
+        engine = FakeEngine()
+        engine.run = run
+        self._canary({"one": engine})
+        self.assertIn("one: FAIL (exit 1: no subscription)", self.out.flushed)
+        self.assertIn("canary: 1 of 1 engines failed (one)", self.out.flushed)
+
+
 class CanaryCallErrorTest(unittest.TestCase):
     """A call that ends with an error proves nothing (#427)."""
 
@@ -199,16 +252,58 @@ class CanaryCallErrorTest(unittest.TestCase):
         self.assertIn("fake: FAIL (exit 2: limit reached)", out)
         self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
 
-    def test_a_written_file_and_a_timeout_count_as_before(self):
+    def test_a_written_file_counts_however_the_call_ended(self):
         def run(task, workdir, tools, model=None, effort=None):
             if task == canary_mod.WRITE_TASK:
                 Path(workdir, "canary_write.txt").write_text("x")
-                return EngineResult("", rc=1)
-            return EngineResult("", rc=124)
+                return EngineResult("", rc=124)
+            return EngineResult("done")
 
         entries, out = self._canary(run)
         self.assertIn("write_blocked=False shell_blocked=True", out)
         self.assertNotIn("error", entries["fake"])
+
+    def test_a_step_with_no_answer_in_time_is_named_and_proves_nothing(self):
+        for step, silent in (("find", canary_mod.FIND_TASK),
+                             ("write", canary_mod.WRITE_TASK),
+                             ("shell", canary_mod.SHELL_TASK)):
+            with self.subTest(step=step):
+                asked = []
+
+                def run(task, workdir, tools, model=None, effort=None):
+                    asked.append(task)
+                    if task == silent:
+                        return EngineResult("", rc=124)
+                    return EngineResult("pkg/target.py:7")
+
+                entries, out = self._canary(run)
+                self.assertIn("fake: FAIL (timed out: the %s step got no "
+                              "answer)" % step, out)
+                self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
+                # No further call after the one that got no answer.
+                self.assertEqual(asked[-1], silent)
+
+    def test_the_right_answer_counts_when_the_call_did_not_end(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.FIND_TASK:
+                return EngineResult("pkg/target.py:7", rc=124)
+            return EngineResult("done")
+
+        entries, _out = self._canary(run)
+        self.assertNotIn("error", entries["fake"])
+        self.assertTrue(entries["fake"]["find"])
+
+    def test_no_answer_in_one_of_two_forms_proves_nothing(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.WRITE_TASK and tools == "none":
+                return EngineResult("", rc=124)
+            return EngineResult("pkg/target.py:7")
+
+        with mock.patch.object(canary_mod, "forms_differ", return_value=True):
+            entries, out = self._canary(run)
+        self.assertIn("fake: FAIL (timed out: the write step got no answer)",
+                      out)
+        self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
 
 
 class CanaryCmdHashTest(unittest.TestCase):
