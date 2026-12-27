@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
+
 ## [0.1.22] - 2026-12-26
 
 ### Security
