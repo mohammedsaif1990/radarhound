@@ -6,7 +6,9 @@ changed file is checked where a checker is at hand: Python is compiled by
 this interpreter, JavaScript goes to ``node --check`` when node is installed.
 Nothing of the file is run. A file that is new, or loaded before, and does
 not load now is a finding. One whose older text did not load or could not be
-checked, and a new Python 2 file, are only named.
+checked, and a new Python 2 file, are only named, as is every file that is
+left unchecked. Where a project states no minimum Python, only an error of
+every version is a finding: the file may be written for a newer one.
 """
 
 from __future__ import annotations
@@ -32,6 +34,12 @@ _DIALECT = re.compile(r"(?m)</[A-Za-z>]|/>|^\s*@[A-Za-z_$]")
 _SAMPLES = re.compile(
     r"(?i)(?:^|/)(?:fixtures?|testdata|test_data|__snapshots__|samples?"
     r"|examples?|templates?)/|\{\{")
+#: What no newer Python accepts either.
+_EVERY_PYTHON = (
+    "unterminated ", "was never closed", "unmatched ", "unexpected indent",
+    "unindent does not match", "expected an indented block", "expected ':'",
+    "outside function", "outside loop", "not properly in loop",
+    "Missing parentheses in call to")
 #: What Python 3 says about a statement of Python 2.
 _PYTHON2 = ("Missing parentheses in call to",
             "exception types must be parenthesized")
@@ -49,6 +57,10 @@ _NODE_MESSAGE = re.compile(r"(?m)^(SyntaxError: .+?)\r?$")
 
 class _Unchecked(Exception):
     """The checker could not run: the file is neither fine nor broken."""
+
+
+class _Dialect(_Unchecked):
+    """JSX, Flow or a decorator, which node does not read."""
 
 
 def _node(root):
@@ -110,7 +122,9 @@ def _node_error(node, path, text):
         names = names[1:]
     errors = []
     try:
-        with tempfile.TemporaryDirectory(prefix="rh-parse-") as folder:
+        # A scanner that holds the file must not cost the answer.
+        with tempfile.TemporaryDirectory(
+                prefix="rh-parse-", ignore_cleanup_errors=True) as folder:
             for name in names:
                 with open(os.path.join(folder, name), "w", encoding="utf-8",
                           newline="") as handle:
@@ -152,7 +166,7 @@ def _checker(path, node, version):
     if lower.endswith(_JAVASCRIPT) and node:
         def check(text):
             if "@flow" in text or _DIALECT.search(_only_code(text, js=True)):
-                return None
+                raise _Dialect("JSX, Flow or a decorator")
             return _node_error(node, lower, text)
         return check, "`node --check` of Node %s" % (version or "(unknown)")
     return None
@@ -166,7 +180,9 @@ def parse_findings(root, scope):
     findings, notes = [], []
     paths = [item.path.lower() for item in files]
     # An older checker would refuse syntax that the project may use.
-    skip, version = (), ""
+    skip, version, stated = (), "", []
+    if not node and any(path.endswith(_JAVASCRIPT) for path in paths):
+        notes.append("JavaScript files were not parsed: node is not installed")
     if any(path.endswith(_PYTHON) for path in paths):
         stated = [int(minor) for name in _PYTHON_STATED
                   for minor in _NEEDS_PYTHON.findall(
@@ -187,20 +203,33 @@ def parse_findings(root, scope):
             notes.append(
                 "JavaScript files were not parsed: the project needs Node %s, "
                 "this node is %s" % (need.group(1), version or "unknown"))
+    dialects = []
     for item in files:
         checker = _checker(item.path, node, version)
         if not checker or item.path.lower().endswith(skip):
             continue
         check, name = checker
         text = _show_text(root, scope.head_sha, item.path)
-        if not text or len(text) > _MAX_CHARS:
+        if not text:
+            continue
+        if len(text) > _MAX_CHARS:
+            notes.append("%s: syntax not checked (over %d characters)"
+                         % (item.path, _MAX_CHARS))
             continue
         try:
             error = check(text)
             if error is None or _is_link(root, scope.head_sha, item.path):
                 continue
+        except _Dialect:
+            dialects.append(item.path)
+            continue
         except _Unchecked as exc:
             notes.append("%s: syntax not checked (%s)" % (item.path, exc))
+            continue
+        # Read as UTF-8: another encoding shows as this mark.
+        if "\ufffd" in text:
+            notes.append(
+                "%s: syntax not checked (the file is not UTF-8)" % item.path)
             continue
         line, message = error
         # What stood at the start of this review's range, or at its base. The
@@ -230,13 +259,20 @@ def parse_findings(root, scope):
             continue
         if not before and any(sign in message for sign in _PYTHON2):
             notes.append(
-                "%s does not parse; it looks like Python 2 (%s, line %d: %s)"
-                % (item.path, name, line, message))
+                "%s does not parse; it looks like Python 2 or a newer Python "
+                "(%s, line %d: %s)" % (item.path, name, line, message))
             continue
         if _SAMPLES.search(item.path):
             notes.append(
                 "%s does not parse; it looks like a sample or a template "
                 "(%s, line %d: %s)" % (item.path, name, line, message))
+            continue
+        if (item.path.lower().endswith(_PYTHON) and not stated
+                and not any(sign in message for sign in _EVERY_PYTHON)):
+            notes.append(
+                "%s does not parse with %s (line %d: %s); the project states "
+                "no minimum Python, so it may be written for a newer one"
+                % (item.path, name, line, message))
             continue
         was = ("The version before this change parses."
                if before else "The file is new.")
@@ -260,4 +296,11 @@ def parse_findings(root, scope):
             "evidence": ["%s:%d" % (item.path, line)],
             "no_model": True,
         })
+    if dialects:
+        shown = ", ".join(dialects[:5])
+        if len(dialects) > 5:
+            shown += " and %d more" % (len(dialects) - 5)
+        notes.append(
+            "syntax not checked in %s (JSX, Flow or a decorator, which "
+            "`node --check` does not read)" % shown)
     return findings, notes

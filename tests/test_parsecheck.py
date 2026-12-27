@@ -66,7 +66,7 @@ class ParseCheckTest(unittest.TestCase):
     def test_a_file_that_the_change_breaks_is_critical(self):
         findings, notes = self._check(
             {"a.py": "x = 1\n"}, {"a.py": "x = 1\ny = 'open\n",
-                                  "b.py": "def f(:\n", "c.py": "z = 2\n"})
+                                  "b.py": "x = (\n", "c.py": "z = 2\n"})
         self.assertEqual(
             [(f["file"], f["line_start"], f["severity"]) for f in findings],
             [("a.py", 2, "Critical"), ("b.py", 1, "Critical")])
@@ -212,7 +212,48 @@ class ParseCheckTest(unittest.TestCase):
             "view.js": "const view = () => <div>a</div>;\n",
             "old.cjs": "if (x) return;\n",
             "deco.js": "class A {\n  @sealed\n  run() {}\n}\n"})
-        self.assertEqual((findings, notes), ([], []))
+        self.assertEqual(findings, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("syntax not checked in view.js, deco.js", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_a_long_list_of_dialect_files_is_one_short_note(self):
+        _findings, notes = self._check({}, {
+            "v%d.js" % n: "const view = () => <br />;\n" for n in range(7)})
+        self.assertEqual(len(notes), 1)
+        self.assertIn("v4.js and 2 more (JSX", notes[0])
+
+    def test_scripts_without_node_are_named(self):
+        with mock.patch.object(parsecheck, "_node", return_value=None):
+            findings, notes = self._check({}, {"a.js": BROKEN_JS})
+        self.assertEqual(findings, [])
+        self.assertEqual(
+            notes, ["JavaScript files were not parsed: node is not installed"])
+
+    def test_a_file_too_long_to_check_is_named(self):
+        with mock.patch.object(parsecheck, "_MAX_CHARS", 4):
+            findings, notes = self._check({}, {"a.py": "def f(:\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(
+            notes, ["a.py: syntax not checked (over 4 characters)"])
+
+    def test_a_file_that_is_not_utf8_is_named_and_not_judged(self):
+        findings, notes = self._check({}, {"a.py": "caf\ufffd = 1\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(
+            notes, ["a.py: syntax not checked (the file is not UTF-8)"])
+
+    def test_without_a_stated_python_newer_syntax_is_only_named(self):
+        findings, notes = self._check({}, {"a.py": "x = = 1\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("the project states no minimum Python", notes[0])
+
+    def test_with_a_stated_python_the_same_error_is_a_finding(self):
+        findings, _notes = self._check(
+            {"pyproject.toml": '[project]\nrequires-python = ">=3.12"\n'},
+            {"a.py": "x = = 1\n"})
+        self.assertEqual([f["severity"] for f in findings], ["Critical"])
 
     def test_node_of_the_checkout_is_not_used(self):
         root = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
