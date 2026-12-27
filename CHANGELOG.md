@@ -27,6 +27,7 @@ change behaviour.
 - A claim about what runs at import, or before a check, is no longer answered without the imports: the two probe prompts and the verifier's rules ask to read the top-level statements of the imported modules of the repository, and the verifier leaves the finding unsure when it did not (#490).
 - The note on mapped citations showed a position in the diff in the form of a line of the file (`file:1055 -> 46`). It now gives the line of the file and says which number is the diff position (#498).
 - When the local base is behind origin and the reviewed head is already in origin's branch (for example merged meanwhile), the refusal says so instead of only asking to move the base (#354).
+- An engine whose error output ends in a stack trace was reported with a stack frame as the reason. The reason is now the line above the frames (#499).
 
 ## [0.1.22] - 2026-12-26
 
