@@ -630,6 +630,19 @@ class StatusTest(unittest.TestCase):
             source, resumed, "20260103-000000-aaaaaaa", "9.9.9", [],
             resumed_ran_probe=True)
 
+    def test_the_versions_of_kept_answers_are_recorded(self):
+        def merged(**source_extra):
+            source = _payload("20260102-000000-aaaaaaa", **source_extra)
+            return resume_mod.merge_payload(
+                source, {}, "20260103-000000-aaaaaaa", "9.9.9", [],
+                resumed_ran_probe=True)["kept_versions"]
+
+        self.assertEqual(merged(rh_version="9.9.8"), ["9.9.8"])
+        self.assertEqual(
+            merged(rh_version="9.9.8", kept_versions=["9.9.7"]),
+            ["9.9.7", "9.9.8"])
+        self.assertEqual(merged(rh_version="9.9.9"), [])
+
     def test_reviewed_only_when_no_failures_remain(self):
         merged = self._merged()
         self.assertEqual(merged["status"], "reviewed")
