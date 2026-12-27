@@ -53,7 +53,8 @@ class QuestionOutcomeTest(unittest.TestCase):
             self._line(dict(_q(1, why=why), bad_cites=[
                 "b.py:314 (the file has 62 lines)",
                 "b.py:316 (the file has 62 lines)"])),
-            "no defect: %s [Check the citation: `b.py:314` (the file has 62 "
+            "not settled: \"no defect\" rests on a line the file "
+            "does not have: %s [Check the citation: `b.py:314` (the file has 62 "
             "lines), `b.py:316` (the file has 62 lines) are past the end of "
             "the file, so the line it means is elsewhere.]" % why)
 

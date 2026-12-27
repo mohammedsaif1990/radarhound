@@ -8,6 +8,7 @@ change behaviour.
 
 ### Fixed
 
+- A question answered "no defect" on a line past the end of its file is now listed as not settled instead of "no defect" (#495).
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
 - A `--base` that is a remote-tracking ref of the repository the clone was made from, which a clone does not copy, now says so, with the commit id to pass and the `git fetch` that brings it in (#484).
 - A compile error that the verifier cannot settle without a build is left unsure with a reason that says to settle it by compiling, and what to build (#485).

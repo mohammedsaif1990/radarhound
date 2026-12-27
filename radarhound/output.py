@@ -1323,7 +1323,12 @@ def _question_outcome(question, rank, payload):
     why = question.get("no_defect_why")
     if why:
         warning = bad_cites_line(dict(question, body=why))
-        return "no defect: %s%s" % (why, " [%s]" % warning if warning else "")
+        if warning:
+            # The reason rests on a line the file does not have, so the
+            # question is not answered (#495).
+            return ("not settled: \"no defect\" rests on a line the file "
+                    "does not have: %s [%s]" % (why, warning))
+        return "no defect: %s" % why
     if question.get("probe_findings"):
         return ("found, but not listed on its own (merged into another "
                 "finding, pre-existing or filtered out)")
