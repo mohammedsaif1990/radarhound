@@ -931,6 +931,10 @@ def parse_triage(text, count, per_mr):
 
 def _inside_snapshot(snap, rel_path):
     """Return True only when ``rel_path`` resolves inside ``snap``."""
+    from ..snapshot import is_network_path
+
+    if is_network_path(rel_path):
+        return False
     try:
         base = Path(str(snap)).resolve()
         target = (Path(str(snap)) / str(rel_path)).resolve()

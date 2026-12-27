@@ -6,6 +6,9 @@ change behaviour.
 
 ## [Unreleased]
 
+### Security
+
+- A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, a line that a model cited, or a rules file named in the config could make Windows connect to that host.
 ### Fixed
 
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
