@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Security
+
+- A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, or a line that a model cited, could make Windows connect to that host.
+
 ## [0.1.22] - 2026-12-26
 
 ### Security

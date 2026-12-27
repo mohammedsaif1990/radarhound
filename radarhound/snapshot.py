@@ -126,9 +126,18 @@ def strip_agent_files(snap, cfg=None):
     return counts
 
 
+def is_network_path(path):
+    """Whether ``path`` names a place on another machine (two slashes or
+    backslashes in front): looking it up opens a connection to it."""
+    return str(path).replace("\\", "/").startswith("//")
+
+
 def read_path(snap, file_path):
     """Where to read ``file_path`` of a snapshot: its own place, or the
-    copy that :func:`strip_agent_files` left."""
+    copy that :func:`strip_agent_files` left. A network path is read as a
+    path of the snapshot, where it is not."""
+    if is_network_path(file_path):
+        file_path = str(file_path).lstrip("/\\")
     own = Path(snap) / str(file_path)
     parts = str(file_path).replace("\\", "/").split("/")
     if (".." in parts or Path(str(file_path)).is_absolute()
