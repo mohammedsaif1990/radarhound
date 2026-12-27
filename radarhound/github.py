@@ -388,6 +388,9 @@ def comment_body(payload, repo=None, head_sha=None, link=None,
         lines.append("")
         for note in engine_notes:
             lines.append("- Engine note: %s" % note)
+    rules_line = output_mod._rules_changed_line(payload.get("rules_changed"))
+    if rules_line:
+        lines += ["", rules_line + "."]
     # #25: nobody else sees what the reviewer was told.
     stated = output_mod.statement_lines(payload)
     if stated:
