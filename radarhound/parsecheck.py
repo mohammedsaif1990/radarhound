@@ -2,15 +2,15 @@
 
 A review can read a file, report defects in it and not see that none of it
 loads: a line break typed into a quoted string ends the whole script. Each
-changed file is parsed where a checker is at hand: Python by this
-interpreter, JavaScript by ``node --check`` when node is installed. A file
-that parsed before and does not now is a finding. One that did not parse
-before either is only named: it may be in a dialect the checker cannot read.
+changed file is checked where a checker is at hand: Python is compiled by
+this interpreter, JavaScript goes to ``node --check`` when node is installed.
+Nothing of the file is run. A file that is new, or loaded before, and does
+not load now is a finding. One whose older text did not load or could not be
+checked, and a new Python 2 file, are only named.
 """
 
 from __future__ import annotations
 
-import ast
 import os
 import platform
 import re
@@ -32,6 +32,9 @@ _DIALECT = re.compile(r"(?m)</[A-Za-z>]|/>|^\s*@[A-Za-z_$]")
 _SAMPLES = re.compile(
     r"(?i)(?:^|/)(?:fixtures?|testdata|test_data|__snapshots__|samples?"
     r"|examples?|templates?)/|\{\{")
+#: What Python 3 says about a statement of Python 2.
+_PYTHON2 = ("Missing parentheses in call to",
+            "exception types must be parenthesized")
 #: Where a project says which Python it needs.
 _PYTHON_STATED = ("pyproject.toml", "setup.cfg", "setup.py")
 _NEEDS_PYTHON = re.compile(
@@ -66,11 +69,14 @@ def _node(root):
 
 
 def _python_error(text):
-    """``(line, message)`` when Python cannot parse ``text``, else None."""
+    """``(line, message)`` when Python cannot load ``text``, else None. It is
+    compiled, never run: a ``return`` outside a function parses and still
+    does not load."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            ast.parse(text.lstrip("\ufeff"))
+            compile(text.lstrip("\ufeff"), "<changed file>", "exec",
+                    dont_inherit=True)
     except SyntaxError as exc:
         return (exc.lineno or 1, "SyntaxError: %s" % exc.msg)
     except (ValueError, RecursionError, MemoryError) as exc:
@@ -193,20 +199,39 @@ def parse_findings(root, scope):
             error = check(text)
             if error is None or _is_link(root, scope.head_sha, item.path):
                 continue
-            # What stood at the start of this review's range, or at its base.
-            before = [old for old in (
-                _show_text(root, sha, item.old_path or item.path)
-                for sha in (scope.range_from, scope.base_sha)) if old]
-            old_too = bool(before) and all(
-                check(old) is not None for old in before)
         except _Unchecked as exc:
             notes.append("%s: syntax not checked (%s)" % (item.path, exc))
             continue
         line, message = error
-        if old_too:
+        # What stood at the start of this review's range, or at its base. The
+        # blob of a link is only its target, not an earlier text of the file.
+        old_path = item.old_path or item.path
+        before = []
+        for sha in (scope.range_from, scope.base_sha):
+            old = _show_text(root, sha, old_path)
+            if old and not _is_link(root, sha, old_path):
+                before.append(old)
+        parsed, unknown = False, None
+        for old in before:
+            try:
+                parsed = parsed or check(old) is None
+            except _Unchecked as exc:
+                unknown = exc
+        if before and not parsed:
+            if unknown:
+                notes.append(
+                    "%s does not parse (%s, line %d: %s), and the version "
+                    "before could not be checked (%s)"
+                    % (item.path, name, line, message, unknown))
+            else:
+                notes.append(
+                    "%s does not parse, and did not before this change either "
+                    "(%s, line %d: %s)" % (item.path, name, line, message))
+            continue
+        if not before and any(sign in message for sign in _PYTHON2):
             notes.append(
-                "%s does not parse, and did not before this change either "
-                "(%s, line %d: %s)" % (item.path, name, line, message))
+                "%s does not parse; it looks like Python 2 (%s, line %d: %s)"
+                % (item.path, name, line, message))
             continue
         if _SAMPLES.search(item.path):
             notes.append(

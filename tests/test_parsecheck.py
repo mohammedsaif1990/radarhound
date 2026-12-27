@@ -126,19 +126,58 @@ class ParseCheckTest(unittest.TestCase):
         self.assertEqual(parsecheck.parse_findings(repo, scope), ([], []))
 
     def test_a_check_that_cannot_run_is_a_note(self):
-        real = parsecheck.ast.parse
-        for stuck, head in (("x = 2\n", "x = 2\n"), ("x = 1\n", "x = (\n")):
-            def parse(source, *args, _stuck=stuck, **kwargs):
+        real = compile
+        for stuck, head, said in (
+                ("x = 2\n", "x = 2\n", "a.py: syntax not checked"),
+                # The new text is known not to parse: the note says so.
+                ("x = 1\n", "x = (\n", "could not be checked")):
+            def fake(source, *args, _stuck=stuck, **kwargs):
                 if source == _stuck:
                     raise RecursionError
                 return real(source, *args, **kwargs)
 
-            with mock.patch.object(parsecheck.ast, "parse", parse):
+            with mock.patch.object(parsecheck, "compile", fake, create=True):
                 findings, notes = self._check({"a.py": "x = 1\n"},
                                               {"a.py": head})
             self.assertEqual(findings, [], head)
             self.assertEqual(len(notes), 1, head)
-            self.assertIn("a.py: syntax not checked", notes[0])
+            self.assertIn(said, notes[0])
+            if head != stuck:
+                self.assertIn("a.py does not parse", notes[0])
+
+    def test_a_file_that_parses_and_does_not_compile(self):
+        findings, _notes = self._check({"a.py": "x = 1\n"},
+                                       {"a.py": "x = 1\nreturn x\n"})
+        self.assertEqual([(f["file"], f["line_start"]) for f in findings],
+                         [("a.py", 2)])
+
+    def test_a_new_python_2_file_is_only_named(self):
+        findings, notes = self._check({}, {
+            "old.py": "print 'hello'\n",
+            "older.py": "exec 'x = 1'\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(len(notes), 2)
+        self.assertIn("old.py does not parse; it looks like Python 2", notes[0])
+
+    def test_a_link_that_becomes_a_file_is_judged_as_new(self):
+        repo = self._repo({"a.py": "x = 1\n"}, {"b.py": "y = 2\n"})
+
+        def entry(mode, text):
+            (repo / "blob").write_text(text, encoding="utf-8")
+            blob = _git(repo, "hash-object", "-w", "blob")
+            _git(repo, "update-index", "--add", "--cacheinfo",
+                 "%s,%s,current.py" % (mode, blob))
+            _git(repo, "commit", "-m", mode)
+            return _git(repo, "rev-parse", "HEAD")
+
+        link = entry("120000", "../shared/impl.py")
+        head = entry("100644", "x = (\n")
+        scope = Scope(
+            base_sha=link, head_sha=head, range_from=link,
+            files=[ChangedFile(path="current.py", added=1, deleted=1,
+                               status="T", old_path=None)])
+        findings, _notes = parsecheck.parse_findings(repo, scope)
+        self.assertEqual([f["file"] for f in findings], ["current.py"])
 
     @unittest.skipUnless(HAS_NODE, "node is not installed")
     def test_the_message_is_the_one_of_node(self):
