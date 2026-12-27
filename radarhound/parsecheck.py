@@ -23,6 +23,7 @@ import tempfile
 import tokenize
 import warnings
 
+from .router import is_docs_file
 from .structure import _only_code, _show_text
 
 _PYTHON = (".py", ".pyw")
@@ -203,7 +204,7 @@ def _checker(path, node, version):
     return None
 
 
-def parse_findings(root, scope):
+def parse_findings(root, scope, cfg=None):
     """``(findings, notes)`` for the changed files that do not parse."""
     files = [item for item in getattr(scope, "files", None) or []
              if item.status != "D"]
@@ -262,14 +263,17 @@ def parse_findings(root, scope):
                 "%s: syntax not checked (the file is not UTF-8)" % item.path)
             continue
         line, message = error
-        # What stood at the start of this review's range, or at its base. A
-        # link and a Git LFS pointer are not an earlier text of the file.
+        # An error at the end of a text may name the line after it.
+        line = min(line, len(data.splitlines()) or 1)
+        # What stood where the diff of the file starts: the base, and in a
+        # later review what was reviewed last. A link and a Git LFS
+        # pointer are not an earlier text of the file.
         old_path = item.old_path or item.path
         # A renamed file is read as what it was, not as what it is now. A
         # name with no checker leaves no earlier text to read.
         earlier = _checker(old_path, node, version)
         before = []
-        for sha in (scope.range_from, scope.base_sha) if earlier else ():
+        for sha in (scope.start_of(item.path),) if earlier else ():
             old = _blob(root, sha, old_path)
             if old is not None and not old.startswith(_LFS):
                 before.append(old)
@@ -300,6 +304,12 @@ def parse_findings(root, scope):
                 "%s does not parse; it looks like a sample or a template "
                 "(%s, line %d: %s)" % (item.path, name, line, message))
             continue
+        # The review does not read such a path as code.
+        if cfg is not None and is_docs_file(item.path, cfg):
+            notes.append(
+                "%s does not parse; it counts as a document, not as code "
+                "(%s, line %d: %s)" % (item.path, name, line, message))
+            continue
         # Python 3.7 made names of older Python into keywords, and a newer
         # Python than this one may add syntax.
         newer = bool(stated) and max(stated) > sys.version_info[1]
@@ -313,7 +323,8 @@ def parse_findings(root, scope):
                 why = ("the project allows Python 3.%d, so it may be written "
                        "for an older one" % min(stated))
             else:
-                why = ("the project states no minimum Python, so it may be "
+                why = ("no minimum Python is stated in its root "
+                       "pyproject.toml, setup.cfg or setup.py, so it may be "
                        "written for a newer one")
             notes.append("%s does not parse with %s (line %d: %s); %s"
                          % (item.path, name, line, message, why))

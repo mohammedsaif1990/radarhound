@@ -15,6 +15,7 @@ from radarhound import canary as canary_mod
 from radarhound import parsecheck
 from radarhound import review as review_mod
 from radarhound import tempsweep
+from radarhound.config import Config
 from radarhound.engines.fake import FakeEngine
 from radarhound.scope import ChangedFile, Scope
 
@@ -351,13 +352,54 @@ class ParseCheckTest(unittest.TestCase):
         findings, notes = self._check({}, {"a.py": "x = = 1\n"})
         self.assertEqual(findings, [])
         self.assertEqual(len(notes), 1)
-        self.assertIn("the project states no minimum Python", notes[0])
+        self.assertIn("no minimum Python is stated", notes[0])
 
     def test_with_a_stated_python_the_same_error_is_a_finding(self):
         findings, _notes = self._check(
             {"pyproject.toml": '[project]\nrequires-python = ">=3.12"\n'},
             {"a.py": "x = = 1\n"})
         self.assertEqual([f["severity"] for f in findings], ["Critical"])
+
+    def test_a_later_review_compares_with_what_it_reviewed_last(self):
+        repo = self._repo({"a.py": "x = 1\n"}, {"a.py": "x = (\n"})
+        reviewed = _git(repo, "rev-parse", "HEAD")
+        _write(repo, {"a.py": "x = (\n\n"})
+        _git(repo, "commit", "-m", "more")
+        # The whole range starts there, or only the diff of this file.
+        for start, starts in ((reviewed, {}), ("main", {"a.py": reviewed})):
+            scope = Scope(
+                base_sha=_git(repo, "rev-parse", "main"),
+                head_sha=_git(repo, "rev-parse", "HEAD"), range_from=start,
+                starts=starts,
+                files=[ChangedFile(path="a.py", added=1, deleted=0,
+                                   status="M", old_path=None)])
+            findings, notes = parsecheck.parse_findings(repo, scope)
+            self.assertEqual(findings, [], starts)
+            self.assertIn("and did not before", notes[0])
+
+    def test_the_line_of_an_error_is_within_the_file(self):
+        def fake(data):
+            if b"(" in data:
+                return (99, "SyntaxError: '(' was never closed")
+            return None
+
+        with mock.patch.object(parsecheck, "_python_error", fake):
+            findings, _notes = self._check({}, {"a.py": "y = 1\nx = (\n"})
+        self.assertEqual(
+            [(f["line_start"], f["evidence"]) for f in findings],
+            [(2, ["a.py:2"])])
+
+    def test_a_file_that_counts_as_a_document_is_only_named(self):
+        repo = self._repo({}, {"docs/conf.py": "x = (\n"})
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
+            files=[ChangedFile(path="docs/conf.py", added=1, deleted=0,
+                               status="A", old_path=None)])
+        findings, notes = parsecheck.parse_findings(
+            repo, scope, Config(docs_globs=["docs/**"]))
+        self.assertEqual(findings, [])
+        self.assertIn("counts as a document", notes[0])
 
     def test_node_of_the_checkout_is_not_used(self):
         root = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
@@ -370,7 +412,8 @@ class ParseCheckTest(unittest.TestCase):
             self.assertIsNone(parsecheck._node(root))
 
     def test_a_review_reports_it_without_an_engine(self):
-        repo = self._repo({"a.py": "x = 1\n"}, {"a.py": "x = (\n"})
+        repo = self._repo({"a.py": "x = 1\n"},
+                          {"a.py": "x = (\n", "docs/conf.py": "x = (\n"})
         state = repo / ".radarhound"
         state.mkdir()
         (state / "config.toml").write_text(

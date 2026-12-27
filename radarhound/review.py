@@ -4708,7 +4708,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
                 "worker entry check failed (%s)" % type(exc).__name__)
         try:
             from . import parsecheck as parsecheck_mod
-            broken, unparsed = parsecheck_mod.parse_findings(root, scope)
+            broken, unparsed = parsecheck_mod.parse_findings(root, scope, cfg)
             kept.extend(broken)
             _engine_notes.extend(unparsed)
         except Exception as exc:
