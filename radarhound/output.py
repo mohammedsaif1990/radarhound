@@ -331,17 +331,24 @@ def _unread_name(path):
         root = str(find_root())
     except Exception:
         root = "."
-    if os.path.isfile(os.path.join(root, *parts)):
-        return name
-    here = 0
-    while (here < len(parts) - 1
-            and os.path.isdir(os.path.join(root, *parts[:here + 1]))):
+    step, here = root, 0
+    for part in parts:
+        step = os.path.join(step, part)
+        # A link can point to another machine: none is followed.
+        if os.path.islink(step):
+            return name
+        if not os.path.isdir(step):
+            break
         here += 1
+    if here >= len(parts) - 1 and os.path.exists(step):
+        return name
     # Nothing more of the path is printed than the folders on disk: any
-    # other part could be a secret.
-    if here:
+    # other part could be a secret. A mask that stops before a later "/"
+    # (at a "." in a folder name) already names what follows it.
+    tail = name.rsplit(r"\*\*\*", 1)[1]
+    if here and "/" not in tail:
         name = "/".join([_note_path(part) for part in parts[:here]]
-                        + [r"\*\*\*" + name.rsplit(r"\*\*\*", 1)[1]])
+                        + [r"\*\*\*" + tail])
     return name + " (not in this checkout)"
 
 

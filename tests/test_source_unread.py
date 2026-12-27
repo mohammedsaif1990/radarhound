@@ -23,12 +23,13 @@ def _finding(**extra):
 
 
 class SourceUnreadTest(unittest.TestCase):
-    def _line(self, *unread, cwd=".", file=None, repo=True):
+    def _line(self, *unread, cwd=".", file=None, repo=True,
+              folder="app/Http"):
         """The note for ``unread``, written in ``cwd`` of a checkout that
-        has the folder ``app/Http``, and ``file`` when one is given."""
+        has the folder ``folder``, and ``file`` when one is given."""
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root, True)
-        os.makedirs(os.path.join(root, "app", "Http"))
+        os.makedirs(os.path.join(root, *folder.split("/")))
         if file:
             open(os.path.join(root, file), "w").close()
         self.addCleanup(os.chdir, os.getcwd())
@@ -71,6 +72,36 @@ class SourceUnreadTest(unittest.TestCase):
         line = self._line(
             "app/Http/Missing/LongNameMissingController.php", repo=False)
         self.assertIn(r"(app/Http/\*\*\*.php (not in this checkout))", line)
+
+    def _looked_up(self, path):
+        """The places of the temporary checkout looked up for ``path``."""
+        with mock.patch.object(os.path, "isfile", wraps=os.path.isfile) as isfile, \
+                mock.patch.object(os.path, "isdir", wraps=os.path.isdir) as isdir, \
+                mock.patch.object(os.path, "islink", wraps=os.path.islink) as islink:
+            self._line(path)
+        calls = isfile.call_args_list + isdir.call_args_list + islink.call_args_list
+        return [str(call.args[0]) for call in calls
+                if str(call.args[0]).startswith(tempfile.gettempdir())]
+
+    def test_a_linked_folder_is_not_followed(self):
+        real = os.path.islink
+        with mock.patch.object(
+                os.path, "islink",
+                lambda path: str(path).endswith("Http") or real(path)):
+            line = self._line(
+                "app/Http/Missing/LongNameMissingController.php")
+        self.assertIn(r"(\*\*\*.php)", line)
+
+    def test_a_folder_name_with_a_dot_is_not_printed_twice(self):
+        folder = "app/AaaaBbbbCcccDdddEeeeFfffGgggHhhh1234.d/sub"
+        line = self._line(folder + "/Missing.php", folder=folder)
+        self.assertIn("not in this checkout", line)
+        self.assertEqual(line.count("sub"), 1, line)
+
+    def test_a_network_or_drive_path_is_not_looked_up_in_the_checkout(self):
+        for path in ("//evil.invalid/share/%s.php" % ("A" * 40),
+                     "C:/Users/Jane/work/%s.php" % ("A" * 40)):
+            self.assertEqual(self._looked_up(path), [], path)
 
     def test_a_network_path_is_never_looked_up(self):
         token = "A" * 40
