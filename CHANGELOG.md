@@ -8,7 +8,8 @@ change behaviour.
 
 ### Security
 
-- On Windows, a program committed at the root of a reviewed checkout, such as `git.exe` or `claude.cmd`, was run in place of the real one when `rh` was started from that folder. `rh` and the programs it starts no longer look for a program in the current folder.
+- On Windows, a program committed at the root of a reviewed checkout, such as `git.exe` or `claude.cmd`, was run in place of the real one when `rh` was started from that folder. `rh` and the programs it starts no longer look for a program in the current folder. Programs built on Node ignore that setting, so the snapshot an engine works in holds each `.exe` and `.com` file of the reviewed commit under a name that does not run (`.rh-program`).
+- The npm launcher ran `uvx`, `pipx` or `python` of the current folder on Windows, and its Python fallback imported a `radarhound` folder of the current folder on every system. It now looks on `PATH` only and starts Python with `-P`.
 
 ### Fixed
 

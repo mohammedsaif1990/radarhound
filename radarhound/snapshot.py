@@ -139,6 +139,18 @@ def read_path(snap, file_path):
     return copy if copy.is_file() else own
 
 
+def _disarm_programs(folder):
+    """Give each ``.exe`` and ``.com`` file under ``folder`` a name that does
+    not run. Windows can take a ``git.exe`` of the folder a program works in
+    before the one of ``PATH``, and an engine works in the snapshot. Node does
+    so whatever ``NoDefaultCurrentDirectoryInExePath`` says."""
+    for top, _dirs, names in os.walk(folder, onerror=_walk_error):
+        for name in names:
+            if name.lower().endswith((".exe", ".com")):
+                path = os.path.join(top, name)
+                fsutil.replace_retry(path, path + ".rh-program")
+
+
 class Snapshot:
     """Context manager yielding the path of a throw-away worktree."""
 
@@ -190,6 +202,8 @@ class Snapshot:
                         time.sleep(1)
                         continue
                     raise
+            if os.name == "nt":
+                _disarm_programs(self._worktree)
         except Exception:
             # ``__exit__`` never runs when ``__enter__`` raises, so clean
             # up the temp dirs created above before re-raising (no
