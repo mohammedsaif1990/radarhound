@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .snapshot import is_network_path
+
 
 @dataclass
 class Rules:
@@ -442,7 +444,12 @@ def load_rules(repo_dir, cfg, root=None):
             yaml_path = Path(repo) / yaml_name
             exists = False
             try:
-                exists = yaml_path.exists()
+                if is_network_path(yaml_name):
+                    rules.errors.append(
+                        "rules: %s names another machine, not read"
+                        % yaml_name)
+                else:
+                    exists = yaml_path.exists()
             except Exception:
                 exists = False
             if exists:

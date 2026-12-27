@@ -126,9 +126,20 @@ def strip_agent_files(snap, cfg=None):
     return counts
 
 
+def is_network_path(path):
+    """Whether ``path`` names a place on another machine (two slashes or
+    backslashes in front): looking it up opens a connection to it."""
+    return str(path).replace("\\", "/").startswith("//")
+
+
 def read_path(snap, file_path):
     """Where to read ``file_path`` of a snapshot: its own place, or the
-    copy that :func:`strip_agent_files` left."""
+    copy that :func:`strip_agent_files` left. A network path is no path of
+    the snapshot: it gets a place there that is never a file."""
+    if is_network_path(file_path):
+        # No tree has a ".git" entry. The text is not reused: without its
+        # slashes it can still be a drive or ".." path.
+        return Path(snap) / ".git" / "network-path"
     own = Path(snap) / str(file_path)
     parts = str(file_path).replace("\\", "/").split("/")
     if (".." in parts or Path(str(file_path)).is_absolute()
