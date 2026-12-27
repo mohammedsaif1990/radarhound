@@ -97,26 +97,10 @@ class ParseCheckTest(unittest.TestCase):
     def test_other_samples_and_templates_are_only_named(self):
         findings, notes = self._check({}, {
             "examples/a.py": "def f(:\n",
-            "{{cookiecutter.slug}}/b.py": "class {{name}}:\n"})
+            "{{cookiecutter.slug}}/b.py": "class {{name}}:\n",
+            "tests/data/c.py": "x = (\n"})
         self.assertEqual(findings, [])
-        self.assertEqual(len(notes), 2)
-
-    def test_python_newer_than_the_interpreter_is_not_judged(self):
-        findings, notes = self._check(
-            {"pyproject.toml": '[project]\nrequires-python = ">=3.99"\n'},
-            {"a.py": "def f(:\n"})
-        self.assertEqual(findings, [])
-        self.assertIn("the project needs Python 3.99", notes[0])
-
-    def test_other_places_that_state_the_python_are_read(self):
-        for name, stated in (
-                ("setup.cfg", "[options]\npython_requires = >=3.99\n"),
-                ("setup.py", "setup(\n    python_requires='>=3.99',\n)\n"),
-                ("pyproject.toml",
-                 '[tool.poetry.dependencies]\npython = "^3.99"\n')):
-            findings, notes = self._check({name: stated}, {"a.py": "def f(:\n"})
-            self.assertEqual(findings, [], name)
-            self.assertIn("the project needs Python 3.99", notes[0])
+        self.assertEqual(len(notes), 3)
 
     def test_a_symbolic_link_is_not_parsed(self):
         repo = self._repo({"a.py": "x = 1\n"}, {"b.py": "y = 2\n"})
@@ -196,14 +180,6 @@ class ParseCheckTest(unittest.TestCase):
             "token")
 
     @unittest.skipUnless(HAS_NODE, "node is not installed")
-    def test_node_newer_than_the_installed_one_is_not_judged(self):
-        findings, notes = self._check(
-            {"package.json": '{"engines": {"node": ">=999"}}\n'},
-            {"a.js": BROKEN_JS})
-        self.assertEqual(findings, [])
-        self.assertIn("the project needs Node 999", notes[0])
-
-    @unittest.skipUnless(HAS_NODE, "node is not installed")
     def test_a_line_break_in_a_quoted_string_of_a_script(self):
         findings, notes = self._check({"app.js": GOOD_JS},
                                       {"app.js": BROKEN_JS})
@@ -258,14 +234,6 @@ class ParseCheckTest(unittest.TestCase):
                          [("a.py", 2)])
         self.assertEqual(notes, [])
 
-    def test_the_python_of_a_development_environment_is_not_the_need(self):
-        findings, _notes = self._check({"pyproject.toml": (
-            '[project]\nrequires-python = ">=3.9"\n\n'
-            '[tool.pixi.dependencies]\npython = ">=3.99"\n\n'
-            '[tool.poetry.group.dev.dependencies]\npython = "^3.99"\n')},
-            {"a.py": "def f(:\n"})
-        self.assertEqual([f["file"] for f in findings], ["a.py"])
-
     def test_a_git_lfs_pointer_is_named_and_not_parsed(self):
         findings, notes = self._check(
             {"pyproject.toml": '[project]\nrequires-python = ">=3.9"\n'},
@@ -277,19 +245,12 @@ class ParseCheckTest(unittest.TestCase):
     def test_a_file_that_leaves_git_lfs_broken_is_a_finding(self):
         findings, _notes = self._check(
             {"pyproject.toml": '[project]\nrequires-python = ">=3.9"\n',
-             "big.py": LFS_POINTER}, {"big.py": "def f(:\n"})
+             "big.py": LFS_POINTER}, {"big.py": "x = (\n"})
         self.assertEqual([f["file"] for f in findings], ["big.py"])
 
     def test_a_coding_line_is_followed(self):
         self.assertEqual(self._check({}, {
             "a.py": b"# -*- coding: latin-1 -*-\ncaf\xe9 = 1\n"}), ([], []))
-
-    def test_syntax_of_an_older_allowed_python_is_only_named(self):
-        findings, notes = self._check(
-            {"pyproject.toml": '[project]\nrequires-python = ">=3.6"\n'},
-            {"a.py": "def run(async=False):\n    pass\n"})
-        self.assertEqual(findings, [])
-        self.assertIn("the project allows Python 3.6", notes[0])
 
     @unittest.skipUnless(HAS_NODE, "node is not installed")
     def test_an_import_that_is_not_code_does_not_make_a_module(self):
@@ -304,12 +265,6 @@ class ParseCheckTest(unittest.TestCase):
             b"# -*- coding: latin-1 -*-\ncaf\xe9 = 1\ny = 'open\n")})
         self.assertEqual([(f["file"], f["line_start"]) for f in findings],
                          [("a.py", 3)])
-
-    def test_an_error_of_every_python_is_found_for_a_newer_project(self):
-        findings, _notes = self._check(
-            {"pyproject.toml": '[project]\nrequires-python = ">=3.99"\n'},
-            {"a.py": "y = 'open\n"})
-        self.assertEqual([f["file"] for f in findings], ["a.py"])
 
     def test_a_renamed_file_that_was_no_source_is_judged_as_new(self):
         repo = self._repo({"tool.txt": "just words here\n"},
@@ -336,7 +291,7 @@ class ParseCheckTest(unittest.TestCase):
         repo = self._repo({"app.mjs": "export const a = 1;\n"},
                           {"b.py": "y = 2\n"})
         _git(repo, "mv", "app.mjs", "app.cjs")
-        _write(repo, {"app.cjs": "const a = (;\n"})
+        _write(repo, {"app.cjs": "const a = 'open\n"})
         _git(repo, "commit", "-m", "rename")
         scope = Scope(
             base_sha=_git(repo, "rev-parse", "main"),
@@ -347,18 +302,6 @@ class ParseCheckTest(unittest.TestCase):
         self.assertEqual([f["file"] for f in findings], ["app.cjs"])
         self.assertIn("The version before this change parses.",
                       findings[0]["body"])
-
-    def test_without_a_stated_python_newer_syntax_is_only_named(self):
-        findings, notes = self._check({}, {"a.py": "x = = 1\n"})
-        self.assertEqual(findings, [])
-        self.assertEqual(len(notes), 1)
-        self.assertIn("no minimum Python is stated", notes[0])
-
-    def test_with_a_stated_python_the_same_error_is_a_finding(self):
-        findings, _notes = self._check(
-            {"pyproject.toml": '[project]\nrequires-python = ">=3.12"\n'},
-            {"a.py": "x = = 1\n"})
-        self.assertEqual([f["severity"] for f in findings], ["Critical"])
 
     def test_a_later_review_compares_with_what_it_reviewed_last(self):
         repo = self._repo({"a.py": "x = 1\n"}, {"a.py": "x = (\n"})
@@ -400,6 +343,28 @@ class ParseCheckTest(unittest.TestCase):
             repo, scope, Config(docs_globs=["docs/**"]))
         self.assertEqual(findings, [])
         self.assertIn("counts as a document", notes[0])
+
+    def test_an_error_a_newer_python_might_accept_is_only_named(self):
+        for text in ("x = = 1\n", "def run(async=False):\n    pass\n",
+                     "data = await fetch()\n"):
+            findings, notes = self._check(
+                {"pyproject.toml": '[project]\nrequires-python = ">=3.12"\n'},
+                {"a.py": text})
+            self.assertEqual(findings, [], text)
+            self.assertIn("may be written for another version", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_an_error_a_newer_node_might_accept_is_only_named(self):
+        findings, notes = self._check({}, {"a.js": "const a = = 1;\n"})
+        self.assertEqual(findings, [])
+        self.assertIn("may be written for another version", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_the_node_a_project_asks_for_does_not_hide_a_broken_file(self):
+        findings, _notes = self._check(
+            {"package.json": '{"engines": {"node": ">=999"}}\n'},
+            {"a.js": BROKEN_JS})
+        self.assertEqual([f["file"] for f in findings], ["a.js"])
 
     def test_node_of_the_checkout_is_not_used(self):
         root = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()

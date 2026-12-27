@@ -7,8 +7,9 @@ this interpreter, JavaScript goes to ``node --check`` when node is installed.
 Nothing of the file is run. A file that is new, or loaded before, and does
 not load now is a finding. One whose older text did not load or could not be
 checked, and a new Python 2 file, are only named, as is every file that is
-left unchecked. Where a project states no minimum Python, only an error of
-every version is a finding: the file may be written for a newer one.
+left unchecked. Only an error that no newer version of the language would
+accept is a finding. Any other is named: the file may be written for a
+newer or an older one than the checker's.
 """
 
 from __future__ import annotations
@@ -18,13 +19,12 @@ import os
 import platform
 import re
 import subprocess
-import sys
 import tempfile
 import tokenize
 import warnings
 
 from .router import is_docs_file
-from .structure import _only_code, _show_text
+from .structure import _only_code
 
 _PYTHON = (".py", ".pyw")
 _JAVASCRIPT = (".js", ".cjs", ".mjs")
@@ -36,28 +36,21 @@ _DIALECT = re.compile(r"(?m)</[A-Za-z>]|/>|^\s*@[A-Za-z_$]")
 #: Files under these folders, or of a template, may be broken on purpose.
 _SAMPLES = re.compile(
     r"(?i)(?:^|/)(?:fixtures?|testdata|test_data|__snapshots__|samples?"
-    r"|examples?|templates?)/|\{\{")
-#: What no newer Python accepts either.
+    r"|examples?|templates?|tests?/(?:data|inputs?))/|\{\{")
+#: What no newer Python accepts either. Top-level ``await`` is allowed by
+#: notebooks, so it is not "outside function" here.
 _EVERY_PYTHON = (
     "unterminated ", "was never closed", "unmatched ", "unexpected indent",
     "unindent does not match", "expected an indented block", "expected ':'",
-    "outside function", "outside loop", "not properly in loop",
-    "Missing parentheses in call to")
+    "'return' outside function", "'yield' outside function", "outside loop",
+    "not properly in loop", "Missing parentheses in call to")
+#: What no newer node accepts either.
+_EVERY_NODE = (
+    "Invalid or unexpected token", "Unexpected end of input",
+    "Unterminated ")
 #: What Python 3 says about a statement of Python 2.
 _PYTHON2 = ("Missing parentheses in call to",
             "exception types must be parenthesized")
-#: Where a project says which Python it needs.
-_PYTHON_STATED = ("pyproject.toml", "setup.cfg", "setup.py")
-_MINIMUM = r"\s*=\s*[\"']?[^\"'\n]*?(?:>=|~=|==|\^|~|>)\s*3\.(\d+)"
-_NEEDS_PYTHON = re.compile(
-    r"(?m)^\s*(?:requires-python|python_requires)" + _MINIMUM)
-#: Poetry states it in the table of the project's own dependencies: the same
-#: line in another table is of a development environment.
-_POETRY_PYTHON = re.compile(
-    r"(?m)^\[tool\.poetry\.dependencies\].*\n(?:(?!\[).*\n)*?python" + _MINIMUM)
-_NEEDS_NODE = re.compile(
-    r"\"engines\"\s*:\s*\{[^}]*?\"node\"\s*:\s*\""
-    r"\s*(?:>=|\^|~|>|=)?\s*v?(\d+)")
 #: What a file that Git LFS keeps holds in Git: not its text.
 _LFS = b"version https://git-lfs.github.com/spec/"
 _NODE_LINE = re.compile(r"(?:script\.cjs|module\.mjs):(\d+)")
@@ -211,29 +204,15 @@ def parse_findings(root, scope, cfg=None):
     node = _node(root)
     findings, notes = [], []
     paths = [item.path.lower() for item in files]
-    # An older checker would refuse syntax that the project may use.
-    skip, version, stated = (), "", []
+    version = ""
     if not node and any(path.endswith(_JAVASCRIPT) for path in paths):
         notes.append("JavaScript files were not parsed: node is not installed")
-    if any(path.endswith(_PYTHON) for path in paths):
-        stated = [int(minor) for name in _PYTHON_STATED
-                  for text in [_show_text(root, scope.head_sha, name)]
-                  for pattern in (_NEEDS_PYTHON, _POETRY_PYTHON)
-                  for minor in pattern.findall(text)]
     if node and any(path.endswith(_JAVASCRIPT) for path in paths):
         version = _node_version(node)
-        need = _NEEDS_NODE.search(
-            _show_text(root, scope.head_sha, "package.json"))
-        have = re.match(r"v(\d+)", version)
-        if need and not (have and int(have.group(1)) >= int(need.group(1))):
-            skip += _JAVASCRIPT
-            notes.append(
-                "JavaScript files were not parsed: the project needs Node %s, "
-                "this node is %s" % (need.group(1), version or "unknown"))
     dialects = []
     for item in files:
         checker = _checker(item.path, node, version)
-        if not checker or item.path.lower().endswith(skip):
+        if not checker:
             continue
         check, name = checker
         data = _blob(root, scope.head_sha, item.path)
@@ -310,24 +289,12 @@ def parse_findings(root, scope, cfg=None):
                 "%s does not parse; it counts as a document, not as code "
                 "(%s, line %d: %s)" % (item.path, name, line, message))
             continue
-        # Python 3.7 made names of older Python into keywords, and a newer
-        # Python than this one may add syntax.
-        newer = bool(stated) and max(stated) > sys.version_info[1]
-        if (item.path.lower().endswith(_PYTHON)
-                and (not stated or newer or min(stated) < 7)
-                and not any(sign in message for sign in _EVERY_PYTHON)):
-            if newer:
-                why = ("the project needs Python 3.%d, so it may be written "
-                       "for a newer one" % max(stated))
-            elif stated:
-                why = ("the project allows Python 3.%d, so it may be written "
-                       "for an older one" % min(stated))
-            else:
-                why = ("no minimum Python is stated in its root "
-                       "pyproject.toml, setup.cfg or setup.py, so it may be "
-                       "written for a newer one")
-            notes.append("%s does not parse with %s (line %d: %s); %s"
-                         % (item.path, name, line, message, why))
+        every = (_EVERY_PYTHON if item.path.lower().endswith(_PYTHON)
+                 else _EVERY_NODE)
+        if not any(sign in message for sign in every):
+            notes.append(
+                "%s does not parse with %s (line %d: %s); it may be written "
+                "for another version" % (item.path, name, line, message))
             continue
         was = ("The version before this change parses."
                if before else "The file is new.")
