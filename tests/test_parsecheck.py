@@ -298,6 +298,32 @@ class ParseCheckTest(unittest.TestCase):
         self.assertEqual([(f["file"], f["line_start"]) for f in findings],
                          [("a.js", 6)])
 
+    def test_a_broken_file_with_a_coding_line_is_a_finding(self):
+        findings, _notes = self._check({}, {"a.py": (
+            b"# -*- coding: latin-1 -*-\ncaf\xe9 = 1\ny = 'open\n")})
+        self.assertEqual([(f["file"], f["line_start"]) for f in findings],
+                         [("a.py", 3)])
+
+    def test_an_error_of_every_python_is_found_for_a_newer_project(self):
+        findings, _notes = self._check(
+            {"pyproject.toml": '[project]\nrequires-python = ">=3.99"\n'},
+            {"a.py": "y = 'open\n"})
+        self.assertEqual([f["file"] for f in findings], ["a.py"])
+
+    def test_a_renamed_file_that_was_no_source_is_judged_as_new(self):
+        repo = self._repo({"tool.txt": "just words here\n"},
+                          {"b.py": "y = 2\n"})
+        _git(repo, "mv", "tool.txt", "tool.py")
+        _write(repo, {"tool.py": "x = (\n"})
+        _git(repo, "commit", "-m", "rename")
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
+            files=[ChangedFile(path="tool.py", added=1, deleted=1,
+                               status="R", old_path="tool.txt")])
+        findings, _notes = parsecheck.parse_findings(repo, scope)
+        self.assertEqual([f["file"] for f in findings], ["tool.py"])
+
     def test_a_folder_left_behind_is_swept(self):
         base = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
         self.addCleanup(shutil.rmtree, str(base), True)

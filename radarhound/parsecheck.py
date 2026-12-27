@@ -13,12 +13,14 @@ every version is a finding: the file may be written for a newer one.
 
 from __future__ import annotations
 
+import io
 import os
 import platform
 import re
 import subprocess
 import sys
 import tempfile
+import tokenize
 import warnings
 
 from .structure import _only_code, _show_text
@@ -169,7 +171,16 @@ def _blob(root, sha, path):
     return done.stdout if done.returncode == 0 else None
 
 
-def _not_utf8(data):
+def _not_utf8(path, data):
+    """True when ``data`` is not UTF-8 and nothing in the file says how to
+    read it: a Python file may name its coding."""
+    if path.lower().endswith(_PYTHON):
+        try:
+            coding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]
+            if not coding.startswith("utf-8"):
+                return False
+        except SyntaxError:
+            pass
     try:
         data.decode("utf-8")
     except UnicodeDecodeError:
@@ -208,12 +219,6 @@ def parse_findings(root, scope):
                   for text in [_show_text(root, scope.head_sha, name)]
                   for pattern in (_NEEDS_PYTHON, _POETRY_PYTHON)
                   for minor in pattern.findall(text)]
-        if stated and max(stated) > sys.version_info[1]:
-            skip += _PYTHON
-            notes.append(
-                "Python files were not parsed: the project needs Python 3.%d, "
-                "radarhound runs on %s"
-                % (max(stated), platform.python_version()))
     if node and any(path.endswith(_JAVASCRIPT) for path in paths):
         version = _node_version(node)
         need = _NEEDS_NODE.search(
@@ -252,7 +257,7 @@ def parse_findings(root, scope):
             notes.append("%s: syntax not checked (%s)" % (item.path, exc))
             continue
         # A file in another encoding with no coding line is not judged.
-        if _not_utf8(data):
+        if _not_utf8(item.path, data):
             notes.append(
                 "%s: syntax not checked (the file is not UTF-8)" % item.path)
             continue
@@ -260,17 +265,18 @@ def parse_findings(root, scope):
         # What stood at the start of this review's range, or at its base. A
         # link and a Git LFS pointer are not an earlier text of the file.
         old_path = item.old_path or item.path
-        # A renamed file is read as what it was, not as what it is now.
-        earlier = (_checker(old_path, node, version) or checker)[0]
+        # A renamed file is read as what it was, not as what it is now. A
+        # name with no checker leaves no earlier text to read.
+        earlier = _checker(old_path, node, version)
         before = []
-        for sha in (scope.range_from, scope.base_sha):
+        for sha in (scope.range_from, scope.base_sha) if earlier else ():
             old = _blob(root, sha, old_path)
             if old is not None and not old.startswith(_LFS):
                 before.append(old)
         parsed, unknown = False, None
         for old in before:
             try:
-                parsed = parsed or earlier(old) is None
+                parsed = parsed or earlier[0](old) is None
             except _Unchecked as exc:
                 unknown = exc
         if before and not parsed:
@@ -294,14 +300,21 @@ def parse_findings(root, scope):
                 "%s does not parse; it looks like a sample or a template "
                 "(%s, line %d: %s)" % (item.path, name, line, message))
             continue
-        # Python 3.7 made names of older Python into keywords.
+        # Python 3.7 made names of older Python into keywords, and a newer
+        # Python than this one may add syntax.
+        newer = bool(stated) and max(stated) > sys.version_info[1]
         if (item.path.lower().endswith(_PYTHON)
-                and (not stated or min(stated) < 7)
+                and (not stated or newer or min(stated) < 7)
                 and not any(sign in message for sign in _EVERY_PYTHON)):
-            why = ("the project allows Python 3.%d, so it may be written for "
-                   "an older one" % min(stated) if stated else
-                   "the project states no minimum Python, so it may be "
-                   "written for a newer one")
+            if newer:
+                why = ("the project needs Python 3.%d, so it may be written "
+                       "for a newer one" % max(stated))
+            elif stated:
+                why = ("the project allows Python 3.%d, so it may be written "
+                       "for an older one" % min(stated))
+            else:
+                why = ("the project states no minimum Python, so it may be "
+                       "written for a newer one")
             notes.append("%s does not parse with %s (line %d: %s); %s"
                          % (item.path, name, line, message, why))
             continue
