@@ -9,6 +9,8 @@ change behaviour.
 ### Security
 
 - A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, a line that a model cited, or a rules file named in the config could make Windows connect to that host.
+- `rh learn --from-gitlab N` counts a comment only when a member of the project (Reporter or higher) wrote it (a bot in `review_bot_users` too), so nobody else can decline or accept a finding, or name one with a copied marker. The same holds on GitHub already. `rh threads` no longer counts a Guest as a member either.
+
 ### Fixed
 
 - The title and description of a pull request stand as a quote in every engine task, line by line, so a heading or an instruction in them no longer reads as a part of the task. The commit messages that the change classifier gets are quoted too.
