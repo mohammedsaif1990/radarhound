@@ -138,9 +138,12 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
                     pass
                 if not ("/" in check and check.split("/", 1)[0] in remotes
                         and base is None):
+                    from .review import _source_tracking_hint
+
                     _emit(out, "radarhound: %s is not a branch, tag or "
-                               "commit in this clone; branches: %s"
-                          % (what, config_mod.branch_list(root)))
+                               "commit in this clone; %s"
+                            % (what, _source_tracking_hint(root, check)
+                               or "branches: %s" % config_mod.branch_list(root)))
                     return 2
 
         start = now_fn()

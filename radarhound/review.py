@@ -2067,9 +2067,9 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
                 else:
                     detail = "fetch failed"
                 print(
-                    "radarhound: could not fetch %s (%s); pass "
-                    "--no-fetch to review against the local copy"
-                    % (base, detail),
+                    "radarhound: could not fetch %s (%s); %s"
+                    % (base, detail, _source_tracking_hint(root, base)
+                       or "pass --no-fetch to review against the local copy"),
                     file=sys.stderr,
                 )
                 raise SystemExit(2)
@@ -2656,6 +2656,37 @@ def _local_dir(base_dir, url):
     if not path.is_absolute():
         path = Path(base_dir) / path
     return path.resolve() if path.is_dir() else None
+
+
+def _source_tracking_hint(root, base):
+    """What to pass where ``base`` is a remote-tracking ref of a local
+    repository this clone was made from, which a clone does not copy
+    (#484), else ""."""
+    from . import gitutil
+
+    ref = str(base)
+    if not ref.startswith("refs/"):
+        ref = "refs/remotes/" + ref
+    if not ref.startswith("refs/remotes/"):
+        return ""
+    try:
+        gitutil.run(["check-ref-format", ref], cwd=str(root))
+        remotes = gitutil.run(["remote"], cwd=str(root)).split()
+    except gitutil.GitError:
+        return ""
+    for remote in remotes:
+        folder = _local_remote_dir(root, remote)
+        if folder is None:
+            continue
+        try:
+            sha = gitutil.run(["rev-parse", "--verify", "-q",
+                               ref + "^{commit}"], cwd=str(folder)).strip()
+        except gitutil.GitError:
+            continue
+        return ("%s is a remote-tracking ref of %s, which a clone does not "
+                "copy; run git fetch %s %s in this clone, then pass --base %s"
+                % (ref, folder, remote, ref, sha))
+    return ""
 
 
 def _refuse_if_behind_checkout_upstream(root, base, remote, branch,

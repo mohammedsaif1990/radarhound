@@ -267,6 +267,19 @@ class FollowOnceTest(unittest.TestCase):
                       "this clone; branches: ", buf.getvalue())
         self.assertFalse(self._lock().exists())
 
+    def test_a_base_tracked_only_by_the_source_names_its_commit(self):
+        _git(self.src, "update-ref", "refs/remotes/host/dev", "main")
+        sha = _git(self.src, "rev-parse", "main").strip()
+        buf = io.StringIO()
+        code = self.run_follow(
+            repo=self.follower, source=str(self.src), branch="feat",
+            base="host/dev", once=False, review_fn=_stub([]), out=buf,
+            sleep_fn=lambda _s: self.fail("must not loop"))
+        self.assertEqual(code, 2)
+        self.assertIn("refs/remotes/host/dev is a remote-tracking ref of ",
+                      buf.getvalue())
+        self.assertIn("then pass --base %s" % sha, buf.getvalue())
+
     def test_a_tag_named_like_a_branch_stops_before_the_loop(self):
         # #316: the review refuses such a name on every tick, and the tag
         # can hold the new commit, which read as "is merged".
