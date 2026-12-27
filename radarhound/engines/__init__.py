@@ -199,16 +199,20 @@ def buried_error(stderr):
 
 #: A frame of a Node stack trace: indented, "at", and a place at its end.
 _STACK_FRAME = re.compile(
-    r"\s+at \S.*(?::\d+:\d+\)?|\(native\)|\(<anonymous>\))\s*$")
+    r"\s+at \S.*(?::\d+:\d+\)?|\(native\)|\(<anonymous>\)|\(index \d+\))\s*$")
+#: The line Node prints under the trace of an error that nothing caught.
+_NODE_VERSION = re.compile(r"Node\.js v\d+\.\d+\.\d+\s*$")
 
 
 def _error_line(tail):
     """The line of ``tail`` that names the error: the last one with a
     word in it, or the last message of an error object that an engine
     prints over several lines (#427). The frames of a stack trace that
-    ends the output name no error (#499)."""
+    ends the output, and the Node version under them, name no error
+    (#499)."""
     kept = [line for line in tail.splitlines() if line.strip()]
-    while len(kept) > 1 and _STACK_FRAME.match(kept[-1]):
+    while len(kept) > 1 and (_STACK_FRAME.match(kept[-1])
+                             or _NODE_VERSION.match(kept[-1])):
         kept.pop()
     lines = [line.strip() for line in kept]
     if lines and not re.search(r"\w", lines[-1]):
