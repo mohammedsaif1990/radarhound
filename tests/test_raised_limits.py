@@ -60,9 +60,12 @@ class RaisedLimitsHeaderTest(unittest.TestCase):
             cli_main(["review", "--base", "main", "--wait"])
         reports = list((repo / ".radarhound" / "reviews").glob("*.md"))
         self.assertEqual(len(reports), 1)
-        return [line for line in
-                reports[0].read_text(encoding="utf-8").splitlines()
-                if line.startswith(_LINE)]
+        text = reports[0].read_text(encoding="utf-8")
+        # A review that was skipped, or ran in the other mode, has no line
+        # whatever the limits are.
+        self.assertIn("\nReason: review:", text)
+        self.assertEqual(" ask=" in text, hunt_mode == "questions")
+        return [line for line in text.splitlines() if line.startswith(_LINE)]
 
     def test_both_raised_limits_are_named(self):
         lines = self._report(
