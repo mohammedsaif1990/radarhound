@@ -32,7 +32,8 @@ class NetworkReasonTest(unittest.TestCase):
     def test_an_error_in_a_one_line_answer_is_a_network_error(self):
         result = EngineResult(
             text="API Error: Unable to connect to API (ENOTFOUND)", rc=1)
-        self.assertEqual(failure_reason(result), "network error")
+        self.assertEqual(failure_reason(result),
+                         "network error: " + result.text)
 
     def test_an_offline_codex_call_is_a_network_error(self):
         result = EngineResult(
@@ -55,8 +56,7 @@ class NetworkReasonTest(unittest.TestCase):
             with self.subTest(text=text, tail=tail):
                 reason = failure_reason(
                     EngineResult(text=text, rc=1, stderr_tail=tail))
-                self.assertEqual(
-                    reason, "network error" + (": " + tail if tail else ""))
+                self.assertEqual(reason, "network error: " + (tail or text))
 
     def test_a_codex_stream_that_ends_early_is_not_one(self):
         line = ("ERROR: stream disconnected before completion: stream "
@@ -85,9 +85,8 @@ class NetworkReasonTest(unittest.TestCase):
                      "Failed to fetch https://api.example.com: ENOTFOUND",
                      '{"type":"error","error":{"message":"ETIMEDOUT"}}'):
             with self.subTest(text=text):
-                self.assertEqual(
-                    failure_reason(EngineResult(text=text, rc=1)),
-                    "network error")
+                reason = failure_reason(EngineResult(text=text, rc=1))
+                self.assertTrue(reason.startswith("network error: "), reason)
 
     def test_a_line_that_quotes_an_error_name_is_not_one(self):
         for text in ("Checking how client.py handles ECONNRESET.",
@@ -100,15 +99,15 @@ class NetworkReasonTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(
                     failure_reason(EngineResult(text=text, rc=1)),
-                    "exit 1")
+                    "exit 1: " + text)
 
     def test_an_error_answer_is_searched_up_to_300_characters(self):
         head = "API Error: ENOTFOUND "
         for size, want in ((300, "network error"), (301, "exit 1")):
             with self.subTest(size=size):
                 text = head + "x" * (size - len(head))
-                self.assertEqual(
-                    failure_reason(EngineResult(text=text, rc=1)), want)
+                reason = failure_reason(EngineResult(text=text, rc=1))
+                self.assertEqual(reason.split(":")[0], want)
 
     def test_a_long_answer_is_not_searched(self):
         result = EngineResult(
