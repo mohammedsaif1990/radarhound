@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import lessons as lessons_mod
 from radarhound.engines.fake import FakeEngine
@@ -235,6 +236,31 @@ class ReviewLessonsTest(unittest.TestCase):
             Path(info["json"]).read_text(encoding="utf-8"))
         self.assertEqual(payload["branch"], "feat")
         self.assertEqual(payload["findings"][0]["lessons"], ["L1"])
+
+    def test_a_review_says_when_its_hits_were_not_counted(self):
+        (self.repo / "one.py").write_text("print(1)\n", encoding="utf-8")
+        _git(self.repo, "checkout", "-b", "feat")
+        _git(self.repo, "add", "one.py")
+        _git(self.repo, "commit", "-m", "one file")
+        self._config(
+            'hunt_engines = ["fake"]\nverify_engine = "fake"\n'
+            'hunt_mode = "sweep"\n')
+        _write_lessons(self.repo, [_lesson("L1", text="Print needs a test.")])
+
+        from radarhound import fsutil, review
+
+        err = io.StringIO()
+        engine = FakeEngine(
+            responses=lambda *a: '{"done": true, "files_read": 1}')
+        with mock.patch.object(
+                review, "_count_lesson_hits",
+                side_effect=fsutil.LockTimeout("another command holds it")), \
+                redirect_stderr(err):
+            info = review.run_review(repo=self.repo, engines={"fake": engine})
+        self.assertIn(
+            "lesson hits of this review were not counted: another command",
+            err.getvalue())
+        self.assertTrue(Path(info["json"]).is_file())
 
     def test_output_contract_names_lessons_key(self):
         self.assertIn('"lessons"', hunt_mod.OUTPUT_CONTRACT)

@@ -238,10 +238,17 @@ class EvalRunTest(unittest.TestCase):
         eval_lessons_before = (
             self.repo / ".radarhound" / "memory-eval" / "lessons.jsonl"
         ).read_bytes()
+        md_files = [self.repo / ".radarhound" / name / "lessons.md"
+                    for name in ("memory", "memory-eval")]
+        md_before = [md.read_bytes() if md.exists() else None
+                     for md in md_files]
         eval_mod.run_eval(
             self.repo, str(key_path), cfg, mrs="316",
             no_memory=True, repeat=1,
             engines={"fake": engine})
+        self.assertEqual(
+            [md.read_bytes() if md.exists() else None for md in md_files],
+            md_before)
         self.assertEqual(
             (self.repo / ".radarhound" / "state.json").read_bytes(),
             state_before)
@@ -251,6 +258,36 @@ class EvalRunTest(unittest.TestCase):
         self.assertTrue(
             (self.repo / ".radarhound" / "memory-eval" / "lessons.jsonl"
              ).read_bytes() == eval_lessons_before)
+
+    def test_a_write_made_while_the_eval_runs_stays(self):
+        # #452: an eval must not put the stores back to how it found them.
+        from radarhound.config import load as load_config
+
+        cfg = load_config(self.repo)
+        key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
+        engine = _hunt_verify_engine(_hunt_one(), json.dumps(
+            {"key": 0, "rh": 0, "match": "same"}))
+        store = self.repo / ".radarhound" / "findings.jsonl"
+        line = b'{"fp": "meanwhile", "status": "declined"}\n'
+        real = eval_mod.build_eval_matcher_task
+
+        def meanwhile(*args):
+            with open(store, "ab") as handle:
+                handle.write(line)
+            lessons_mod.add_lesson(
+                self.repo, "check", [], "Added meanwhile.", source="manual")
+            return real(*args)
+
+        with mock.patch.object(
+                eval_mod, "build_eval_matcher_task", meanwhile), \
+                redirect_stdout(io.StringIO()):
+            eval_mod.run_eval(
+                self.repo, str(key_path), cfg, mrs="316",
+                no_memory=True, repeat=1, engines={"fake": engine})
+        self.assertTrue(store.read_bytes().endswith(line))
+        self.assertEqual(
+            [item["text"] for item in lessons_mod.load_lessons(self.repo)],
+            ["Added meanwhile."])
 
     def test_repeat_2_writes_two_lines_and_prints_mean_spread(self):
         from radarhound.config import load as load_config

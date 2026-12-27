@@ -129,7 +129,7 @@ def import_file(root, path, cfg=None, repo=None, since=None, before=None,
         for item in feedback_mod.load_feedback(root, memory_dir)
         if item.get("source")
     }
-    added = 0
+    new = []
     unconfirmed = 0
     skipped = 0
     for entry in _read_export(path):
@@ -181,9 +181,8 @@ def import_file(root, path, cfg=None, repo=None, since=None, before=None,
                     "lessons": [],
                     "distilled": False,
                 }
-                feedback_mod.append_feedback(root, miss_item, memory_dir)
+                new.append(miss_item)
                 existing_sources.add(source)
-                added += 1
                 continue
             if kind == "unconfirmed":
                 unconfirmed += 1
@@ -201,9 +200,18 @@ def import_file(root, path, cfg=None, repo=None, since=None, before=None,
                 "lessons": [],
                 "distilled": False,
             }
-            feedback_mod.append_feedback(root, item, memory_dir)
+            new.append(item)
             existing_sources.add(source)
-            added += 1
+    added = 0
+    # Read again and append under one lock, so that two imports at once add
+    # an item once (#452).
+    with feedback_mod.store_lock(root, memory_dir):
+        there = {item.get("source")
+                 for item in feedback_mod.load_feedback(root, memory_dir)}
+        for item in new:
+            if item["source"] not in there:
+                feedback_mod.append_feedback(root, item, memory_dir)
+                added += 1
     from . import feedback as feedback_mod2
 
     distill_summary = feedback_mod2.maybe_distill(root, cfg, memory_dir)

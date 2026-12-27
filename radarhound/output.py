@@ -11,6 +11,7 @@ grouped Critical/Major/Minor, then "Still open",
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -311,6 +312,46 @@ def _note_path(path):
     return text.replace("_", "\\_").replace("*", "\\*")
 
 
+def _unread_name(path):
+    """A path the verifier says it could not read, as a note names it. The
+    token mask hides a long path of a file that is not there (#482): the
+    note then keeps the leading folders that are in the checkout and says
+    the file is not."""
+    from .project import find_root
+
+    name = _note_path(path)
+    file = re.sub(r"(:\d+(-\d+)?)+$", "", str(path).strip())
+    parts = file.split("/")
+    # Only a plain relative path is looked up: a network path would open a
+    # connection.
+    if (r"\*\*\*" not in name or "\\" in file or ":" in file
+            or any(part in ("", ".", "..") for part in parts)):
+        return name
+    try:
+        root = str(find_root())
+    except Exception:
+        root = "."
+    step, here = root, 0
+    for part in parts:
+        step = os.path.join(step, part)
+        # A link can point to another machine: none is followed.
+        if os.path.islink(step):
+            return name
+        if not os.path.isdir(step):
+            break
+        here += 1
+    if here >= len(parts) - 1 and os.path.exists(step):
+        return name
+    # Nothing more of the path is printed than the folders on disk: any
+    # other part could be a secret. A mask that stops before a later "/"
+    # (at a "." in a folder name) already names what follows it.
+    tail = name.rsplit(r"\*\*\*", 1)[1]
+    if here and "/" not in tail:
+        name = "/".join([_note_path(part) for part in parts[:here]]
+                        + [r"\*\*\*" + tail])
+    return name + " (not in this checkout)"
+
+
 def _unread_paths(finding, most=3):
     """What the verifier says it could not read, masked for a posted
     comment (#251): up to ``most`` paths and "N more", or "" when it named
@@ -318,7 +359,7 @@ def _unread_paths(finding, most=3):
     paths = finding.get("unread") if isinstance(finding, dict) else None
     if not isinstance(paths, list):
         return ""
-    names = [_note_path(path) for path in paths if str(path or "").strip()]
+    names = [_unread_name(path) for path in paths if str(path or "").strip()]
     if not names:
         return ""
     text = ", ".join(names[:most])
@@ -1270,9 +1311,12 @@ def _question_outcome(question, rank, payload):
                 word(finding), where, finding.get("title", "")))
     stated = [entry.get("finding") for entry in payload.get("refuted") or []
               if isinstance(entry, dict) and entry.get("decided")]
+    dropped = [entry.get("finding") for entry in payload.get("refuted") or []
+               if isinstance(entry, dict) and entry.get("deleted_file")]
     for finding in mine("refuted"):
         parts.append("%s: %s" % (
             "settled by a statement you gave" if finding in stated
+            else "dropped with its deleted file" if finding in dropped
             else "refuted", finding.get("title", "")))
     if parts:
         return "; ".join(parts)
@@ -2298,10 +2342,17 @@ def render_markdown(payload, chunks, scope):
         lines += ["## Settled by a statement you gave", "",
                   "Left out because of the statement, not because of the "
                   "code: check that it is right.", ""] + _stated + [""]
+    _gone = [pair for pair in _refuted_pairs(payload)
+             if pair[0].get("deleted_file")]
+    if _gone:
+        lines += ["## Dropped with a deleted file", ""] + [
+            "- %s (%s): %s" % (finding.get("title", ""), _where(finding),
+                               entry.get("reason", ""))
+            for entry, finding in _gone] + [""]
     lines.append("## Refuted by the verifier")
     lines.append("")
     _refuted = [pair for pair in _refuted_pairs(payload)
-                if not pair[0].get("decided")]
+                if not (pair[0].get("decided") or pair[0].get("deleted_file"))]
     if _refuted:
         for entry, finding in _refuted:
             reason = entry.get("reason", "")

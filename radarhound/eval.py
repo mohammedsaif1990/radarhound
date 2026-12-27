@@ -458,7 +458,6 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     from . import config as config_mod
     from . import enginechoice
     from . import gitutil
-    from . import lessons as lessons_mod
     from . import output as output_mod
     from . import review as review_mod
     from .engines import failure_reason
@@ -514,18 +513,6 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         memory_lessons = active
         lessons_active = len(active)
         use_memory = True
-
-    # Snapshot the files eval must not touch.
-    state_file = root / ".radarhound" / "state.json"
-    findings_file = root / ".radarhound" / "findings.jsonl"
-    lessons_file = lessons_mod._lessons_file(root, memory_dir)
-    md_file = lessons_mod.lessons_md_path(root, memory_dir)
-    before = {}
-    for path in (state_file, findings_file, lessons_file, md_file):
-        try:
-            before[str(path)] = Path(path).read_bytes()
-        except OSError:
-            before[str(path)] = None
 
     decline_re = _decline_re()
     key_denominator = {}
@@ -909,22 +896,6 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         eval_jsonl.parent.mkdir(parents=True, exist_ok=True)
         with open(eval_jsonl, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(line) + "\n")
-
-    # Restore anything the pipeline should not have touched (paranoia:
-    # run_eval_review writes none of these, but a regression would).
-    for path_str, content in before.items():
-        path = Path(path_str)
-        try:
-            if content is None:
-                if path.exists():
-                    path.unlink()
-            else:
-                if (not path.exists()
-                        or path.read_bytes() != content):
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(content)
-        except OSError:
-            pass
 
     # Extras sample: up to 10 across the whole run, stable with seed.
     sampled = list(all_extras)
