@@ -112,7 +112,9 @@ EVIDENCE_RULES = (
     # #339
     "- \"This does not compile\", or a tool refuses it: that takes a build "
     "log, a CI result, or the rule of the version the repository uses. A "
-    "warning is not a failure. With none of these the finding is UNSURE.\n"
+    "warning is not a failure. With none of these the finding is UNSURE, "
+    "and \"why\" begins \"Settle it by compiling\" and names what to "
+    "build.\n"
     # #422
     "- \"The test does not mock X\", so X really runs: follow what its "
     "mocks return through the code up to that call. When a returned value "
