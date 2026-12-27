@@ -277,7 +277,9 @@ comment on every key. The ones you will touch first:
 ## Engines
 
 An engine is a command template in config (`[engines.<name>]`), so a new CLI
-can be added without code. Shipped templates:
+can be added without code. `cmd_tools`, `cmd_notools`, `env`, `tools` and
+`stdin` count only in a config file that is not committed, so a change cannot make your computer run
+its own program. Shipped templates:
 
 | Engine | State |
 |---|---|
