@@ -14,6 +14,7 @@ from unittest import mock
 from radarhound import canary as canary_mod
 from radarhound import parsecheck
 from radarhound import review as review_mod
+from radarhound import tempsweep
 from radarhound.engines.fake import FakeEngine
 from radarhound.scope import ChangedFile, Scope
 
@@ -35,7 +36,10 @@ def _write(repo, files):
     for name, text in files.items():
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text, encoding="utf-8")
         _git(repo, "add", name)
 
 
@@ -238,10 +242,49 @@ class ParseCheckTest(unittest.TestCase):
             notes, ["a.py: syntax not checked (over 4 characters)"])
 
     def test_a_file_that_is_not_utf8_is_named_and_not_judged(self):
-        findings, notes = self._check({}, {"a.py": "caf\ufffd = 1\n"})
+        findings, notes = self._check({}, {"a.py": b"caf\xe9 = 1\n"})
         self.assertEqual(findings, [])
         self.assertEqual(
             notes, ["a.py: syntax not checked (the file is not UTF-8)"])
+
+    def test_the_mark_of_a_wrong_byte_as_text_is_judged(self):
+        findings, notes = self._check(
+            {"a.py": "x = 'bad \ufffd'\n"},
+            {"a.py": "x = 'bad \ufffd'\ny = 'open\n"})
+        self.assertEqual([(f["file"], f["line_start"]) for f in findings],
+                         [("a.py", 2)])
+        self.assertEqual(notes, [])
+
+    def test_the_python_of_a_development_environment_is_not_the_need(self):
+        findings, _notes = self._check({"pyproject.toml": (
+            '[project]\nrequires-python = ">=3.9"\n\n'
+            '[tool.pixi.dependencies]\npython = ">=3.99"\n\n'
+            '[tool.poetry.group.dev.dependencies]\npython = "^3.99"\n')},
+            {"a.py": "def f(:\n"})
+        self.assertEqual([f["file"] for f in findings], ["a.py"])
+
+    def test_a_folder_left_behind_is_swept(self):
+        base = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
+        self.addCleanup(shutil.rmtree, str(base), True)
+        (base / "rh-parse-left").mkdir()
+        self.assertEqual(tempsweep.sweep_stale(str(base), max_age_s=-60), 1)
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_the_text_before_a_rename_is_read_as_what_it_was(self):
+        repo = self._repo({"app.mjs": "export const a = 1;\n"},
+                          {"b.py": "y = 2\n"})
+        _git(repo, "mv", "app.mjs", "app.cjs")
+        _write(repo, {"app.cjs": "const a = (;\n"})
+        _git(repo, "commit", "-m", "rename")
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
+            files=[ChangedFile(path="app.cjs", added=1, deleted=1,
+                               status="R", old_path="app.mjs")])
+        findings, _notes = parsecheck.parse_findings(repo, scope)
+        self.assertEqual([f["file"] for f in findings], ["app.cjs"])
+        self.assertIn("The version before this change parses.",
+                      findings[0]["body"])
 
     def test_without_a_stated_python_newer_syntax_is_only_named(self):
         findings, notes = self._check({}, {"a.py": "x = = 1\n"})

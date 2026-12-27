@@ -45,9 +45,13 @@ _PYTHON2 = ("Missing parentheses in call to",
             "exception types must be parenthesized")
 #: Where a project says which Python it needs.
 _PYTHON_STATED = ("pyproject.toml", "setup.cfg", "setup.py")
+_MINIMUM = r"\s*=\s*[\"']?[^\"'\n]*?(?:>=|~=|==|\^|~|>)\s*3\.(\d+)"
 _NEEDS_PYTHON = re.compile(
-    r"(?m)^\s*(?:requires-python|python_requires|python)\s*=\s*"
-    r"[\"']?[^\"'\n]*?(?:>=|~=|==|\^|~|>)\s*3\.(\d+)")
+    r"(?m)^\s*(?:requires-python|python_requires)" + _MINIMUM)
+#: Poetry states it in the table of the project's own dependencies: the same
+#: line in another table is of a development environment.
+_POETRY_PYTHON = re.compile(
+    r"(?m)^\[tool\.poetry\.dependencies\].*\n(?:(?!\[).*\n)*?python" + _MINIMUM)
 _NEEDS_NODE = re.compile(
     r"\"engines\"\s*:\s*\{[^}]*?\"node\"\s*:\s*\""
     r"\s*(?:>=|\^|~|>|=)?\s*v?(\d+)")
@@ -158,6 +162,18 @@ def _is_link(root, sha, path):
     return entry.startswith("120000 ")
 
 
+def _not_utf8(root, sha, path):
+    """True when the blob of ``path`` is not UTF-8. ``_show_text`` reads a
+    wrong byte as U+FFFD, which a file may also hold as text."""
+    done = subprocess.run(["git", "show", "%s:%s" % (sha, path)],
+                          cwd=str(root), capture_output=True)
+    try:
+        done.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
 def _checker(path, node, version):
     """``(check, name of the checker)`` for ``path``, or None."""
     lower = path.lower()
@@ -185,8 +201,9 @@ def parse_findings(root, scope):
         notes.append("JavaScript files were not parsed: node is not installed")
     if any(path.endswith(_PYTHON) for path in paths):
         stated = [int(minor) for name in _PYTHON_STATED
-                  for minor in _NEEDS_PYTHON.findall(
-                      _show_text(root, scope.head_sha, name))]
+                  for text in [_show_text(root, scope.head_sha, name)]
+                  for pattern in (_NEEDS_PYTHON, _POETRY_PYTHON)
+                  for minor in pattern.findall(text)]
         if stated and max(stated) > sys.version_info[1]:
             skip += _PYTHON
             notes.append(
@@ -227,7 +244,7 @@ def parse_findings(root, scope):
             notes.append("%s: syntax not checked (%s)" % (item.path, exc))
             continue
         # Read as UTF-8: another encoding shows as this mark.
-        if "\ufffd" in text:
+        if "\ufffd" in text and _not_utf8(root, scope.head_sha, item.path):
             notes.append(
                 "%s: syntax not checked (the file is not UTF-8)" % item.path)
             continue
@@ -235,6 +252,8 @@ def parse_findings(root, scope):
         # What stood at the start of this review's range, or at its base. The
         # blob of a link is only its target, not an earlier text of the file.
         old_path = item.old_path or item.path
+        # A renamed file is read as what it was, not as what it is now.
+        earlier = (_checker(old_path, node, version) or checker)[0]
         before = []
         for sha in (scope.range_from, scope.base_sha):
             old = _show_text(root, sha, old_path)
@@ -243,7 +262,7 @@ def parse_findings(root, scope):
         parsed, unknown = False, None
         for old in before:
             try:
-                parsed = parsed or check(old) is None
+                parsed = parsed or earlier(old) is None
             except _Unchecked as exc:
                 unknown = exc
         if before and not parsed:
