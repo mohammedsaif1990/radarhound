@@ -177,9 +177,12 @@ class ReadMovedFilesTest(_RepoTest):
         self.assertIn("the file has 3 lines", str(bad.get("bad_cites")))
 
     def test_read_path_never_leaves_the_snapshot(self):
-        for path in ("../CLAUDE.md", "src.py", "CLAUDE.md"):
+        for path in ("src.py", "CLAUDE.md"):
             self.assertEqual(snapshot_mod.read_path(self.snap, path),
                              self.snap / path)
+        read = snapshot_mod.read_path(self.snap, "../CLAUDE.md")
+        self.assertNotEqual(read, self.snap / "../CLAUDE.md")
+        self.assertFalse(read.is_file())
 
     def test_a_guard_in_a_moved_file_keeps_its_text(self):
         _write(self.repo / ".claude" / "run.py",

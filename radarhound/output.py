@@ -269,6 +269,21 @@ def _prose_cite_in_text(path, number, text):
     return False
 
 
+#: One entry of ``cites_relocated``: path, position in the diff, line, remark.
+_MOVED_CITE = re.compile(r"(.+):(\d+) -> (\d+)( \(.*\))?$")
+
+
+def _moved_cite(item):
+    """``item`` of ``cites_relocated`` for a reader: the line of the file
+    first, so that the position in the diff is not taken for a line (#498)."""
+    match = _MOVED_CITE.match(str(item))
+    if not match:
+        return str(item)
+    path, position, line, remark = match.groups()
+    return "%s:%s (was diff position %s)%s" % (path, line, position,
+                                               remark or "")
+
+
 def relocated_cites_line(finding):
     """The note for cites mapped from diff positions to file lines
     (#114) and for a finding moved to its verifier's cause (#248), or
@@ -279,7 +294,7 @@ def relocated_cites_line(finding):
     notes = []
     if isinstance(moved, list) and moved:
         notes.append("Cited lines mapped from the diff to the file: %s."
-                     % ", ".join(str(item) for item in moved))
+                     % ", ".join(_moved_cite(item) for item in moved))
     anchored = finding.get("anchored_at_cause")
     if anchored:
         # #248: the finding's own line was past the end of its file.
@@ -1323,7 +1338,12 @@ def _question_outcome(question, rank, payload):
     why = question.get("no_defect_why")
     if why:
         warning = bad_cites_line(dict(question, body=why))
-        return "no defect: %s%s" % (why, " [%s]" % warning if warning else "")
+        if warning:
+            # The reason rests on a line the file does not have, so the
+            # question is not answered (#495).
+            return ("not settled: \"no defect\" rests on a line the file "
+                    "does not have: %s [%s]" % (why, warning))
+        return "no defect: %s" % why
     if question.get("probe_findings"):
         return ("found, but not listed on its own (merged into another "
                 "finding, pre-existing or filtered out)")
@@ -1385,6 +1405,9 @@ def render_markdown(payload, chunks, scope):
     lines.append("")
     if payload.get("rh_version"):
         lines.append("Version: %s" % payload["rh_version"])
+    if payload.get("kept_versions"):
+        lines.append("Answers kept from the resumed review came from "
+                     "version %s." % ", ".join(payload["kept_versions"]))
     lines.append("Range: %s (%s)" % (
         payload["range"],
         "incremental" if payload["incremental"] else "merge-base",

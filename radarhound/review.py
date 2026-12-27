@@ -2142,6 +2142,23 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
                 _refuse_if_behind_other_remote(
                     root, upstream, up_remote, up_branch, remotes, head)
             return upstream
+        # A head the local base already holds is the stale checkout
+        # itself: there, moving the base is still the advice (#227).
+        if (follow_upstream and ahead == 0
+                and _is_ancestor(root, head or "HEAD", upstream)
+                and not _is_ancestor(root, head or "HEAD", base)):
+            # Moving the base would not help: the head is in the
+            # upstream already, so say that (#354).
+            print(
+                "radarhound: local %s is %d commits behind %s, and %s is "
+                "already in %s (merged?), so %s cannot be its base; pass "
+                "--base <commit before the work>, or pass --no-fetch to "
+                "review against the local copy"
+                % (base, behind, upstream, head or "HEAD", upstream,
+                   upstream),
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
         print(
             "radarhound: local %s is %d commits behind %s; %s, pass "
             "--base %s, or pass --no-fetch to review against the local "
