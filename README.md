@@ -286,7 +286,8 @@ its own program. Shipped templates:
 | `claude`, `claude-opus` | Default. Read-only tools |
 | `opencode`, `muse` | Experimental. Read-only tools |
 | `agy`, `codex` | Experimental. Tools off |
-| `gemini`, `qwen`, `kilo` | Templates only, never run |
+| `gemini` | Experimental. Read-only tools by a policy file; needs a Gemini CLI with `--policy` (tried with 0.55.1) |
+| `qwen`, `kilo` | Templates only, never run |
 
 Only the `claude` engines can use `read_dirs`.
 

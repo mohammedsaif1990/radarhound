@@ -146,6 +146,22 @@ def _claude_base(tools_value):
     ]
 
 
+def _gemini_argv(policy):
+    # --policy: Gemini CLI allows only what the file allows. --skip-trust: a
+    # headless run stops in a folder that was not trusted, and every snapshot
+    # is a new folder. The task goes on stdin.
+    return [
+        "gemini",
+        "--skip-trust",
+        "--policy",
+        "{resource:%s}" % policy,
+        "--extensions",
+        "none",
+        "--model",
+        "{model}",
+    ]
+
+
 def _agy_argv():
     return [
         "agy",
@@ -276,15 +292,15 @@ SHIPPED_ENGINES = {
         "start_gap_seconds": 0,
     },
     "gemini": {
-        "cmd_tools": ["gemini", "-p", "{prompt}"],
-        "cmd_notools": ["gemini", "-p", "{prompt}"],
+        "cmd_tools": _gemini_argv("gemini-readonly.toml"),
+        "cmd_notools": _gemini_argv("gemini-notools.toml"),
         "model": "",
         "effort": "",
-        "tools": "none",
+        "tools": "readonly",
         "env": {},
-        "stdin": None,
-        "stdin_ok": False,
-        "untested": True,
+        "stdin": "{prompt}",
+        "stdin_ok": True,
+        "untested": False,
         "experimental": True,
         "start_gap_seconds": 0,
     },
@@ -584,9 +600,18 @@ class TemplateEngine:
 
         resources = Path(__file__).resolve().parent.parent / "resources"
 
+        def resource(match):
+            path = resources / match.group(1)
+            if not path.is_file():
+                # An engine that runs without its permission file may
+                # write files and run commands: stop the call instead.
+                raise EngineError(
+                    "radarhound: engine '%s' needs the packaged file %s, "
+                    "which is missing" % (self.name, match.group(1)))
+            return str(path)
+
         def render(text):
-            out = _RESOURCE_RE.sub(
-                lambda m: str(resources / m.group(1)), text)
+            out = _RESOURCE_RE.sub(resource, text)
             out = out.replace("{model}", model)
             out = out.replace("{effort}", effort)
             out = out.replace("{workdir}", str(workdir))

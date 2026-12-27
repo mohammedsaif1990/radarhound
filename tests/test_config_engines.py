@@ -59,7 +59,7 @@ class ConfigEnginesTest(unittest.TestCase):
         self.assertEqual(cfg.engines["muse"]["effort"], "")
         self.assertEqual(cfg.engines["opencode"]["tools"], "readonly")
         self.assertEqual(cfg.engines["codex"]["model"], "")
-        self.assertTrue(cfg.engines["gemini"]["untested"])
+        self.assertTrue(cfg.engines["qwen"]["untested"])
         self.assertIn("OPENCODE_CONFIG", cfg.engines["opencode"]["env"])
 
     def test_default_toml_parses_and_has_engines(self):
