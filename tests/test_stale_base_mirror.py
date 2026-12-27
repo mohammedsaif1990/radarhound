@@ -75,6 +75,14 @@ class StaleBaseMirrorTest(unittest.TestCase):
         err = self._refused(base="main", head="feat")
         self.assertIn("`git merge --ff-only origin/main`", err)
 
+    def test_head_already_in_the_upstream_says_so(self):
+        self._stale_main_and_feat()
+        _git(self.repo, "push", "origin", "feat:main")
+        err = self._refused(head="feat")
+        self.assertIn("feat is already in origin/main (merged?)", err)
+        self.assertIn("--base <commit before the work>", err)
+        self.assertNotIn("git branch -f", err)
+
     def test_base_with_own_commits_is_refused(self):
         self._stale_main_and_feat(own_commit=True)
         err = self._refused(head="feat")
