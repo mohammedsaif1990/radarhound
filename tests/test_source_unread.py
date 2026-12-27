@@ -87,10 +87,20 @@ class SourceUnreadTest(unittest.TestCase):
         real = os.path.islink
         with mock.patch.object(
                 os.path, "islink",
-                lambda path: str(path).endswith("Http") or real(path)):
+                lambda path: str(path).endswith("Http") or real(path)), \
+                mock.patch.object(os.path, "isdir",
+                                  wraps=os.path.isdir) as isdir:
             line = self._line(
                 "app/Http/Missing/LongNameMissingController.php")
         self.assertIn(r"(\*\*\*.php)", line)
+        self.assertEqual([str(call.args[0]) for call in isdir.call_args_list
+                          if str(call.args[0]).endswith("Http")], [])
+
+    def test_a_file_in_the_middle_of_a_path_keeps_the_words(self):
+        line = self._line(
+            "app/Http/Foo.php/LongNameOfTheMissingController.php",
+            file="app/Http/Foo.php")
+        self.assertIn(r"(app/Http/\*\*\*.php (not in this checkout))", line)
 
     def test_a_folder_name_with_a_dot_is_not_printed_twice(self):
         folder = "app/AaaaBbbbCcccDdddEeeeFfffGgggHhhh1234.d/sub"
