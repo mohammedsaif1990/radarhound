@@ -6,18 +6,25 @@ change behaviour.
 
 ## [Unreleased]
 
+### Security
+
+- A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, a line that a model cited, or a rules file named in the config could make Windows connect to that host.
+
 ### Fixed
 
+- The title and description of a pull request stand as a quote in every engine task, line by line, so a heading or an instruction in them no longer reads as a part of the task. The commit messages that the change classifier gets are quoted too.
 - A question answered "no defect" on a line past the end of its file is now listed as not settled instead of "no defect" (#495).
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
 - A `--base` that is a remote-tracking ref of the repository the clone was made from, which a clone does not copy, now says so, with the commit id to pass and the `git fetch` that brings it in (#484).
 - A compile error that the verifier cannot settle without a build is left unsure with a reason that says to settle it by compiling, and what to build (#485).
 - A finding whose trigger passes an argument that the command does not take is now checked for it: the verifier reads where the command declares its arguments, and a case that only a direct call of a function can reach is rated as rare when no caller does that (#487).
+- A claim about what runs at import, or before a check, is no longer answered without the imports: the two probe prompts and the verifier's rules ask to read the top-level statements of the imported modules of the repository, and the verifier leaves the finding unsure when it did not (#490).
 
 ## [0.1.22] - 2026-12-26
 
 ### Security
 
+- The `gemini` engine now runs with a policy file that allows reading only, and no tool at all in the calls that need none. With the earlier command (`gemini -p`), in a folder that Gemini CLI trusted, a headless run could give itself more tools and run shell commands. The engine now also reads the files of the snapshot, takes long tasks on stdin and runs in a folder that was not trusted yet. An engine call whose packaged file is missing fails instead of running without it (#16).
 - The agent config of the reviewed commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and the like) is moved out of the way before an engine runs in the snapshot, so a change cannot configure its own reviewer. The classifier call of `router = "b"` runs in an empty folder and no longer in your checkout. The engines can still read these files as text, the report says how many were moved, and `keep_agent_files = true` leaves them in place (#92).
 
 ### Added

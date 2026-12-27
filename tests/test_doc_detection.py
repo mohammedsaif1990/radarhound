@@ -667,5 +667,12 @@ class StatsHookTest(unittest.TestCase):
         self.assertEqual(summary["doc_missed"], 1)
 
 
+class NoneInputTest(unittest.TestCase):
+    def test_no_text_scores_nothing(self):
+        from radarhound import doctype
+        self.assertEqual(doctype.signals("notes.md", None), (0, []))
+        self.assertEqual(doctype._excerpt_of(None), "")
+
+
 if __name__ == "__main__":
     unittest.main()
