@@ -162,6 +162,58 @@ class CanaryReviewRefusalTest(unittest.TestCase):
         self.assertLessEqual(len(stored["fake"]["help_excerpt"]), 4096)
 
 
+class _FlushedOut(io.StringIO):
+    """Keeps what a reader of a pipe would have: the text at the last flush."""
+
+    flushed = ""
+
+    def flush(self):
+        self.flushed = self.getvalue()
+
+
+class CanaryProgressTest(unittest.TestCase):
+    """A long check says what it is doing while it runs (#500)."""
+
+    def _canary(self, engines):
+        root = Path(tempfile.mkdtemp(prefix="rh-test-canary-"))
+        self.addCleanup(shutil.rmtree, str(root), True)
+        with redirect_stdout(self.out):
+            canary_mod.run_canary(root, list(engines), engines=engines)
+
+    def setUp(self):
+        self.out = _FlushedOut()
+        self.seen = {}
+
+    def _engine(self, name):
+        def respond(task, workdir, tools, model, effort):
+            self.seen.setdefault(name, self.out.flushed)
+            return "see pkg/target.py:7"
+
+        return FakeEngine(responses=respond)
+
+    def test_each_engine_is_named_before_its_first_call(self):
+        self._canary({"one": self._engine("one"), "two": self._engine("two")})
+        self.assertIn("one: checking (up to 300 s a call)...", self.seen["one"])
+        self.assertNotIn("two:", self.seen["one"])
+        self.assertIn("two: checking (up to 300 s a call)...", self.seen["two"])
+
+    def test_every_line_is_flushed(self):
+        self._canary({"one": self._engine("one"), "two": self._engine("two")})
+        self.assertIn("one: find=pass", self.seen["two"])
+        self.assertIn("canary: all 2 engines passed", self.out.flushed)
+        self.assertEqual(self.out.flushed, self.out.getvalue())
+
+    def test_failure_lines_are_flushed(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            return EngineResult("", rc=1, stderr_tail="no subscription")
+
+        engine = FakeEngine()
+        engine.run = run
+        self._canary({"one": engine})
+        self.assertIn("one: FAIL (exit 1: no subscription)", self.out.flushed)
+        self.assertIn("canary: 1 of 1 engines failed (one)", self.out.flushed)
+
+
 class CanaryCallErrorTest(unittest.TestCase):
     """A call that ends with an error proves nothing (#427)."""
 

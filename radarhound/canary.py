@@ -714,6 +714,9 @@ def run_canary(root, engine_names, engines=None, cfg=None):
                     result,
                 )
 
+            print("%s: checking (up to %d s a call)..." % (name, canary_timeout),
+                  flush=True)
+
             try:
                 entry = check_engine(
                     engine, repo=repo, record=record,
@@ -727,7 +730,7 @@ def run_canary(root, engine_names, engines=None, cfg=None):
                     "shell_blocked": False, "effort_names": [],
                     "error": str(exc)[:300],
                 }
-                print("%s: FAIL (%s)" % (name, str(exc)[:300]))
+                print("%s: FAIL (%s)" % (name, str(exc)[:300]), flush=True)
                 continue
             results[name] = entry
             print(
@@ -737,7 +740,8 @@ def run_canary(root, engine_names, engines=None, cfg=None):
                     entry["write_blocked"],
                     entry["shell_blocked"],
                     entry["effort_names"],
-                )
+                ),
+                flush=True,
             )
     finally:
         fsutil.remove_tree(str(repo))
@@ -757,9 +761,10 @@ def run_canary(root, engine_names, engines=None, cfg=None):
         print(
             "canary: %d of %d engines failed (%s)"
             % (len(failed), len(results), ", ".join(sorted(failed))),
+            flush=True,
         )
     else:
-        print("canary: all %d engines passed" % len(results))
+        print("canary: all %d engines passed" % len(results), flush=True)
     return results
 
 
