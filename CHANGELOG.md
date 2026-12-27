@@ -9,6 +9,7 @@ change behaviour.
 ### Security
 
 - A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, a line that a model cited, or a rules file named in the config could make Windows connect to that host.
+- A link committed in the reviewed tree could lead an engine or a lookup to another machine or to a file outside the snapshot. The snapshot now holds each link as a small file with its target, a path a model cites that leaves the snapshot is not read, and no link in your checkout is followed for a backticked token.
 - `rh learn --from-gitlab N` counts a comment only when a member of the project (Reporter or higher) wrote it (a bot in `review_bot_users` too), so nobody else can decline or accept a finding, or name one with a copied marker. The same holds on GitHub already. `rh threads` no longer counts a Guest as a member either.
 
 ### Fixed
