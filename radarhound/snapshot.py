@@ -132,11 +132,37 @@ def is_network_path(path):
     return str(path).replace("\\", "/").startswith("//")
 
 
+def leaves_tree(root, path):
+    """Whether ``path``, taken from ``root``, names a place outside it. Only
+    the text is read: nothing is looked up."""
+    top = os.path.normcase(os.path.abspath(str(root)))
+    full = os.path.normcase(os.path.abspath(os.path.join(top, str(path))))
+    return full != top and not full.startswith(os.path.join(top, ""))
+
+
+def plain_path(root, path):
+    """Whether ``path`` is a relative path below ``root`` with no ``..`` and
+    no link on the way. Only such a path is looked up in a checkout: a link
+    there can point to another machine."""
+    text = str(path).replace("\\", "/")
+    parts = text.split("/")
+    if (text.startswith("/") or ".." in parts or os.path.isabs(text)
+            or os.path.splitdrive(text)[0]):
+        return False
+    step = str(root)
+    for part in parts:
+        step = os.path.join(step, part)
+        if os.path.islink(step):
+            return False
+    return True
+
+
 def read_path(snap, file_path):
     """Where to read ``file_path`` of a snapshot: its own place, or the
-    copy that :func:`strip_agent_files` left. A network path is no path of
-    the snapshot: it gets a place there that is never a file."""
-    if is_network_path(file_path):
+    copy that :func:`strip_agent_files` left. A network path and a path that
+    leaves the snapshot are no paths of it: they get a place there that is
+    never a file."""
+    if is_network_path(file_path) or leaves_tree(snap, file_path):
         # No tree has a ".git" entry. The text is not reused: without its
         # slashes it can still be a drive or ".." path.
         return Path(snap) / ".git" / "network-path"
@@ -189,6 +215,11 @@ class Snapshot:
                             ["worktree", "add", "--detach",
                              str(self._worktree), commit],
                             cwd=self.repo,
+                            # A link of the commit is checked out as a
+                            # small file that holds its target, so no
+                            # engine and no lookup can follow it out of
+                            # the snapshot.
+                            config=("core.symlinks=false",),
                         )
                     break
                 except gitutil.GitError as exc:

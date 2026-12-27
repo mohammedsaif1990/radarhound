@@ -9,6 +9,7 @@ change behaviour.
 ### Security
 
 - A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, a line that a model cited, or a rules file named in the config could make Windows connect to that host.
+- A link committed in the reviewed tree could lead an engine or a lookup to another machine or to a file outside the snapshot. The snapshot now holds each link as a small file with its target, a path a model cites that leaves the snapshot is not read, and no link in your checkout is followed for a backticked token.
 ### Fixed
 
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
