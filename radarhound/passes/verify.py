@@ -77,6 +77,11 @@ VERDICT_INSTRUCTION = (
     "for a trigger that is accepted and add it as "
     '"trigger":"one sentence" (only in this case); with none, the '
     "finding is REFUTED (cite the line that refuses it)."
+    " An argument or a flag that the command does not declare is refused "
+    "too: read where it declares its arguments. When no command can pass "
+    "the input but a direct call of the function can, that call is the "
+    "accepted trigger; when no caller in the repository passes such input, "
+    "give \"likelihood\":\"rare\"."
     " A test that the change itself declares a pin of unchanged behaviour (a comment in the test such as 'green on base', 'same as today', 'pin', or the MR description saying so) is meant to pass on the old code: a finding that only says it passes on base, or cannot catch the change, is REFUTED (cite the comment)."
     " REFUTED lines need none of these."
 )

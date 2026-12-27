@@ -105,6 +105,17 @@ class VerifyTaskTest(unittest.TestCase):
         self.assertIn("with none, the finding is REFUTED (cite the line that "
                       "refuses it)", task)
 
+    def test_the_task_asks_whether_the_command_takes_the_argument(self):
+        # #487: a Major was confirmed with an argument that the command
+        # does not take.
+        task = verify_mod.build_task([_finding()])
+        self.assertIn("An argument or a flag that the command does not "
+                      "declare is refused too: read where it declares its "
+                      "arguments.", task)
+        self.assertIn("that call is the accepted trigger; when no caller in "
+                      "the repository passes such input, give "
+                      "\"likelihood\":\"rare\".", task)
+
 
 class VerifyRunTest(unittest.TestCase):
     def setUp(self):
