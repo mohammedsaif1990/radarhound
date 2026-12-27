@@ -81,8 +81,12 @@ def _long_run(found):
     not tell a path from a secret."""
     run = found.group(0)
     extensions = _EXTENSIONS.match(found.string, found.end())
-    if extensions and os.path.isfile(run + extensions.group(0)):
-        return run
+    if extensions:
+        from ..snapshot import plain_path
+
+        name = run + extensions.group(0)
+        if plain_path(".", name) and os.path.isfile(name):
+            return run
     return "***"
 
 

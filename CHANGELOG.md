@@ -9,16 +9,22 @@ change behaviour.
 ### Security
 
 - A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, a line that a model cited, or a rules file named in the config could make Windows connect to that host.
+- A link committed in the reviewed tree could lead an engine or a lookup to another machine or to a file outside the snapshot. The snapshot now holds each link as a small file with its target, a path a model cites that leaves the snapshot is not read, and no link in your checkout is followed for a backticked token.
 - `rh learn --from-gitlab N` counts a comment only when a member of the project (Reporter or higher) wrote it (a bot in `review_bot_users` too), so nobody else can decline or accept a finding, or name one with a copied marker. The same holds on GitHub already. `rh threads` no longer counts a Guest as a member either.
 
 ### Fixed
 
 - The title and description of a pull request stand as a quote in every engine task, line by line, so a heading or an instruction in them no longer reads as a part of the task. The commit messages that the change classifier gets are quoted too.
+- A question answered "no defect" on a line past the end of its file is now listed as not settled instead of "no defect" (#495).
+- A resumed review printed only the new version, also for the answers it kept from the older one. The report now names those versions too (#497).
 - The note that names what the verifier could not read printed a long path of a missing file as `***`. It now keeps the leading folders of a relative path that are in the checkout, masks the rest, and says the file is not in the checkout (#482).
 - A `--base` that is a remote-tracking ref of the repository the clone was made from, which a clone does not copy, now says so, with the commit id to pass and the `git fetch` that brings it in (#484).
+- A failed search for the other places of a cited line printed a cut `git grep` command and dropped the search for every finding. It now names the findings left out and the reason, and still runs the other searches (#491).
 - A compile error that the verifier cannot settle without a build is left unsure with a reason that says to settle it by compiling, and what to build (#485).
 - A finding whose trigger passes an argument that the command does not take is now checked for it: the verifier reads where the command declares its arguments, and a case that only a direct call of a function can reach is rated as rare when no caller does that (#487).
 - A claim about what runs at import, or before a check, is no longer answered without the imports: the two probe prompts and the verifier's rules ask to read the top-level statements of the imported modules of the repository, and the verifier leaves the finding unsure when it did not (#490).
+- The note on mapped citations showed a position in the diff in the form of a line of the file (`file:1055 -> 46`). It now gives the line of the file and says which number is the diff position (#498).
+- When the local base is behind origin and the reviewed head is already in origin's branch (for example merged meanwhile), the refusal says so instead of only asking to move the base (#354).
 - An engine whose error output ends in a stack trace was reported with a stack frame as the reason. The reason is now the line above the frames (#499).
 
 ## [0.1.22] - 2026-12-26

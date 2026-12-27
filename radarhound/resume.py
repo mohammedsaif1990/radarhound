@@ -689,6 +689,14 @@ def merge_payload(source, resumed, new_review_id, running_version,
     except Exception:
         pass
     merged["rh_version"] = running_version
+    # The kept answers came from the source's version, and from those
+    # it had kept itself (#497).
+    earlier = source.get("kept_versions")
+    earlier = list(earlier) if isinstance(earlier, list) else []
+    earlier.append(source.get("rh_version"))
+    merged["kept_versions"] = sorted(
+        {str(item) for item in earlier
+         if item and str(item) != str(running_version)})
     try:
         from .review import _review_status as _status_fn
         chunks = source.get("_chunks_objects")
