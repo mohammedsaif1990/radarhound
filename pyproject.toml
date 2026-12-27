@@ -37,4 +37,4 @@ radarhound = "radarhound.cli:main"
 include = ["radarhound*"]
 
 [tool.setuptools.package-data]
-"radarhound.resources" = ["*.json", "*.md", "*.txt"]
+"radarhound.resources" = ["*.json", "*.md", "*.toml", "*.txt"]

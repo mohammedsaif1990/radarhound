@@ -383,9 +383,11 @@ class CliConfigTest(unittest.TestCase):
         with _chdir(self.tmp):
             with mock.patch.object(
                     config_mod, "set_value", side_effect=error):
-                code, _out, err = _run_cli(
+                code, out, err = _run_cli(
                     ["config", "set", "report_mode", "scout"])
         self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("cannot write .radarhound/config.toml", err)
         return err
 
     def test_locked_file_says_so(self):

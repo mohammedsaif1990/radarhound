@@ -1,6 +1,7 @@
 """GitLab learning: parse, matcher, misses, idempotency (B2)."""
 
 import io
+import contextlib
 import json
 import os
 import re
@@ -55,15 +56,34 @@ def _bot_note(note_id, body, path="app/pay.py", line=42,
              user="reviewbot"):
     return {
         "id": note_id, "type": "DiffNote", "body": body,
-        "author": {"username": user}, "system": False,
+        "author": _user(user), "system": False,
         "position": {"new_path": path, "new_line": line},
     }
+
+
+USERS = ("reviewbot", "dev-alice", "bot", "teammate", "dev-bob",
+         "guest-gil", "outsider")
+#: Who belongs to the fake project, with GitLab's access levels.
+ACCESS = {"reviewbot": 30, "dev-alice": 30, "bot": 20, "teammate": 30, "dev-bob": 40,
+          "guest-gil": 10}
+
+
+def _user(name):
+    return {"username": name,
+            "id": USERS.index(name) + 1 if name in USERS else 900}
+
+
+def _members(path):
+    asked = [int(one) for one in re.findall(r"user_ids%5B%5D=(\d+)", path)]
+    return [{"id": USERS.index(name) + 1, "access_level": level}
+            for name, level in ACCESS.items()
+            if USERS.index(name) + 1 in asked]
 
 
 def _reply(note_id, body, user="dev-alice", system=False):
     return {
         "id": note_id, "type": None, "body": body,
-        "author": {"username": user}, "system": system,
+        "author": _user(user), "system": system,
     }
 
 
@@ -76,6 +96,8 @@ class FakeClient:
 
     def api(self, path):
         self.paths.append(path)
+        if "/members/all" in path:
+            return _members(path)
         if "merge_requests/10" in path and "discussions" not in path:
             return {"source_branch": "feat-x"}
         if "discussions" in path:
@@ -123,7 +145,7 @@ def _page2():
             {"id": 20, "type": "DiffNote",
              "body": "Radarhound note <!-- radarhound fp=%s -->"
                      % FP_MARKER,
-             "author": {"username": "bot"}, "system": False,
+             "author": _user("bot"), "system": False,
              "position": {"new_path": "app/x.py", "new_line": 1}},
             _reply(21, "Declined: not a bug in this flow."),
         ]},
@@ -348,7 +370,7 @@ class GitLabLearnTest(unittest.TestCase):
         self.assertIn("<!-- radarhound fp=%s -->" % FP_MARKER, posted)
         self.client = FakeClient([{"id": "d9", "notes": [
             {"id": 40, "type": None, "body": posted, "system": False,
-             "author": {"username": "bot"}},
+             "author": _user("bot")},
             _reply(41, "Declined: we ship this as it is.")]}])
         summary = gitlab_mod.learn_from_gitlab(
             self.repo, 10, load_config(self.repo), client=self.client)
@@ -356,6 +378,63 @@ class GitLabLearnTest(unittest.TestCase):
         store = findings_mod.load_store(
             self.repo / ".radarhound" / "findings.jsonl")
         self.assertEqual(store[FP_MARKER]["status"], "open")
+
+    def _learn_one_thread(self, notes):
+        from radarhound.config import load as load_config
+
+        self.client = FakeClient([{"id": "d9", "notes": notes}])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            summary = gitlab_mod.learn_from_gitlab(
+                self.repo, 10, load_config(self.repo), client=self.client)
+        store = findings_mod.load_store(
+            self.repo / ".radarhound" / "findings.jsonl")
+        return summary, store[FP_MARKER]["status"], out.getvalue()
+
+    def test_a_reply_from_outside_the_project_teaches_nothing(self):
+        marker = "x <!-- radarhound fp=%s -->" % FP_MARKER
+        for who in ("outsider", "guest-gil"):
+            with self.subTest(who=who):
+                summary, status, out = self._learn_one_thread([
+                    _reply(50, marker, user="bot"),
+                    _reply(51, "Declined: not a bug.", user=who),
+                    _reply(52, "Fixed.", user=who)])
+                self.assertEqual(
+                    (summary["declined"], summary["accepted"], status),
+                    (0, 0, "open"))
+                self.assertIn("2 comments left out", out)
+
+    def test_a_bot_name_outside_the_project_teaches_nothing(self):
+        """A name in ``review_bot_users`` does not stand for membership."""
+        marker = "x <!-- radarhound fp=%s -->" % FP_MARKER
+        with mock.patch.dict(ACCESS):
+            del ACCESS["reviewbot"]
+            summary, status, out = self._learn_one_thread([
+                _reply(59, marker, user="bot"),
+                _reply(60, "Declined: not a bug.", user="reviewbot")])
+        self.assertEqual((summary["declined"], status), (0, "open"))
+        self.assertIn("1 comment left out", out)
+
+    def test_a_marker_from_outside_the_project_names_no_finding(self):
+        marker = "x <!-- radarhound fp=%s -->" % FP_MARKER
+        summary, status, _out = self._learn_one_thread([
+            _reply(53, marker, user="outsider"),
+            _reply(54, "Declined: not a bug.", user="dev-alice")])
+        self.assertEqual((summary["declined"], status), (0, "open"))
+
+    def test_an_outsiders_marker_does_not_hide_the_real_one(self):
+        summary, status, _out = self._learn_one_thread([
+            _reply(55, "<!-- radarhound fp=%s -->" % ("0" * 16),
+                   user="outsider"),
+            _reply(56, "x <!-- radarhound fp=%s -->" % FP_MARKER, user="bot"),
+            _reply(57, "Declined: not a bug.", user="dev-bob")])
+        self.assertEqual((summary["declined"], status), (1, "declined"))
+
+    def test_members_are_asked_for_by_id_and_only_when_needed(self):
+        self._learn_one_thread([
+            _reply(58, "Nice work.", user="outsider")])
+        self.assertFalse(
+            [path for path in self.client.paths if "/members/" in path])
 
     def test_learn_splits_kinds_and_updates(self):
         from radarhound.config import load as load_config
