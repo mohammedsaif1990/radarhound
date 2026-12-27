@@ -6,6 +6,11 @@ change behaviour.
 
 ## [Unreleased]
 
+## [0.1.23] - 2026-12-27
+
+After upgrading, run `rh canary` again: an earlier run may have counted a step that
+timed out as a blocked write or shell.
+
 ### Security
 
 - A path that names another machine (two slashes or backslashes in front) is no longer looked up. A backticked token in a changed document, a line that a model cited, or a rules file named in the config could make Windows connect to that host.
@@ -1142,6 +1147,7 @@ change behaviour.
 
 - First public release, on PyPI.
 
+[0.1.23]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.19...v0.1.20
