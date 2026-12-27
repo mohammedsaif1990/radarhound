@@ -28,6 +28,7 @@ change behaviour.
 - The note on mapped citations showed a position in the diff in the form of a line of the file (`file:1055 -> 46`). It now gives the line of the file and says which number is the diff position (#498).
 - When the local base is behind origin and the reviewed head is already in origin's branch (for example merged meanwhile), the refusal says so instead of only asking to move the base (#354).
 - An engine whose error output ends in a stack trace was reported with a stack frame as the reason. The reason is now the line above the frames (#499).
+- `rh canary` showed nothing until it ended when its output was piped. It now names each engine before it checks it, with the time limit of a call, and writes every line out at once (#500).
 - A failed engine call that said why only in its answer was reported as `exit 1` and nothing else; a one-line answer now follows the reason.
 
 ## [0.1.22] - 2026-12-26
