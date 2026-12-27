@@ -22,6 +22,19 @@ class FailureReasonTest(unittest.TestCase):
         self.assertEqual(failure_reason(empty), "empty answer")
         self.assertIsNone(failure_reason(fine))
         self.assertEqual(failure_reason(None, 1, ""), "exit 1")
+
+    def test_a_one_line_answer_is_the_reason_when_stderr_has_none(self):
+        self.assertEqual(failure_reason(None, 1, "Prompt is too long\n"),
+                         "exit 1: Prompt is too long")
+        self.assertEqual(
+            failure_reason(None, 1, "see `a.py` in <x> | #5"),
+            "exit 1: see 'a.py' in ‹x› / #\u200b5")
+
+    def test_a_long_or_split_answer_or_a_timeout_adds_nothing(self):
+        self.assertEqual(failure_reason(None, 1, "one\ntwo"), "exit 1")
+        self.assertEqual(failure_reason(None, 1, "x" * 301), "exit 1")
+        self.assertEqual(failure_reason(None, 124, "half an answer"),
+                         "timed out")
         long_line = EngineResult(text="", rc=1, stderr_tail="x" * 500)
         self.assertLessEqual(len(failure_reason(long_line)), 210)
 
