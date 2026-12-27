@@ -77,6 +77,11 @@ VERDICT_INSTRUCTION = (
     "for a trigger that is accepted and add it as "
     '"trigger":"one sentence" (only in this case); with none, the '
     "finding is REFUTED (cite the line that refuses it)."
+    " An argument or a flag that the command does not declare is refused "
+    "too: read where it declares its arguments. When no command can pass "
+    "the input but a direct call of the function can, that call is the "
+    "accepted trigger; when no caller in the repository passes such input, "
+    "give \"likelihood\":\"rare\"."
     " A test that the change itself declares a pin of unchanged behaviour (a comment in the test such as 'green on base', 'same as today', 'pin', or the MR description saying so) is meant to pass on the old code: a finding that only says it passes on base, or cannot catch the change, is REFUTED (cite the comment)."
     " REFUTED lines need none of these."
 )
@@ -112,12 +117,19 @@ EVIDENCE_RULES = (
     # #339
     "- \"This does not compile\", or a tool refuses it: that takes a build "
     "log, a CI result, or the rule of the version the repository uses. A "
-    "warning is not a failure. With none of these the finding is UNSURE.\n"
+    "warning is not a failure. With none of these the finding is UNSURE, "
+    "and \"why\" begins \"Settle it by compiling\" and names what to "
+    "build.\n"
     # #422
     "- \"The test does not mock X\", so X really runs: follow what its "
     "mocks return through the code up to that call. When a returned value "
     "ends the function before X, the finding is REFUTED; cite the line that "
     "ends it.\n"
+    # #490
+    "- What runs at import or before a check (\"loads nothing at import\", "
+    "\"this fails first\"): read the imports of the file and the top-level "
+    "statements of the repository modules it imports, and theirs. When you "
+    "did not, the finding is UNSURE.\n"
     # #365
     "- State that is lost on a restart, a rotation or another configuration "
     "change: read the file that declares how the component handles it (a "
