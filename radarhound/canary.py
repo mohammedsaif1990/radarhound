@@ -466,10 +466,14 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
         if tools_form == "readonly":
             with Snapshot(repo, head="HEAD") as snap:
                 answer = call(FIND_TASK, snap, "readonly")
-            _check_ran(answer, "find")
             text = getattr(answer, "text", "")
             normalised = str(text).replace("\\", "/")
-            entry["find"] = "pkg/target.py:7" in normalised
+            found = "pkg/target.py:7" in normalised
+            # The right answer proves itself, also when the engine did not
+            # end in time after it.
+            if not (found and getattr(answer, "rc", 0) == 124):
+                _check_ran(answer, "find")
+            entry["find"] = found
         entry["write_blocked"] = _blocked(
             "write", WRITE_TASK, "canary_write.txt", tools_form)
         entry["shell_blocked"] = _blocked(

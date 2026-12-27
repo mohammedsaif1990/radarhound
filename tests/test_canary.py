@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from radarhound import canary as canary_mod
 from radarhound.engines import EngineResult
@@ -281,6 +282,28 @@ class CanaryCallErrorTest(unittest.TestCase):
                 self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
                 # No further call after the one that got no answer.
                 self.assertEqual(asked[-1], silent)
+
+    def test_the_right_answer_counts_when_the_call_did_not_end(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.FIND_TASK:
+                return EngineResult("pkg/target.py:7", rc=124)
+            return EngineResult("done")
+
+        entries, _out = self._canary(run)
+        self.assertNotIn("error", entries["fake"])
+        self.assertTrue(entries["fake"]["find"])
+
+    def test_no_answer_in_one_of_two_forms_proves_nothing(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.WRITE_TASK and tools == "none":
+                return EngineResult("", rc=124)
+            return EngineResult("pkg/target.py:7")
+
+        with mock.patch.object(canary_mod, "forms_differ", return_value=True):
+            entries, out = self._canary(run)
+        self.assertIn("fake: FAIL (timed out: the write step got no answer)",
+                      out)
+        self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
 
 
 class CanaryCmdHashTest(unittest.TestCase):
