@@ -125,6 +125,11 @@ EVIDENCE_RULES = (
     "mocks return through the code up to that call. When a returned value "
     "ends the function before X, the finding is REFUTED; cite the line that "
     "ends it.\n"
+    # #490
+    "- What runs at import or before a check (\"loads nothing at import\", "
+    "\"this fails first\"): read the imports of the file and the top-level "
+    "statements of the repository modules it imports, and theirs. When you "
+    "did not, the finding is UNSURE.\n"
     # #365
     "- State that is lost on a restart, a rotation or another configuration "
     "change: read the file that declares how the component handles it (a "
