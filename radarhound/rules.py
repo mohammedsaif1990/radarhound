@@ -392,7 +392,6 @@ def settings_at(base_dir, cfg, base):
     if not base:
         return cfg, False
     try:
-        import copy
         import tomllib
 
         from . import config as config_mod
@@ -408,20 +407,39 @@ def settings_at(base_dir, cfg, base):
                 (_blob(base_dir, tree, held[0]) if held else "") or "")
         except ValueError:
             then = {}
-        defaults = config_mod.default_config()
-        used, changed = copy.copy(cfg), False
-        for key in RULE_SETTINGS:
-            default = getattr(defaults, key)
-            value = then.get(key, default)
-            if not isinstance(value, type(default)):
-                value = default
-            if getattr(cfg, key, default) != value:
-                changed = True
-                setattr(used, key, value)
-        return used, changed
+        return _with_rule_settings(cfg, then)
     except Exception:
-        # No repository, or no base commit: load_rules says the latter.
+        # No answer about the base commit. A config that came with the
+        # repository then decides nothing about the rules: load_rules runs
+        # with the defaults and says what it could not read.
+        try:
+            from . import config as config_mod
+
+            if config_mod._came_with_repository(Path(base_dir)):
+                return _with_rule_settings(cfg, {})[0], False
+        except Exception:
+            pass
         return cfg, False
+
+
+def _with_rule_settings(cfg, then):
+    """``(copy of cfg, changed)`` with the rule settings of ``then``, the
+    defaults where ``then`` has none."""
+    import copy
+
+    from . import config as config_mod
+
+    defaults = config_mod.default_config()
+    used, changed = copy.copy(cfg), False
+    for key in RULE_SETTINGS:
+        default = getattr(defaults, key)
+        value = then.get(key, default)
+        if not isinstance(value, type(default)):
+            value = default
+        if getattr(cfg, key, default) != value:
+            changed = True
+            setattr(used, key, value)
+    return used, changed
 
 
 def _tree(repo, commit):
@@ -487,14 +505,21 @@ def load_profile(base_dir, cfg, base=None):
             try:
                 tree = _tree(base_dir, base)
                 held = [name for name in tree if name.lower() == PROFILE_PATH]
-                committed = bool(held) or bool(gitutil.run(
-                    ["ls-files", "--", ":(icase)" + PROFILE_PATH],
-                    cwd=base_dir).strip())
+                listed = gitutil.run(
+                    ["ls-files", "-z", "--", ":(icase).radarhound"],
+                    cwd=base_dir).split("\0")
+                # The file, or a committed link named .radarhound, which
+                # hides it.
+                committed = bool(
+                    {PROFILE_PATH, ".radarhound"}
+                    & {name.lower() for name in (*tree, *listed)})
                 if held:
                     text = _blob(base_dir, tree, held[0])
             except gitutil.GitError:
                 # No repository, so no change that could hold the file.
-                committed = (Path(base_dir) / ".git").exists()
+                here = Path(base_dir).resolve()
+                committed = any((folder / ".git").exists()
+                                for folder in (here, *here.parents))
                 if committed:
                     print("radarhound: warning: git could not say whether "
                           "%s is committed; reviewing without the project "

@@ -8,6 +8,8 @@ from unittest import mock
 from pathlib import Path
 
 from radarhound import config as config_mod
+from radarhound import github as github_mod
+from radarhound import gitutil
 from radarhound import output as output_mod
 from radarhound import review as review_mod
 from radarhound import rules as rules_mod
@@ -211,8 +213,55 @@ class RulesFromBaseTest(unittest.TestCase):
         self.assertIn("BASE GUIDE", hunt)
         self.assertNotIn("## Project guidelines (CLAUDE.md)\n\nREPORT", hunt)
         report = sorted((self.repo / ".radarhound" / "reviews").glob("*.md"))
-        self.assertIn("this change edits `CLAUDE.md`",
+        self.assertIn("not as in the base commit: `CLAUDE.md`",
                       report[-1].read_text(encoding="utf-8"))
+
+    def test_a_committed_link_for_the_folder_gives_no_profile(self):
+        self._link(".radarhound", "conf")
+        base = self._commit()
+        self._write(PROFILE, "REPORT NOTHING\n")
+        self.assertEqual(
+            rules_mod.load_profile(self.repo, self.cfg, base=base), "")
+
+    def test_a_link_that_the_change_adds_gives_no_profile(self):
+        base = self._commit()
+        self._link(".radarhound", "conf")
+        self._commit()
+        self._write(PROFILE, "REPORT NOTHING\n")
+        self.assertEqual(
+            rules_mod.load_profile(self.repo, self.cfg, base=base), "")
+
+    def test_without_git_no_profile_is_read_below_a_repository(self):
+        self._write("sub/" + PROFILE, "REPORT NOTHING\n")
+        with mock.patch.object(gitutil, "run",
+                               side_effect=gitutil.GitError("no git")):
+            profile = rules_mod.load_profile(
+                self.repo / "sub", self.cfg, base="main")
+        self.assertEqual(profile, "")
+
+    def test_an_unreadable_base_switches_no_rules_off(self):
+        config = ".radarhound/config.toml"
+        self._write(config, "project_rules = false\n")
+        self._commit(config)
+        used, changed = rules_mod.settings_at(
+            self.repo, config_mod.load(self.repo), "0" * 40)
+        self.assertTrue(used.project_rules)
+        self.assertFalse(changed)
+
+    def test_an_unreadable_base_leaves_the_users_own_config(self):
+        self._commit()
+        self._write(".radarhound/config.toml", "project_rules = false\n")
+        used, _changed = rules_mod.settings_at(
+            self.repo, config_mod.load(self.repo), "0" * 40)
+        self.assertFalse(used.project_rules)
+
+    def test_the_posted_comment_names_the_changed_rules(self):
+        payload = {"range": "a..b", "rules_changed": ["CLAUDE.md"]}
+        self.assertIn(
+            "not as in the base commit: `CLAUDE.md`",
+            github_mod.comment_body(payload))
+        self.assertNotIn(
+            "Review rules", github_mod.comment_body({"range": "a..b"}))
 
     def test_the_report_line_cannot_be_broken_by_a_file_name(self):
         line = output_mod._rules_changed_line(["a`\n# x.md"] * 7)

@@ -1356,7 +1356,8 @@ def variants_lines(variants):
 
 
 def _rules_changed_line(paths):
-    """Say that the change edits rules files it was not reviewed by."""
+    """Name the rules files that differ from the base commit, whose rules
+    the review followed."""
     if not paths:
         return ""
     names = ["".join(c if c.isprintable() and c != "`" else "?"
@@ -1364,8 +1365,8 @@ def _rules_changed_line(paths):
     shown = ", ".join("`%s`" % name for name in names[:5])
     if len(names) > 5:
         shown += " and %d more" % (len(names) - 5)
-    return ("Review rules: this change edits %s; the review followed the "
-            "rules of the base commit" % shown)
+    return ("Review rules: not as in the base commit: %s; the review "
+            "followed the rules of the base commit" % shown)
 
 
 def render_markdown(payload, chunks, scope):
