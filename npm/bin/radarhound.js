@@ -48,7 +48,7 @@ function start(command, commandArgs, stdio) {
 }
 
 function run(command, commandArgs) {
-    return start(command, commandArgs, "inherit");
+  return start(command, commandArgs, "inherit");
 }
 
 function installedFor(python) {

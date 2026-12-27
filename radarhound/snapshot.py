@@ -140,15 +140,43 @@ def read_path(snap, file_path):
 
 
 def _disarm_programs(folder):
-    """Give each ``.exe`` and ``.com`` file under ``folder`` a name that does
-    not run. Windows can take a ``git.exe`` of the folder a program works in
-    before the one of ``PATH``, and an engine works in the snapshot. Node does
-    so whatever ``NoDefaultCurrentDirectoryInExePath`` says."""
+    """Give each program under ``folder`` a name that does not run. Windows
+    can take a ``git.exe`` of the folder a program works in before the one of
+    ``PATH``, and an engine works in the snapshot. Node does so whatever
+    ``NoDefaultCurrentDirectoryInExePath`` says."""
     for top, _dirs, names in os.walk(folder, onerror=_walk_error):
         for name in names:
             if name.lower().endswith((".exe", ".com")):
                 path = os.path.join(top, name)
-                fsutil.replace_retry(path, path + ".rh-program")
+                if _is_program(path):
+                    _rename_program(path)
+
+
+def _is_program(path):
+    """Whether ``path`` starts like a Windows program: ``docs/example.com``
+    is text. A link, and a file that cannot be read, are taken for one."""
+    if os.path.islink(path):
+        return True
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(2) == b"MZ"
+    except OSError:
+        return True
+
+
+def _rename_program(path):
+    """Rename ``path`` to a free ``<path>.rh-program`` name: the commit can
+    hold that name too. Where no new name can be made, as when the path gets
+    too long, ``path`` is removed."""
+    target = path + ".rh-program"
+    number = 1
+    while os.path.lexists(target):
+        number += 1
+        target = "%s.rh-program-%d" % (path, number)
+    try:
+        fsutil.replace_retry(path, target)
+    except OSError:
+        os.remove(path)
 
 
 class Snapshot:
