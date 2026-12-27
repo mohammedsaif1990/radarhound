@@ -12,6 +12,7 @@ change behaviour.
 - A `--base` that is a remote-tracking ref of the repository the clone was made from, which a clone does not copy, now says so, with the commit id to pass and the `git fetch` that brings it in (#484).
 - A compile error that the verifier cannot settle without a build is left unsure with a reason that says to settle it by compiling, and what to build (#485).
 - A finding whose trigger passes an argument that the command does not take is now checked for it: the verifier reads where the command declares its arguments, and a case that only a direct call of a function can reach is rated as rare when no caller does that (#487).
+- A changed file that does not parse was not reported by the review that read it. Python files, and JavaScript files when `node` is installed, are now parsed without a model call: a file that parsed before the change and does not now is a Critical finding, and one that did not parse before either is named in a note (#494).
 
 ## [0.1.22] - 2026-12-26
 

@@ -1,0 +1,151 @@
+"""A changed file that does not parse (#494, no model call)."""
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from radarhound import canary as canary_mod
+from radarhound import parsecheck
+from radarhound import review as review_mod
+from radarhound.engines.fake import FakeEngine
+from radarhound.scope import ChangedFile, Scope
+
+HAS_NODE = bool(parsecheck._node(Path(__file__).resolve().parent))
+GOOD_JS = "const label = 'a b';\nfunction show() { return label; }\n"
+# A real line break inside a quoted string: the script cannot load.
+BROKEN_JS = "const label = 'a\nb';\nfunction show() { return label; }\n"
+
+
+def _git(repo, *args):
+    proc = subprocess.run(["git", *args], cwd=str(repo), capture_output=True,
+                          text=True, encoding="utf-8")
+    if proc.returncode != 0:
+        raise AssertionError("git %s failed: %s" % (" ".join(args), proc.stderr))
+    return proc.stdout.strip()
+
+
+def _write(repo, files):
+    for name, text in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        _git(repo, "add", name)
+
+
+class ParseCheckTest(unittest.TestCase):
+    def _repo(self, base, head):
+        repo = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        _git(repo, "init", "-b", "main")
+        _git(repo, "config", "user.name", "RH Test")
+        _git(repo, "config", "user.email", "rh-test@example.com")
+        _write(repo, dict({".gitignore": ".radarhound/\n"}, **base))
+        _git(repo, "commit", "-m", "base")
+        _git(repo, "checkout", "-b", "feat")
+        _write(repo, head)
+        _git(repo, "commit", "-m", "change")
+        return repo
+
+    def _check(self, base, head):
+        repo = self._repo(base, head)
+        scope = Scope(
+            base_sha=_git(repo, "rev-parse", "main"),
+            head_sha=_git(repo, "rev-parse", "HEAD"), range_from="main",
+            files=[ChangedFile(path=path, added=1, deleted=0,
+                               status="M" if path in base else "A",
+                               old_path=None) for path in head])
+        return parsecheck.parse_findings(repo, scope)
+
+    def test_a_file_that_the_change_breaks_is_critical(self):
+        findings, notes = self._check(
+            {"a.py": "x = 1\n"}, {"a.py": "x = 1\ny = 'open\n",
+                                  "b.py": "def f(:\n", "c.py": "z = 2\n"})
+        self.assertEqual(
+            [(f["file"], f["line_start"], f["severity"]) for f in findings],
+            [("a.py", 2, "Critical"), ("b.py", 1, "Critical")])
+        self.assertIn("The version before this change parses.",
+                      findings[0]["body"])
+        self.assertIn("The file is new.", findings[1]["body"])
+        self.assertEqual(notes, [])
+
+    def test_a_file_that_was_broken_before_is_only_named(self):
+        findings, notes = self._check(
+            {"a.py": "print 'old'\n"}, {"a.py": "print 'new'\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("a.py does not parse, and did not before", notes[0])
+
+    def test_a_sample_file_is_only_named(self):
+        findings, notes = self._check({}, {"tests/fixtures/bad.py": "def f(:\n"})
+        self.assertEqual(findings, [])
+        self.assertIn("under a folder of samples", notes[0])
+
+    def test_python_newer_than_the_interpreter_is_not_judged(self):
+        findings, notes = self._check(
+            {"pyproject.toml": '[project]\nrequires-python = ">=3.99"\n'},
+            {"a.py": "def f(:\n"})
+        self.assertEqual(findings, [])
+        self.assertIn("the project needs Python 3.99", notes[0])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_a_line_break_in_a_quoted_string_of_a_script(self):
+        findings, notes = self._check({"app.js": GOOD_JS},
+                                      {"app.js": BROKEN_JS})
+        self.assertEqual([(f["file"], f["line_start"]) for f in findings],
+                         [("app.js", 1)])
+        self.assertIn("SyntaxError", findings[0]["title"])
+        self.assertEqual(notes, [])
+
+    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    def test_a_module_and_jsx_are_not_broken(self):
+        findings, notes = self._check({}, {
+            "m.js": "import x from './x';\nexport default x;\n",
+            "view.js": "const view = () => <div>a</div>;\n",
+            "old.cjs": "if (x) return;\n",
+            "deco.js": "class A {\n  @sealed\n  run() {}\n}\n"})
+        self.assertEqual((findings, notes), ([], []))
+
+    def test_node_of_the_checkout_is_not_used(self):
+        root = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
+        self.addCleanup(shutil.rmtree, str(root), True)
+        name = "node.exe" if os.name == "nt" else "node"
+        (root / name).write_text("", encoding="utf-8")
+        os.chmod(str(root / name), 0o755)
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(
+                [".", str(root)])}):
+            self.assertIsNone(parsecheck._node(root))
+
+    def test_a_review_reports_it_without_an_engine(self):
+        repo = self._repo({"a.py": "x = 1\n"}, {"a.py": "x = (\n"})
+        state = repo / ".radarhound"
+        state.mkdir()
+        (state / "config.toml").write_text(
+            'hunt_engines = ["fake"]\nverify_engine = "fake"\n'
+            'classifier_engine = "fake"\n', encoding="utf-8")
+        (state / "canary.json").write_text(json.dumps({"fake": {
+            "engine": "fake", "find": True, "write_blocked": True,
+            "shell_blocked": True, "effort_names": [], "seconds": 0.1,
+            "help_excerpt": "", "ts": "2026-01-01T00:00:00+00:00",
+            "cmd_hash": canary_mod.engine_cmd_hash(FakeEngine())}}),
+            encoding="utf-8")
+        engine = FakeEngine(
+            responses={"*": '{"done": true, "files_read": 1}'})
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            info = review_mod.run_review(repo=repo, engines={"fake": engine})
+        payload = json.loads(Path(info["json"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            [f["file"] for f in payload["findings"] if f.get("no_model")],
+            ["a.py"])
+        self.assertIn("This file does not parse",
+                      Path(info["md"]).read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
