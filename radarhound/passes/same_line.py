@@ -8,6 +8,7 @@ then says which of them have the same defect.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 MAX_LINES = 6  # cited lines of one finding that are looked for
@@ -57,9 +58,23 @@ def _cited_lines(snapshot, path, start, end):
     return found
 
 
-def _search(snapshot, lines, globs):
+def _why(exc):
+    """Why a ``git grep`` failed, without the command and its patterns."""
+    code = getattr(exc, "returncode", None)
+    if "timed out after" in str(exc) and code == -1:
+        return "git grep timed out"
+    said = (getattr(exc, "stderr", "") or "").strip().splitlines()
+    if said:
+        return said[0][:200]
+    if code is None:
+        return "git did not run"
+    return "git grep failed with exit %s" % code
+
+
+def _search(snapshot, lines, globs, failed=None):
     """``{line: [(path, number), ...]}`` for lines that stand as a whole
-    line in a tracked file of the snapshot."""
+    line in a tracked file of the snapshot. A call that fails leaves its
+    lines in ``failed``, with the reason; the other calls still run."""
     from .. import gitutil as gitutil_mod
     from .. import related as related_mod
 
@@ -74,7 +89,11 @@ def _search(snapshot, lines, globs):
         except gitutil_mod.GitError as exc:
             if related_mod._is_grep_empty_error(exc):
                 continue
-            raise
+            if failed is None:
+                raise
+            for line in lines[at:at + PER_CALL]:
+                failed[line] = _why(exc)
+            continue
         for path, number, text in related_mod._parse_grep_output(out, ""):
             hits.setdefault(text.strip(), []).append((path, number))
     return hits
@@ -105,7 +124,19 @@ def with_same_lines(findings, snapshot, cfg):
             globs.append(own)
     if not wanted:
         return findings
-    hits = _search(snapshot, wanted, globs)
+    failed = {}
+    hits = _search(snapshot, wanted, globs, failed)
+    if failed:
+        missed = ["%s:%d" % (path, start)
+                  for _finding, (path, start, _end), lines in cited
+                  if any(line in failed for line in lines)]
+        more = len(missed) - 5
+        print("verify: other places of the cited lines were not searched "
+              "for %s%s (%s)"
+              % (", ".join(missed[:5]),
+                 " and %d more" % more if more > 0 else "",
+                 "; ".join(sorted(set(failed.values())))),
+              file=sys.stderr)
     for finding, (path, start, end), lines in cited:
         places = []
         for line in lines:
