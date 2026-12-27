@@ -5,6 +5,8 @@ answer two claims unless they describe the same defect.
 For each claim, first find the code that decides it: the changed line, the functions it calls, the callers of the
 changed function, every other place that writes the same field or state. Open them; do not judge from the diff
 alone. Then decide: does the defect really happen, for a user or for the data?
+A claim about what runs at import, at startup or before a check: read the imports of that file and the top-level
+statements of the repository modules it imports, and theirs, before you say that there is no defect.
 If yes, report it as one finding (two only if you found a second defect in the same code while checking) with
 "claim" set to the claim's number. Its evidence must include at least one file:line outside the diff that you
 opened.
