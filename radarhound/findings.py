@@ -1410,19 +1410,14 @@ class _CiteReader:
     def _own_position(self, numbers, past, context, own):
         """Whether the cite in words of ``numbers`` is one the finding made
         of its own file: every line of it is in ``past``, lines the file
-        does not have, and no other file is cited near them (#527)."""
+        does not have, and no other file that has them is named without a
+        line or cited near them (#527)."""
         lines = [cite[0] for cite in numbers]
-        if not all(line in past for line in lines):
-            return False
-        for match in _CITE_RE.finditer(" ".join(context)):
-            if self.resolve(match.group(1), own) == own:
-                continue
-            first = int(match.group(2))
-            last = int(match.group(3) or first)
-            if any(first - NEAR_LINES <= line <= last + NEAR_LINES
-                   for line in lines):
-                return False
-        return True
+        # Every text is read as evidence is: a cite far from the line says
+        # nothing about it.
+        return all(line in past for line in lines) and not (
+            self._may_mean_another(
+                ("", " ".join(context)), own, max(lines)))
 
     def prose(self, text, own, context, past=()):
         """The cites in words of ``text``: ``[(path, numbers)]``, numbers
@@ -2011,7 +2006,10 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
         for key in ("body", "why_call", "trigger"):
             if finding.get(key):
                 texts.append(str(finding.get(key)))
-        for text in texts:
+        said = None
+        for index, text in enumerate(texts):
+            if finding.get("trigger") and index == len(texts) - 1:
+                said = set(cites)  # what is cited outside the trigger
             for match in _CITE_RE.finditer(text):
                 path = _cite_path(match.group(1))
                 if "/" not in path and path == own.rsplit("/", 1)[-1]:
@@ -2023,7 +2021,8 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                       if line_count(path) is not None
                       and number > line_count(path))
         # Cites in words (#325). The trigger's are often made up.
-        own_past = {number for path, number in past if path == own}
+        own_past = {number for path, number in past if path == own
+                    and (said is None or (path, number) in said)}
         prose = {text: reader.prose(text, own, _cite_context(finding, text),
                                     own_past)
                  for text in

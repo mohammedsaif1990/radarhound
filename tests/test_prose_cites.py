@@ -196,6 +196,36 @@ class ProseCiteTest(unittest.TestCase):
         self.assertEqual(
             self.relocate_beside_a_long_file(body, _at(OWN, 660)), body)
 
+    def test_a_file_named_without_a_line_keeps_the_bare_line(self):
+        body = "`src/long.py` holds the other half, and line 657 reads it."
+        self.assertEqual(
+            self.relocate_beside_a_long_file(body, _at(OWN, 657)), body)
+
+    def test_only_a_cite_near_the_line_keeps_it(self):
+        # NEAR_LINES is the window, both ends in.
+        for cited, mapped in ((657 - findings_mod.NEAR_LINES, False),
+                              (656 - findings_mod.NEAR_LINES, True)):
+            body = "`src/long.py:%d` sets it and line %d reads it."
+            self.assertEqual(
+                self.relocate_beside_a_long_file(body % (cited, 657),
+                                                 _at(OWN, 657)),
+                body % (cited, 47 if mapped else 657), cited)
+
+    def test_a_list_only_partly_past_the_end_keeps_its_words(self):
+        body = "`src/long.py:131` reads lines 47 and 657."
+        self.assertEqual(
+            self.relocate_beside_a_long_file(body, _at(OWN, 657)), body)
+
+    def test_a_cite_of_the_trigger_alone_proves_nothing(self):
+        (self.tmp / "src" / "long.py").write_text("x" + NL * 700,
+                                                  encoding="utf-8")
+        body = "The check (line 657) is read by `src/long.py:131`."
+        finding = {"chunk": 1, "file": OWN, "line_start": 47, "line_end": 50,
+                   "evidence": [], "body": body,
+                   "trigger": "Run %s." % _at(OWN, 657)}
+        self.relocate(finding)
+        self.assertEqual(finding["body"], body)
+
     def test_one_unmapped_cite_in_words_holds_back_nothing(self):
         finding = {"chunk": 1, "file": OWN, "line_start": 657,
                    "line_end": 660, "evidence": [_at(OWN, 657, 660)],
