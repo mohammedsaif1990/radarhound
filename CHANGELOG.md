@@ -19,6 +19,7 @@ change behaviour.
   so (#528).
 - A `git` or `glab` that could not be started (access denied, for example) gave a
   traceback; it is now said in one line.
+- The report's `Dropped:` line under "Questions checked" now says that it counts questions.
 
 ## [0.1.23] - 2026-12-27
 

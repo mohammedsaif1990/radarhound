@@ -1831,8 +1831,10 @@ def render_markdown(payload, chunks, scope):
                           if str(q.get("dropped_reason") or "") == "triage")
         except Exception:
             _triage = 0
-        lines.append("Dropped: %d (cap %d, near-duplicate %d, triage %d)" % (
-            len(_dropped), _cap, _near, _triage))
+        lines.append(
+            "Dropped: %d question%s (cap %d, near-duplicate %d, triage %d)" % (
+                len(_dropped), "" if len(_dropped) == 1 else "s",
+                _cap, _near, _triage))
         try:
             _siblings = [q for q in _questions if isinstance(q, dict)
                          and q.get("source") == "sibling"]
