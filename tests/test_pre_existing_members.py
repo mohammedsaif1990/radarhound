@@ -3,6 +3,7 @@ so no confirmed finding is missing from the report."""
 
 import unittest
 
+from radarhound import output as output_mod
 from radarhound import review as review_mod
 from tests.test_pre_existing_headings import _finding, _render, _section
 
@@ -42,9 +43,57 @@ class PreExistingMembersTest(unittest.TestCase):
     def test_a_member_that_cites_new_code_is_noted(self):
         head = _finding("Old bug", "code", "pre-existing", "Major",
                         group=1, group_head=True, also=[
-                            {"origin": "pre-existing",
-                             "cites_new_code": True}])
-        self.assertIn("  - " + NOTE, _listed(head))
+                            {"origin": "pre-existing", "file": "app.py",
+                             "line_start": 40, "cites_new_code": True}])
+        note = ("Note: the finding at app.py:40 grouped under it cites lines "
+                "this change added or rewrote")
+        self.assertIn("  - " + note, _listed(head))
+        self.assertIn(note, "\n".join(
+            review_mod._pre_existing_entry_lines(head)))
+        self.assertNotIn(NOTE, _listed(head))
+
+    def test_every_member_that_cites_new_code_is_named(self):
+        head = _finding("Old bug", "code", "pre-existing", "Major",
+                        group=1, group_head=True, also=[
+                            {"origin": "pre-existing", "file": "app.py",
+                             "line_start": 40, "cites_new_code": True},
+                            {"origin": "pre-existing", "file": "app.py",
+                             "line_start": 50},
+                            {"origin": "pre-existing", "file": "b.py",
+                             "line_start": 3, "cites_new_code": True}])
+        self.assertIn("  - Note: the findings at app.py:40, b.py:3 grouped "
+                      "under it cite lines", _listed(head))
+
+    def test_the_head_and_a_member_are_both_named(self):
+        head = _finding("Old bug", "code", "pre-existing", "Major",
+                        cites_new_code=True, group=1, group_head=True, also=[
+                            {"origin": "pre-existing", "file": "b.py",
+                             "line_start": 3, "cites_new_code": True}])
+        note = ("Note: it and the finding at b.py:3 grouped under it cite "
+                "lines this change added or rewrote")
+        self.assertIn("  - " + note, _listed(head))
+        self.assertIn(note, "\n".join(
+            review_mod._pre_existing_entry_lines(head)))
+
+    def test_a_member_with_no_file_is_counted(self):
+        member = {"origin": "pre-existing", "file": "", "line_start": "",
+                  "cites_new_code": True}
+        head = _finding("Old bug", "code", "pre-existing", "Major",
+                        group=1, group_head=True, also=[member])
+        self.assertIn("  - Note: 1 finding with no file location grouped "
+                      "under it cites lines", _listed(head))
+        head["also"] = [dict(member, file="app.py", line_start=40), member]
+        self.assertIn("  - Note: the finding at app.py:40 and 1 finding with "
+                      "no file location grouped under it cite lines",
+                      _listed(head))
+
+    def test_the_call_line_names_the_member(self):
+        head = _finding("Old bug", "code", "pre-existing", "Major",
+                        group=1, group_head=True, also=[
+                            {"origin": "pre-existing", "file": "app.py",
+                             "line_start": 40, "cites_new_code": True}])
+        self.assertIn("pre-existing (the finding at app.py:40 grouped under "
+                      "it cites lines", output_mod._call_line(head))
 
     def test_no_note_without_new_code(self):
         finding = _finding("Old bug", "code", "pre-existing", "Major")
