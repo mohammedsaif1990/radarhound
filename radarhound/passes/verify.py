@@ -308,8 +308,8 @@ def build_task(findings, context=None, base_available=False, note=None,
         lines.append("")
     if base_available:
         lines.append(
-            "The pre-change version of each file named below is at "
-            "`.rh-base/<path>`; a path listed in "
+            "The pre-change version of the changed files and of the files "
+            "named below is at `.rh-base/<path>`; a path listed in "
             "`.rh-base/NEW_FILES.txt` is new in this change. "
             "Compare before deciding `origin`."
         )
@@ -811,10 +811,34 @@ def _collect_base_paths(findings):
     return paths
 
 
+# Limits for the copies of changed files that no finding names.
+_BASE_CHANGED_MAX = 200
+_BASE_CHANGED_CHARS = 400000
+
+
+def _changed_paths(snapshot, base_sha):
+    """Paths the snapshot's commit changes against ``base_sha``. A file that
+    a coding agent loads by itself (#92) gets no copy."""
+    from .. import gitutil as gitutil_mod
+    from ..snapshot import AGENT_NAMES
+
+    try:
+        out = gitutil_mod.run(
+            ["diff", "--name-only", "--no-renames", "--ignore-submodules=all",
+             "-z", base_sha, "HEAD", "--"], cwd=str(snapshot))
+    except gitutil_mod.GitError:
+        return []
+    return [path for path in out.split("\0")
+            if path and not any(part.lower() in AGENT_NAMES
+                                for part in path.split("/"))]
+
+
 def _write_base_files(snapshot, base_sha, findings):
     """Write pre-change file texts under ``<snapshot>/.rh-base/``.
 
-    For every distinct path from ``_collect_base_paths``, ``git show
+    For every distinct path from ``_collect_base_paths``, and for the
+    changed text files of ``_changed_paths`` within the limits above (a
+    finding can turn on a changed file it does not name), ``git show
     <base_sha>:<path>`` (run with ``cwd=`` the snapshot, which is a
     worktree of the same repo) is written to ``.rh-base/<path>``. A
     path absent at the base (``git cat-file -e`` fails) is listed in
@@ -839,7 +863,10 @@ def _write_base_files(snapshot, base_sha, findings):
     except Exception:
         base_resolved = None
     new_files = []
-    for norm in _collect_base_paths(findings):
+    named = _collect_base_paths(findings)
+    others = [path for path in _changed_paths(snapshot, base_sha)
+              if path not in set(named)][:_BASE_CHANGED_MAX]
+    for norm in named + others:
         try:
             target = base_dir / norm
             try:
@@ -873,6 +900,9 @@ def _write_base_files(snapshot, base_sha, findings):
             except UnicodeDecodeError:
                 continue
             except Exception:
+                continue
+            if norm in others and (len(text) > _BASE_CHANGED_CHARS
+                                   or "\0" in text):
                 continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)

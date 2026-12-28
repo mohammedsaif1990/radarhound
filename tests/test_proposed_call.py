@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from radarhound import budget as budget_mod
@@ -279,7 +280,9 @@ class CappedSeverityTest(unittest.TestCase):
 
 
 class BaseFilesTest(unittest.TestCase):
-    def _make_repo(self):
+    def _make_repo(self, extra=()):
+        """A repository of two commits; ``extra`` holds ``(path, bytes at
+        the base, bytes at the head)``."""
         repo = Path(tempfile.mkdtemp(prefix="rh-test-b10-base-")).resolve()
         self.addCleanup(shutil.rmtree, str(repo), True)
         _git(repo, "init", "-b", "main")
@@ -287,11 +290,18 @@ class BaseFilesTest(unittest.TestCase):
         _git(repo, "config", "user.email", "rh-test@example.com")
         (repo / "a.py").write_text("base text\n", encoding="utf-8")
         _git(repo, "add", "a.py")
+        for name, before, _after in extra:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_bytes(before)
+            _git(repo, "add", "-f", name)
         _git(repo, "commit", "-m", "base")
         base_sha = _git(repo, "rev-parse", "HEAD").strip()
         (repo / "a.py").write_text("head text\n", encoding="utf-8")
         (repo / "b.py").write_text("brand new\n", encoding="utf-8")
         _git(repo, "add", "a.py", "b.py")
+        for name, _before, after in extra:
+            (repo / name).write_bytes(after)
+            _git(repo, "add", "-f", name)
         _git(repo, "commit", "-m", "head")
         return repo, base_sha
 
@@ -319,6 +329,66 @@ class BaseFilesTest(unittest.TestCase):
         new_files = (repo / ".rh-base" / "NEW_FILES.txt").read_text(
             encoding="utf-8")
         self.assertIn("b.py", new_files)
+
+    def _verify(self, repo, base_sha, path):
+        seen = {}
+
+        def respond(task, workdir, tools, model, effort):
+            seen["task"] = task
+            return _verdict_line(0)
+
+        verify_mod.run_verify(
+            [_finding(file=path, evidence=[path + ":1"])], "light",
+            FakeEngine(responses=respond), "fake", config_mod.default_config(),
+            str(repo), budget_mod.Budget(40, 30), str(repo / "calls.jsonl"),
+            "r1", base_sha=base_sha,
+        )
+        return seen["task"]
+
+    def test_a_changed_file_no_finding_names_is_staged(self):
+        repo, base_sha = self._make_repo()
+        task = self._verify(repo, base_sha, "b.py")
+        self.assertIn("of the changed files", task)
+        self.assertEqual(
+            (repo / ".rh-base" / "a.py").read_text(encoding="utf-8"),
+            "base text\n")
+
+    def test_a_new_file_no_finding_names_is_listed(self):
+        repo, base_sha = self._make_repo()
+        self._verify(repo, base_sha, "a.py")
+        self.assertIn("b.py", (repo / ".rh-base" / "NEW_FILES.txt").read_text(
+            encoding="utf-8").splitlines())
+
+    def test_only_what_the_commit_changes_and_no_agent_file_is_staged(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("CLAUDE.md", b"old\n", b"new\n"),
+            ("sub/.claude/x.md", b"old\n", b"new\n"),
+            ("same.py", b"same\n", b"same\n"),
+        ))
+        (repo / "same.py").unlink()
+        self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "CLAUDE.md").exists())
+        self.assertFalse((repo / ".rh-base" / "sub").exists())
+        self.assertFalse((repo / ".rh-base" / "same.py").exists())
+
+    def test_a_big_or_binary_file_is_staged_only_when_named(self):
+        big = b"x" * (verify_mod._BASE_CHANGED_CHARS + 1)
+        repo, base_sha = self._make_repo(extra=(
+            ("big.txt", big, b"small\n"),
+            ("bin.dat", b"\0\1\2", b"\0\3"),
+        ))
+        self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "big.txt").exists())
+        self.assertFalse((repo / ".rh-base" / "bin.dat").exists())
+        self._verify(repo, base_sha, "big.txt")
+        self.assertTrue((repo / ".rh-base" / "big.txt").is_file())
+
+    def test_the_changed_files_staged_have_a_limit(self):
+        repo, base_sha = self._make_repo(extra=(("c.py", b"old\n", b"new\n"),))
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
+            self._verify(repo, base_sha, "b.py")
+        self.assertTrue((repo / ".rh-base" / "a.py").is_file())
+        self.assertFalse((repo / ".rh-base" / "c.py").exists())
 
     def test_absolute_and_parent_paths_skipped(self):
         repo, base_sha = self._make_repo()
