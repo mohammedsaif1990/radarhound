@@ -454,8 +454,8 @@ def _pre_existing_entry_lines(finding):
     _unread = output_mod.source_unread_line(finding)
     if _unread:
         lines.append(_unread)
-    if output_mod.cites_new_code(finding):
-        lines.append("Note: %s." % output_mod.CITES_NEW_CODE)
+    if output_mod.new_code_note(finding):
+        lines.append("Note: %s." % output_mod.new_code_note(finding))
     for entry in (finding.get("also") or []):
         if not isinstance(entry, dict):
             continue

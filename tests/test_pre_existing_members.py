@@ -42,9 +42,26 @@ class PreExistingMembersTest(unittest.TestCase):
     def test_a_member_that_cites_new_code_is_noted(self):
         head = _finding("Old bug", "code", "pre-existing", "Major",
                         group=1, group_head=True, also=[
-                            {"origin": "pre-existing",
-                             "cites_new_code": True}])
-        self.assertIn("  - " + NOTE, _listed(head))
+                            {"origin": "pre-existing", "file": "app.py",
+                             "line_start": 40, "cites_new_code": True}])
+        note = ("Note: the finding at app.py:40 grouped under it cites lines "
+                "this change added or rewrote")
+        self.assertIn("  - " + note, _listed(head))
+        self.assertIn(note, "\n".join(
+            review_mod._pre_existing_entry_lines(head)))
+        self.assertNotIn(NOTE, _listed(head))
+
+    def test_every_member_that_cites_new_code_is_named(self):
+        head = _finding("Old bug", "code", "pre-existing", "Major",
+                        group=1, group_head=True, also=[
+                            {"origin": "pre-existing", "file": "app.py",
+                             "line_start": 40, "cites_new_code": True},
+                            {"origin": "pre-existing", "file": "app.py",
+                             "line_start": 50},
+                            {"origin": "pre-existing", "file": "b.py",
+                             "line_start": 3, "cites_new_code": True}])
+        self.assertIn("  - Note: the findings at app.py:40, b.py:3 grouped "
+                      "under it cite lines", _listed(head))
 
     def test_no_note_without_new_code(self):
         finding = _finding("Old bug", "code", "pre-existing", "Major")
