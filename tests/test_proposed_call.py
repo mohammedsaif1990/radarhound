@@ -399,6 +399,8 @@ class BaseFilesTest(unittest.TestCase):
         with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
             self._verify(repo, base_sha, "b.py")
         self.assertTrue((repo / ".rh-base" / "a.py").is_file())
+        # the list of the first run must not pass for the second
+        (repo / ".rh-base" / "NEW_FILES.txt").unlink()
         with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 0):
             self._verify(repo, base_sha, "a.py")
         self.assertIn("b.py", self._new_files(repo))
@@ -486,6 +488,57 @@ class BaseFilesTest(unittest.TestCase):
                                return_value=changed):
             self._verify(repo, base_sha, "a.py")
         self.assertFalse((repo / ".rh-base" / "NEW_FILES.txt").exists())
+
+    def test_a_named_file_with_a_replacement_character_is_copied(self):
+        data = "a \ufffd b\n".encode("utf-8")
+        repo, base_sha = self._make_repo(extra=(("mark.txt", data, b"x\n"),))
+        self._verify(repo, base_sha, "mark.txt")
+        self.assertEqual((repo / ".rh-base" / "mark.txt").read_bytes(), data)
+
+    def test_a_copy_holds_the_bytes_of_the_base(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("cr.txt", b"one\rtwo\n", b"x\n"),))
+        self._verify(repo, base_sha, "cr.txt")
+        self.assertEqual(
+            (repo / ".rh-base" / "cr.txt").read_bytes(), b"one\rtwo\n")
+
+    def test_a_path_the_diff_has_is_never_listed_as_new(self):
+        repo, base_sha = self._make_repo()
+        real = gitutil.run
+
+        def no_lookup(args, **kwargs):
+            if args[0] == "cat-file":
+                raise gitutil.GitError("no such object")
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", no_lookup):
+            for named in ("a.py", "b.py"):
+                self._verify(repo, base_sha, named)
+                self.assertEqual(self._new_files(repo), ["b.py"])
+
+    def test_another_spelling_of_a_name_does_not_overwrite(self):
+        for first, second in (("a.py", "a.py."), ("a.py", "a.py "),
+                              ("caf\u00e9.py", "cafe\u0301.py")):
+            with self.subTest(second=second):
+                repo, base_sha = self._make_repo(extra=(
+                    ("other.txt", b"other\n", b"changed\n"),))
+                changed = ([first, second], set(),
+                           {first: "a.py", second: "other.txt"})
+                with mock.patch.object(verify_mod, "_changed_paths",
+                                       return_value=changed):
+                    self._verify(repo, base_sha, "b.py")
+                self.assertEqual(
+                    [item.read_text(encoding="utf-8")
+                     for item in (repo / ".rh-base").iterdir()
+                     if item.name != "NEW_FILES.txt"],
+                    ["base text\n"])
+
+    def test_a_failed_binary_git_call_reports_text(self):
+        repo, _base_sha = self._make_repo()
+        with self.assertRaises(gitutil.GitError) as caught:
+            gitutil.run(["show", "no-such:a.py"], cwd=str(repo), binary=True)
+        self.assertIn("no-such", caught.exception.stderr)
+        self.assertEqual(caught.exception.stdout, "")
 
     def _new_files(self, repo):
         return (repo / ".rh-base" / "NEW_FILES.txt").read_text(

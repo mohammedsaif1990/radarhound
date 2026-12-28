@@ -16,6 +16,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 from .. import mrcontext as mrcontext_mod
@@ -825,6 +826,13 @@ def _agent_path(path):
     return any(part.lower() in AGENT_NAMES for part in path.split("/"))
 
 
+def _copy_key(path):
+    """One key for the spellings a filesystem can take for one file: the
+    case, a dot or space at the end of a part (Windows), NFC or NFD."""
+    parts = unicodedata.normalize("NFC", path).casefold().split("/")
+    return "/".join(part.rstrip(". ") for part in parts)
+
+
 def _changed_paths(snapshot, base_sha):
     """``(paths, added, renamed)`` of the snapshot's commit against
     ``base_sha``: the changed paths, the set of new ones, and
@@ -863,11 +871,12 @@ def _write_base_files(snapshot, base_sha, findings):
     <base_sha>:<path>`` (run with ``cwd=`` the snapshot, which is a
     worktree of the same repo) is written to ``.rh-base/<path>``. A
     path absent at the base (``git cat-file -e`` fails) is listed in
-    ``.rh-base/NEW_FILES.txt``; any other git failure skips that file
-    silently. Returns True when the base was usable (``base_sha`` is
-    not None), else False. A renamed file's copy is its old text, under
-    the new path. A file of ``_agent_path`` gets no copy, nor does a
-    binary or non-UTF-8 one, or an unnamed one over the size limit.
+    ``.rh-base/NEW_FILES.txt``, unless the diff says it was there; any
+    other git failure skips that file silently. Returns True when the
+    base was usable (``base_sha`` is not None), else False. A copy holds
+    the blob's bytes; a renamed file's holds the old ones, under the new
+    path. A file of ``_agent_path`` gets no copy, nor does a binary or
+    non-UTF-8 one, or an unnamed one over the size limit.
     """
     if not base_sha:
         return False
@@ -888,10 +897,13 @@ def _write_base_files(snapshot, base_sha, findings):
     new_files = []
     changed, added, renamed = _changed_paths(snapshot, base_sha)
     named = _collect_base_paths(findings)
-    others = [path for path in changed if path not in set(named)]
+    taken = set(named)
+    others = [path for path in changed if path not in taken]
+    # sets: a commit can change tens of thousands of files
+    unnamed, in_diff = set(others), set(changed)
     staged = tried = 0
-    # casefolded names that are taken: the list's own, then each copy
-    written = {"new_files.txt"}
+    # the names that are taken: the list's own, then each copy
+    written = {_copy_key("NEW_FILES.txt")}
     for norm in named + others:
         try:
             target = base_dir / norm
@@ -906,7 +918,7 @@ def _write_base_files(snapshot, base_sha, findings):
                     is_inside = str(resolved).startswith(str(base_resolved))
                 if not is_inside:
                     continue
-            if norm in others:
+            if norm in unnamed:
                 if norm in added:
                     new_files.append(norm)
                     continue
@@ -926,34 +938,36 @@ def _write_base_files(snapshot, base_sha, findings):
                     cwd=str(snapshot),
                 )
             except gitutil_mod.GitError:
-                new_files.append(norm)
+                # the diff has it at the base: the lookup failed for
+                # another reason (a blob that is not there, say)
+                if norm not in in_diff or norm in added:
+                    new_files.append(norm)
                 continue
             except Exception:
                 continue
-            if _agent_path(norm) or norm.casefold() in written:
+            if _agent_path(norm) or _copy_key(norm) in written:
                 continue
             try:
-                text = gitutil_mod.run(
+                data = gitutil_mod.run(
                     ["show", "%s:%s" % (base_sha, source)],
-                    cwd=str(snapshot),
+                    cwd=str(snapshot), binary=True,
                 )
+                # the verifier reads text: this raises on a blob that is not
+                data.decode("utf-8")
             except gitutil_mod.GitError:
                 continue
             except UnicodeDecodeError:
                 continue
             except Exception:
                 continue
-            # git's output is decoded with U+FFFD for bytes that are not
-            # UTF-8: such a copy would not be the file
-            if "\0" in text or "\ufffd" in text or (
-                    norm in others
-                    and len(text.encode("utf-8")) > _BASE_CHANGED_BYTES):
+            if b"\0" in data or (
+                    norm in unnamed and len(data) > _BASE_CHANGED_BYTES):
                 continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text or "", encoding="utf-8")
-                written.add(norm.casefold())
-                if norm in others:
+                target.write_bytes(data)
+                written.add(_copy_key(norm))
+                if norm in unnamed:
                     staged += 1
             except (OSError, UnicodeDecodeError, UnicodeEncodeError):
                 continue
