@@ -12,11 +12,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from radarhound import budget as budget_mod
 from radarhound import config as config_mod
 from radarhound import findings as findings_mod
+from radarhound import gitutil
 from radarhound.chunking import Chunk
 from radarhound.engines.fake import FakeEngine
 from radarhound.passes import group as group_mod
@@ -279,7 +281,16 @@ class CappedSeverityTest(unittest.TestCase):
 
 
 class BaseFilesTest(unittest.TestCase):
-    def _make_repo(self):
+    def setUp(self):
+        # the names of Windows and macOS, wherever the tests run
+        patcher = mock.patch.object(verify_mod, "_NAMES_FOLD", True,
+                                    create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _make_repo(self, extra=()):
+        """A repository of two commits; ``extra`` holds ``(path, bytes at
+        the base, bytes at the head)``."""
         repo = Path(tempfile.mkdtemp(prefix="rh-test-b10-base-")).resolve()
         self.addCleanup(shutil.rmtree, str(repo), True)
         _git(repo, "init", "-b", "main")
@@ -287,11 +298,18 @@ class BaseFilesTest(unittest.TestCase):
         _git(repo, "config", "user.email", "rh-test@example.com")
         (repo / "a.py").write_text("base text\n", encoding="utf-8")
         _git(repo, "add", "a.py")
+        for name, before, _after in extra:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_bytes(before)
+            _git(repo, "add", "-f", name)
         _git(repo, "commit", "-m", "base")
         base_sha = _git(repo, "rev-parse", "HEAD").strip()
         (repo / "a.py").write_text("head text\n", encoding="utf-8")
         (repo / "b.py").write_text("brand new\n", encoding="utf-8")
         _git(repo, "add", "a.py", "b.py")
+        for name, _before, after in extra:
+            (repo / name).write_bytes(after)
+            _git(repo, "add", "-f", name)
         _git(repo, "commit", "-m", "head")
         return repo, base_sha
 
@@ -319,6 +337,331 @@ class BaseFilesTest(unittest.TestCase):
         new_files = (repo / ".rh-base" / "NEW_FILES.txt").read_text(
             encoding="utf-8")
         self.assertIn("b.py", new_files)
+
+    def _verify(self, repo, base_sha, path):
+        seen = {}
+
+        def respond(task, workdir, tools, model, effort):
+            seen["task"] = task
+            return _verdict_line(0)
+
+        verify_mod.run_verify(
+            [_finding(file=path, evidence=[path + ":1"])], "light",
+            FakeEngine(responses=respond), "fake", config_mod.default_config(),
+            str(repo), budget_mod.Budget(40, 30), str(repo / "calls.jsonl"),
+            "r1", base_sha=base_sha,
+        )
+        return seen["task"]
+
+    def test_a_changed_file_no_finding_names_is_staged(self):
+        repo, base_sha = self._make_repo()
+        task = self._verify(repo, base_sha, "b.py")
+        self.assertIn("do not take it for new", task)
+        self.assertEqual(
+            (repo / ".rh-base" / "a.py").read_text(encoding="utf-8"),
+            "base text\n")
+
+    def test_a_new_file_no_finding_names_is_listed(self):
+        repo, base_sha = self._make_repo()
+        self._verify(repo, base_sha, "a.py")
+        self.assertIn("b.py", (repo / ".rh-base" / "NEW_FILES.txt").read_text(
+            encoding="utf-8").splitlines())
+
+    def test_only_what_the_commit_changes_and_no_agent_file_is_staged(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("CLAUDE.md", b"old\n", b"new\n"),
+            ("sub/.claude/x.md", b"old\n", b"new\n"),
+            ("same.py", b"same\n", b"same\n"),
+        ))
+        (repo / "same.py").unlink()
+        self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "CLAUDE.md").exists())
+        self.assertFalse((repo / ".rh-base" / "sub").exists())
+        self.assertFalse((repo / ".rh-base" / "same.py").exists())
+
+    def test_a_big_or_binary_file_is_staged_only_when_named(self):
+        big = b"x" * (verify_mod._BASE_CHANGED_BYTES + 1)
+        repo, base_sha = self._make_repo(extra=(
+            ("big.txt", big, b"small\n"),
+            ("edge.txt", big[1:], b"small\n"),
+            ("bin.dat", b"\0\1\2", b"\0\3"),
+        ))
+        self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "big.txt").exists())
+        self.assertFalse((repo / ".rh-base" / "bin.dat").exists())
+        self.assertTrue((repo / ".rh-base" / "edge.txt").is_file())
+        self._verify(repo, base_sha, "big.txt")
+        self.assertTrue((repo / ".rh-base" / "big.txt").is_file())
+
+    def test_the_changed_files_staged_have_a_limit(self):
+        repo, base_sha = self._make_repo(extra=(("c.py", b"old\n", b"new\n"),))
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
+            self._verify(repo, base_sha, "b.py")
+        self.assertTrue((repo / ".rh-base" / "a.py").is_file())
+        self.assertFalse((repo / ".rh-base" / "c.py").exists())
+
+    def test_the_limit_counts_only_the_copies(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("0.bin", b"\0\1", b"\0\2"),))
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
+            self._verify(repo, base_sha, "b.py")
+        self.assertTrue((repo / ".rh-base" / "a.py").is_file())
+        # the list of the first run must not pass for the second
+        (repo / ".rh-base" / "NEW_FILES.txt").unlink()
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 0):
+            self._verify(repo, base_sha, "a.py")
+        self.assertIn("b.py", self._new_files(repo))
+
+    def test_a_new_agent_file_that_a_finding_names_is_listed(self):
+        repo, base_sha = self._make_repo()
+        (repo / "CLAUDE.md").write_text("rules\n", encoding="utf-8")
+        _git(repo, "add", "-f", "CLAUDE.md")
+        _git(repo, "commit", "-m", "rules")
+        self._verify(repo, base_sha, "CLAUDE.md")
+        self.assertIn("CLAUDE.md", self._new_files(repo))
+        self.assertFalse((repo / ".rh-base" / "CLAUDE.md").exists())
+
+    def test_a_base_that_reads_as_an_option_writes_no_file(self):
+        repo, _base_sha = self._make_repo()
+        target = repo / "keep.txt"
+        target.write_text("precious\n", encoding="utf-8")
+        self._verify(repo, "--output=" + str(target), "a.py")
+        self.assertEqual(target.read_text(encoding="utf-8"), "precious\n")
+
+    def test_a_file_that_is_not_utf8_or_too_many_bytes_is_left_out(self):
+        wide = "\u00e9".encode("utf-8") * (
+            verify_mod._BASE_CHANGED_BYTES // 2 + 1)
+        repo, base_sha = self._make_repo(extra=(
+            ("latin.txt", b"caf\xe9\n", b"x\n"),
+            ("wide.txt", wide, b"x\n"),
+        ))
+        self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "latin.txt").exists())
+        self.assertFalse((repo / ".rh-base" / "wide.txt").exists())
+
+    def test_a_renamed_file_has_its_old_text_and_is_not_new(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("old.py", b"one\ntwo\nthree\n", b"one\ntwo\nthree\n"),))
+        _git(repo, "mv", "old.py", "moved.py")
+        _git(repo, "commit", "-m", "move")
+        self._verify(repo, base_sha, "b.py")
+        self.assertEqual(
+            (repo / ".rh-base" / "moved.py").read_text(encoding="utf-8"),
+            "one\ntwo\nthree\n")
+        self.assertNotIn("moved.py", self._new_files(repo))
+
+    def test_the_list_of_new_files_is_never_a_copy(self):
+        repo, _base_sha = self._make_repo()
+        (repo / "NEW_FILES.txt").write_text("a.py\n", encoding="utf-8")
+        _git(repo, "add", "NEW_FILES.txt")
+        _git(repo, "commit", "-m", "list")
+        base_sha = _git(repo, "rev-parse", "HEAD").strip()
+        (repo / "NEW_FILES.txt").write_text("x\n", encoding="utf-8")
+        _git(repo, "commit", "-am", "edit")
+        self._verify(repo, base_sha, "NEW_FILES.txt")
+        self.assertFalse((repo / ".rh-base" / "NEW_FILES.txt").exists())
+
+    def test_the_paths_tried_have_a_limit_too(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("0.bin", b"\0\1", b"\0\2"),
+            ("1.bin", b"\0\1", b"\0\2"),))
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
+            self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "a.py").exists())
+
+    def test_a_named_binary_file_gets_no_base_copy(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("bin.dat", b"\0\1\2", b"\0\3"),))
+        self._verify(repo, base_sha, "bin.dat")
+        self.assertFalse((repo / ".rh-base" / "bin.dat").exists())
+
+    def test_a_second_path_in_another_case_does_not_overwrite(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("other.txt", b"other\n", b"changed\n"),))
+        changed = (["a.py", "A.PY"], set(), {"A.PY": "other.txt"})
+        with mock.patch.object(verify_mod, "_changed_paths",
+                               return_value=changed):
+            self._verify(repo, base_sha, "b.py")
+        copies = [item for item in (repo / ".rh-base").iterdir()
+                  if item.name.casefold() == "a.py"]
+        self.assertEqual(
+            [(item.name, item.read_text(encoding="utf-8")) for item in copies],
+            [("a.py", "base text\n")])
+
+    def test_a_name_that_is_not_utf8_is_not_listed_as_new(self):
+        repo, base_sha = self._make_repo()
+        name = "caf\ufffd.txt"
+        for added in (set(), {name}):
+            with self.subTest(added=added), \
+                    mock.patch.object(verify_mod, "_changed_paths",
+                                      return_value=([name], added, {})):
+                self._verify(repo, base_sha, "a.py")
+                self.assertFalse(
+                    (repo / ".rh-base" / "NEW_FILES.txt").exists())
+
+    def test_a_named_file_with_a_replacement_character_is_copied(self):
+        data = "a \ufffd b\n".encode("utf-8")
+        repo, base_sha = self._make_repo(extra=(("mark.txt", data, b"x\n"),))
+        self._verify(repo, base_sha, "mark.txt")
+        self.assertEqual((repo / ".rh-base" / "mark.txt").read_bytes(), data)
+
+    def test_a_copy_holds_the_bytes_of_the_base(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("cr.txt", b"one\rtwo\n", b"x\n"),))
+        self._verify(repo, base_sha, "cr.txt")
+        self.assertEqual(
+            (repo / ".rh-base" / "cr.txt").read_bytes(), b"one\rtwo\n")
+
+    def test_a_path_the_diff_has_is_never_listed_as_new(self):
+        repo, base_sha = self._make_repo()
+        real = gitutil.run
+
+        def no_lookup(args, **kwargs):
+            if args[0] == "cat-file":
+                raise gitutil.GitError("no such object")
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", no_lookup):
+            for named in ("a.py", "b.py"):
+                self._verify(repo, base_sha, named)
+                self.assertEqual(self._new_files(repo), ["b.py"])
+
+    def test_another_spelling_of_a_name_does_not_overwrite(self):
+        for first, second in (("a.py", "a.py."), ("a.py", "a.py "),
+                              ("caf\u00e9.py", "cafe\u0301.py")):
+            with self.subTest(second=second):
+                repo, base_sha = self._make_repo(extra=(
+                    ("other.txt", b"other\n", b"changed\n"),))
+                changed = ([first, second], set(),
+                           {first: "a.py", second: "other.txt"})
+                with mock.patch.object(verify_mod, "_changed_paths",
+                                       return_value=changed):
+                    self._verify(repo, base_sha, "b.py")
+                self.assertEqual(
+                    [item.read_text(encoding="utf-8")
+                     for item in (repo / ".rh-base").iterdir()
+                     if item.name != "NEW_FILES.txt"],
+                    ["base text\n"])
+
+    def test_a_failed_binary_git_call_reports_text(self):
+        repo, _base_sha = self._make_repo()
+        with self.assertRaises(gitutil.GitError) as caught:
+            gitutil.run(["show", "no-such:a.py"], cwd=str(repo), binary=True)
+        self.assertIn("no-such", caught.exception.stderr)
+        self.assertEqual(caught.exception.stdout, "")
+
+    def _staged(self, repo, base_sha, renamed, named="b.py"):
+        """The names in .rh-base/ when the diff has the ``{path: path at
+        the base}`` of ``renamed``."""
+        with mock.patch.object(verify_mod, "_changed_paths",
+                               return_value=(list(renamed), set(), renamed)):
+            self._verify(repo, base_sha, named)
+        return sorted(item.name for item in repo.glob(".rh-base/*"))
+
+    def test_no_spelling_of_an_agent_file_is_copied(self):
+        for path in ("CLAUDE.md.", "claude.md ", "CLAUDE.md::$DATA",
+                     ".claude./x.md"):
+            with self.subTest(path=path):
+                repo, base_sha = self._make_repo()
+                self.assertEqual(
+                    self._staged(repo, base_sha, {path: "a.py"}),
+                    ["NEW_FILES.txt"])
+
+    def test_the_name_of_a_skipped_file_stays_taken(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("bin.dat", b"\0\1", b"\0\2"),))
+        self.assertNotIn("BIN.DAT", self._staged(
+            repo, base_sha, {"bin.dat": "bin.dat", "BIN.DAT": "a.py"},
+            named="bin.dat"))
+
+    def test_agent_files_use_up_no_tries(self):
+        repo, base_sha = self._make_repo()
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
+            self.assertIn("a.py", self._staged(repo, base_sha, {
+                ".claude/1.md": "a.py", ".claude/2.md": "a.py",
+                "a.py": "a.py"}))
+
+    def test_a_big_file_no_finding_names_is_never_read(self):
+        repo, base_sha = self._make_repo()
+        real, shown = gitutil.run, []
+
+        def note_shows(args, **kwargs):
+            if args[:2] == ["cat-file", "blob"] or args[0] == "show":
+                shown.append(args[-1])
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", note_shows), \
+                mock.patch.object(verify_mod, "_BASE_CHANGED_BYTES", 3):
+            self._verify(repo, base_sha, "b.py")
+            self.assertEqual(shown, [])
+            self._verify(repo, base_sha, "a.py")
+            self.assertEqual(shown, [base_sha + ":a.py"])
+
+    def test_names_that_differ_in_case_are_two_files_on_linux(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("other.txt", b"other\n", b"changed\n"),))
+        real, read = gitutil.run, []
+
+        def note_reads(args, **kwargs):
+            if args[0] in ("cat-file", "show") and args[1] != "-s":
+                read.append(args[-1].split(":")[1])
+            return real(args, **kwargs)
+
+        renamed = {"a.py": "a.py", "A.PY": "other.txt"}
+        for folds, expected in ((True, ["a.py"]),
+                                (False, ["a.py", "other.txt"])):
+            read.clear()
+            with self.subTest(folds=folds), \
+                    mock.patch.object(verify_mod, "_NAMES_FOLD", folds,
+                                      create=True), \
+                    mock.patch.object(gitutil, "run", note_reads):
+                self._staged(repo, base_sha, renamed)
+                self.assertEqual(read, expected)
+
+    def test_a_folder_that_a_finding_names_is_not_copied(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("src/c.py", b"old\n", b"new\n"),))
+        self._verify(repo, base_sha, "src")
+        self.assertEqual(
+            (repo / ".rh-base" / "src" / "c.py").read_bytes(), b"old\n")
+
+    def test_a_folder_with_the_name_of_the_list_is_not_copied(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("NEW_FILES.txt/x.py", b"old\n", b"new\n"),))
+        self._verify(repo, base_sha, "NEW_FILES.txt/x.py")
+        self.assertEqual(self._new_files(repo), ["b.py"])
+
+    def test_copies_that_failed_are_not_promised(self):
+        repo, base_sha = self._make_repo()
+        with mock.patch.object(verify_mod, "_write_base_files",
+                               side_effect=ValueError("null byte")):
+            task = self._verify(repo, base_sha, "a.py")
+        self.assertIn("The pre-change base is unavailable", task)
+
+    def _new_files(self, repo):
+        return (repo / ".rh-base" / "NEW_FILES.txt").read_text(
+            encoding="utf-8").splitlines()
+
+    def test_a_named_agent_file_gets_no_base_copy(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("CLAUDE.md", b"old\n", b"new\n"),))
+        self._verify(repo, base_sha, "CLAUDE.md")
+        self.assertFalse((repo / ".rh-base" / "CLAUDE.md").exists())
+
+    def test_a_failed_diff_still_stages_the_named_files(self):
+        repo, base_sha = self._make_repo()
+        real = gitutil.run
+
+        def no_diff(args, **kwargs):
+            if args[0] == "diff":
+                raise gitutil.GitError("diff failed")
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", no_diff):
+            task = self._verify(repo, base_sha, "a.py")
+        self.assertTrue((repo / ".rh-base" / "a.py").is_file())
+        self.assertIn(".rh-base/", task)
+        self.assertNotIn("do not take it for new", task)
 
     def test_absolute_and_parent_paths_skipped(self):
         repo, base_sha = self._make_repo()

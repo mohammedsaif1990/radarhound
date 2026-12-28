@@ -16,6 +16,10 @@ An engine runs in a throw-away snapshot of the commit under review, with read,
 grep and glob tools only. It can read any file in that commit. It cannot write
 files or run shell commands; `rh canary` checks this before an engine is used.
 
+The verify step can also read the text that the changed files had before the
+change (`.rh-base/` in the snapshot), files that the change deletes included.
+A secret that a commit removes can therefore still reach the provider.
+
 The agent config in that commit (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
 `.codex/`, `.gemini/`, `.opencode/`, `opencode.json`, `.mcp.json`, `.env` and
 the like) is moved to `.rh-agent-files/<path>.txt` in the snapshot first, so a

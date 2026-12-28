@@ -16,6 +16,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 from .. import mrcontext as mrcontext_mod
@@ -306,11 +307,19 @@ def build_task(findings, context=None, base_available=False, note=None,
     if any(finding.get("ruled_out") for finding in findings):
         lines.append(RULED_OUT_INSTRUCTION)
         lines.append("")
-    if base_available:
+    if base_available == "named":
         lines.append(
-            "The pre-change version of each file named below is at "
-            "`.rh-base/<path>`; a path listed in "
-            "`.rh-base/NEW_FILES.txt` is new in this change. "
+            "The pre-change version of the files named below is at "
+            "`.rh-base/<path>`; a path listed in `.rh-base/NEW_FILES.txt` "
+            "is new in this change. Which other files changed is not "
+            "known. Compare before deciding `origin`."
+        )
+    elif base_available:
+        lines.append(
+            "The pre-change version of the files named below, and of most "
+            "other changed text files, is at `.rh-base/<path>`; a path "
+            "listed in `.rh-base/NEW_FILES.txt` is new in this change. A "
+            "file in neither place was not copied: do not take it for new. "
             "Compare before deciding `origin`."
         )
     else:
@@ -811,16 +820,75 @@ def _collect_base_paths(findings):
     return paths
 
 
+# Limits for the copies of changed files that no finding names.
+_BASE_CHANGED_MAX = 200
+_BASE_CHANGED_BYTES = 400000
+
+# Where a filesystem takes several spellings for one file (_copy_key).
+_NAMES_FOLD = sys.platform in ("win32", "cygwin", "darwin")
+
+
+def _agent_path(path):
+    """True for a path a coding agent loads by itself (#92): no base copy,
+    also when a finding names it."""
+    from ..snapshot import AGENT_NAMES
+
+    return any(part in AGENT_NAMES for part in _copy_key(path).split("/"))
+
+
+def _copy_key(path):
+    """One key for the spellings a filesystem can take for one file: the
+    case, NFC or NFD, and on Windows a dot or space at the end of a part
+    or a stream name after a colon."""
+    parts = unicodedata.normalize("NFC", path).casefold().split("/")
+    return "/".join(part.split(":")[0].rstrip(". ") for part in parts)
+
+
+def _changed_paths(snapshot, base_sha):
+    """``(paths, added, renamed)`` of the snapshot's commit against
+    ``base_sha``: the changed paths, the set of new ones, and
+    ``{new path: old path}`` of the renames; None when git fails."""
+    from .. import gitutil as gitutil_mod
+
+    try:
+        out = gitutil_mod.run(
+            ["diff", "--name-status", "--find-renames",
+             "--ignore-submodules=all", "-z",
+             # a base from a stored review must never read as an option
+             "--end-of-options", base_sha, "HEAD", "--"], cwd=str(snapshot))
+    except gitutil_mod.GitError:
+        return None
+    fields = iter(out.split("\0"))
+    paths, added, renamed = [], set(), {}
+    for status in fields:
+        if not status:
+            continue
+        path = next(fields, "")
+        if status.startswith("R"):
+            old, path = path, next(fields, "")
+            renamed[path] = old
+        elif status == "A":
+            added.add(path)
+        paths.append(path)
+    return paths, added, renamed
+
+
 def _write_base_files(snapshot, base_sha, findings):
     """Write pre-change file texts under ``<snapshot>/.rh-base/``.
 
-    For every distinct path from ``_collect_base_paths``, ``git show
-    <base_sha>:<path>`` (run with ``cwd=`` the snapshot, which is a
+    For every distinct path from ``_collect_base_paths``, and for the
+    changed text files of ``_changed_paths`` within the limits above (a
+    finding can turn on a changed file it does not name), ``git cat-file
+    blob <base_sha>:<path>`` (run with ``cwd=`` the snapshot, which is a
     worktree of the same repo) is written to ``.rh-base/<path>``. A
-    path absent at the base (``git cat-file -e`` fails) is listed in
-    ``.rh-base/NEW_FILES.txt``; any other git failure skips that file
-    silently. Returns True when the base was usable (``base_sha`` is
-    not None), else False. A binary or non-UTF-8 base file is skipped.
+    path absent at the base (``git cat-file -s`` fails) is listed in
+    ``.rh-base/NEW_FILES.txt``, unless the diff says it was there; any
+    other git failure skips that file silently. Returns False without a
+    ``base_sha``, "named" when only the named files are covered (the diff
+    failed), else True. A copy holds
+    the blob's bytes; a renamed file's holds the old ones, under the new
+    path. A file of ``_agent_path`` gets no copy, nor does a binary or
+    non-UTF-8 one, or an unnamed one over the size limit.
     """
     if not base_sha:
         return False
@@ -839,8 +907,22 @@ def _write_base_files(snapshot, base_sha, findings):
     except Exception:
         base_resolved = None
     new_files = []
-    for norm in _collect_base_paths(findings):
+    changes = _changed_paths(snapshot, base_sha)
+    changed, added, renamed = changes or ([], set(), {})
+    named = _collect_base_paths(findings)
+    taken = set(named)
+    others = [path for path in changed if path not in taken]
+    # sets: a commit can change tens of thousands of files
+    unnamed, in_diff = set(others), set(changed)
+    staged = tried = 0
+    written = set()  # the names that are taken
+    for norm in named + others:
         try:
+            source = renamed.get(norm, norm)
+            # a name that is not UTF-8 reads back with U+FFFD: git would
+            # not find it, and no file has that name
+            if "\ufffd" in norm + source:
+                continue
             target = base_dir / norm
             try:
                 resolved = target.resolve()
@@ -853,30 +935,59 @@ def _write_base_files(snapshot, base_sha, findings):
                     is_inside = str(resolved).startswith(str(base_resolved))
                 if not is_inside:
                     continue
+            # taken before any skip: another spelling of this name must
+            # not leave its own text here
+            folded = _copy_key(norm)
+            key = folded if _NAMES_FOLD else norm
+            # nor a file or a folder in the place of the list
+            no_copy = (_agent_path(norm) or key in written
+                       or folded.split("/")[0] == "new_files.txt")
+            written.add(key)
+            if norm in unnamed:
+                if norm in added:
+                    new_files.append(norm)
+                    continue
+                # the second bound is for a commit of binaries
+                if (no_copy or staged >= _BASE_CHANGED_MAX
+                        or tried >= 2 * _BASE_CHANGED_MAX):
+                    continue
+                tried += 1
             try:
-                gitutil_mod.run(
-                    ["cat-file", "-e", "%s:%s" % (base_sha, norm)],
+                size = int(gitutil_mod.run(
+                    ["cat-file", "-s", "%s:%s" % (base_sha, source)],
                     cwd=str(snapshot),
-                )
+                ))
             except gitutil_mod.GitError:
-                new_files.append(norm)
+                # the diff has it at the base: the lookup failed for
+                # another reason (a blob that is not there, say)
+                if norm not in in_diff or norm in added:
+                    new_files.append(norm)
                 continue
             except Exception:
                 continue
+            if no_copy or (norm in unnamed and size > _BASE_CHANGED_BYTES):
+                continue
             try:
-                text = gitutil_mod.run(
-                    ["show", "%s:%s" % (base_sha, norm)],
-                    cwd=str(snapshot),
+                data = gitutil_mod.run(
+                    # fails on a folder, where show gives its listing
+                    ["cat-file", "blob", "%s:%s" % (base_sha, source)],
+                    cwd=str(snapshot), binary=True,
                 )
+                # the verifier reads text: this raises on a blob that is not
+                data.decode("utf-8")
             except gitutil_mod.GitError:
                 continue
             except UnicodeDecodeError:
                 continue
             except Exception:
                 continue
+            if b"\0" in data:
+                continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text or "", encoding="utf-8")
+                target.write_bytes(data)
+                if norm in unnamed:
+                    staged += 1
             except (OSError, UnicodeDecodeError, UnicodeEncodeError):
                 continue
             except Exception:
@@ -890,7 +1001,7 @@ def _write_base_files(snapshot, base_sha, findings):
                 "\n".join(new_files) + "\n", encoding="utf-8")
         except Exception:
             pass
-    return True
+    return "named" if changes is None else True
 
 
 def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
@@ -968,9 +1079,9 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
                   file=sys.stderr)
     batches = list(_batches(findings, depth))
     try:
-        base_available = bool(_write_base_files(snapshot, base_sha, findings))
+        base_available = _write_base_files(snapshot, base_sha, findings)
     except Exception:
-        base_available = bool(base_sha)
+        base_available = False  # do not promise copies that may be missing
     kept_by_batch = [None] * len(batches)
     refuted_by_batch = [None] * len(batches)
     record_by_batch = [None] * len(batches)

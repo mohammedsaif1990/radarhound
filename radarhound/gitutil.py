@@ -21,13 +21,14 @@ class GitError(Exception):
         self.returncode = returncode
 
 
-def run(args, cwd=None, env=None, timeout=None, config=()):
+def run(args, cwd=None, env=None, timeout=None, config=(), binary=False):
     """Run ``git <args>`` in ``cwd`` and return stdout as text.
 
     ``env`` (a dict) is merged over the current environment when given,
     so callers can set ``GIT_INDEX_FILE`` without touching the process
     environment. Each ``config`` entry (``"name=value"``) holds for this
-    command only.
+    command only. With ``binary``, stdout is returned as the bytes git
+    wrote; a :class:`GitError` carries text either way.
     """
     cmd = ["git"]
     for item in config:
@@ -43,10 +44,10 @@ def run(args, cwd=None, env=None, timeout=None, config=()):
             cmd,
             cwd=str(cwd) if cwd is not None else None,
             capture_output=True,
-            text=True,
-            encoding="utf-8", errors="replace",
             env=merged,
             timeout=timeout,
+            **({} if binary else
+               {"text": True, "encoding": "utf-8", "errors": "replace"}),
         )
     except FileNotFoundError as exc:
         raise GitError("git executable not found: %s" % exc)
@@ -57,13 +58,16 @@ def run(args, cwd=None, env=None, timeout=None, config=()):
             "git %s timed out after %s s" % (" ".join(cmd[1:]), timeout),
             stderr="", returncode=-1)
     if completed.returncode != 0:
-        err = (completed.stderr or "").strip()
+        out, err = completed.stdout or "", completed.stderr or ""
+        if binary:
+            out, err = (data.decode("utf-8", "replace") if data else ""
+                        for data in (out, err))
         raise GitError(
             "git %s failed (exit %d): %s"
-            % (" ".join(cmd[1:]), completed.returncode, err),
-            stderr=completed.stderr or "",
+            % (" ".join(cmd[1:]), completed.returncode, err.strip()),
+            stderr=err,
             returncode=completed.returncode,
-            stdout=completed.stdout or "",
+            stdout=out,
         )
     return completed.stdout
 
