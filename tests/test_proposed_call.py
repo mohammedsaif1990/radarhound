@@ -564,8 +564,7 @@ class BaseFilesTest(unittest.TestCase):
             with self.subTest(path=path):
                 repo, base_sha = self._make_repo()
                 self.assertEqual(
-                    self._staged(repo, base_sha, {path: "a.py"}),
-                    ["NEW_FILES.txt"])
+                    self._staged(repo, base_sha, {path: "a.py"}), [])
 
     def test_the_name_of_a_skipped_file_stays_taken(self):
         repo, base_sha = self._make_repo(extra=(
@@ -617,6 +616,36 @@ class BaseFilesTest(unittest.TestCase):
                     mock.patch.object(gitutil, "run", note_reads):
                 self._staged(repo, base_sha, renamed)
                 self.assertEqual(read, expected)
+
+    def test_a_name_no_file_has_is_not_new_and_blocks_no_copy(self):
+        for named in ("A.py", "nowhere.py"):
+            with self.subTest(named=named):
+                repo, base_sha = self._make_repo()
+                self._verify(repo, base_sha, named)
+                self.assertEqual(self._new_files(repo), ["b.py"])
+                self.assertEqual(
+                    [item.name for item in (repo / ".rh-base").iterdir()
+                     if item.name != "NEW_FILES.txt"], ["a.py"])
+
+    def test_macos_takes_a_colon_or_a_dot_as_part_of_a_name(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("other.txt", b"other\n", b"changed\n"),))
+        for second, expected in (("a.py:1", 2), ("a.py.", 2), ("A.PY", 1)):
+            with self.subTest(second=second), \
+                    mock.patch.object(verify_mod, "_NAMES_FOLD", "macos"), \
+                    mock.patch.object(gitutil, "run",
+                                      wraps=gitutil.run) as run:
+                self._staged(repo, base_sha,
+                             {"a.py": "a.py", second: "other.txt"})
+                blobs = [call for call in run.call_args_list
+                         if call.args[0][:2] == ["cat-file", "blob"]]
+                self.assertEqual(len(blobs), expected)
+
+    def test_a_base_that_reads_as_an_option_is_unavailable(self):
+        repo, _base_sha = self._make_repo()
+        task = self._verify(repo, "--path=x", "a.py")
+        self.assertIn("The pre-change base is unavailable", task)
+        self.assertFalse((repo / ".rh-base").exists())
 
     def test_a_folder_that_a_finding_names_is_not_copied(self):
         repo, base_sha = self._make_repo(extra=(
