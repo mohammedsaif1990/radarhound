@@ -814,7 +814,7 @@ def _collect_base_paths(findings):
 
 # Limits for the copies of changed files that no finding names.
 _BASE_CHANGED_MAX = 200
-_BASE_CHANGED_CHARS = 400000
+_BASE_CHANGED_BYTES = 400000
 
 
 def _agent_path(path):
@@ -826,18 +826,32 @@ def _agent_path(path):
 
 
 def _changed_paths(snapshot, base_sha):
-    """Paths the snapshot's commit changes against ``base_sha``, without
-    those of ``_agent_path``."""
+    """``(paths, added, renamed)`` of the snapshot's commit against
+    ``base_sha``: the changed paths, the set of new ones, and
+    ``{new path: old path}`` of the renames."""
     from .. import gitutil as gitutil_mod
 
     try:
         out = gitutil_mod.run(
-            ["diff", "--name-only", "--no-renames", "--ignore-submodules=all",
-             "-z", base_sha, "HEAD", "--"], cwd=str(snapshot))
+            ["diff", "--name-status", "--find-renames",
+             "--ignore-submodules=all", "-z",
+             # a base from a stored review must never read as an option
+             "--end-of-options", base_sha, "HEAD", "--"], cwd=str(snapshot))
     except gitutil_mod.GitError:
-        return []
-    return [path for path in out.split("\0")
-            if path and not _agent_path(path)]
+        return [], set(), {}
+    fields = iter(out.split("\0"))
+    paths, added, renamed = [], set(), {}
+    for status in fields:
+        if not status:
+            continue
+        path = next(fields, "")
+        if status.startswith("R"):
+            old, path = path, next(fields, "")
+            renamed[path] = old
+        elif status == "A":
+            added.add(path)
+        paths.append(path)
+    return paths, added, renamed
 
 
 def _write_base_files(snapshot, base_sha, findings):
@@ -851,7 +865,9 @@ def _write_base_files(snapshot, base_sha, findings):
     path absent at the base (``git cat-file -e`` fails) is listed in
     ``.rh-base/NEW_FILES.txt``; any other git failure skips that file
     silently. Returns True when the base was usable (``base_sha`` is
-    not None), else False. A binary or non-UTF-8 base file is skipped.
+    not None), else False. A renamed file's copy is its old text, under
+    the new path. A file of ``_agent_path`` gets no copy. An unnamed
+    binary or non-UTF-8 base file is skipped.
     """
     if not base_sha:
         return False
@@ -870,10 +886,10 @@ def _write_base_files(snapshot, base_sha, findings):
     except Exception:
         base_resolved = None
     new_files = []
-    named = [path for path in _collect_base_paths(findings)
-             if not _agent_path(path)]
-    others = [path for path in _changed_paths(snapshot, base_sha)
-              if path not in set(named)][:_BASE_CHANGED_MAX]
+    changed, added, renamed = _changed_paths(snapshot, base_sha)
+    named = _collect_base_paths(findings)
+    others = [path for path in changed if path not in set(named)]
+    staged = 0
     for norm in named + others:
         try:
             target = base_dir / norm
@@ -888,9 +904,16 @@ def _write_base_files(snapshot, base_sha, findings):
                     is_inside = str(resolved).startswith(str(base_resolved))
                 if not is_inside:
                     continue
+            if norm in others:
+                if norm in added:
+                    new_files.append(norm)
+                    continue
+                if staged >= _BASE_CHANGED_MAX:
+                    continue
+            source = renamed.get(norm, norm)
             try:
                 gitutil_mod.run(
-                    ["cat-file", "-e", "%s:%s" % (base_sha, norm)],
+                    ["cat-file", "-e", "%s:%s" % (base_sha, source)],
                     cwd=str(snapshot),
                 )
             except gitutil_mod.GitError:
@@ -898,9 +921,11 @@ def _write_base_files(snapshot, base_sha, findings):
                 continue
             except Exception:
                 continue
+            if _agent_path(norm):
+                continue
             try:
                 text = gitutil_mod.run(
-                    ["show", "%s:%s" % (base_sha, norm)],
+                    ["show", "%s:%s" % (base_sha, source)],
                     cwd=str(snapshot),
                 )
             except gitutil_mod.GitError:
@@ -909,12 +934,17 @@ def _write_base_files(snapshot, base_sha, findings):
                 continue
             except Exception:
                 continue
-            if norm in others and (len(text) > _BASE_CHANGED_CHARS
-                                   or "\0" in text):
+            # git's output is decoded with U+FFFD for bytes that are not
+            # UTF-8: such a copy would not be the file
+            if norm in others and (
+                    "\0" in text or "\ufffd" in text
+                    or len(text.encode("utf-8")) > _BASE_CHANGED_BYTES):
                 continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text or "", encoding="utf-8")
+                if norm in others:
+                    staged += 1
             except (OSError, UnicodeDecodeError, UnicodeEncodeError):
                 continue
             except Exception:

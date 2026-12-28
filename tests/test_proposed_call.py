@@ -373,7 +373,7 @@ class BaseFilesTest(unittest.TestCase):
         self.assertFalse((repo / ".rh-base" / "same.py").exists())
 
     def test_a_big_or_binary_file_is_staged_only_when_named(self):
-        big = b"x" * (verify_mod._BASE_CHANGED_CHARS + 1)
+        big = b"x" * (verify_mod._BASE_CHANGED_BYTES + 1)
         repo, base_sha = self._make_repo(extra=(
             ("big.txt", big, b"small\n"),
             ("edge.txt", big[1:], b"small\n"),
@@ -392,6 +392,58 @@ class BaseFilesTest(unittest.TestCase):
             self._verify(repo, base_sha, "b.py")
         self.assertTrue((repo / ".rh-base" / "a.py").is_file())
         self.assertFalse((repo / ".rh-base" / "c.py").exists())
+
+    def test_the_limit_counts_only_the_copies(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("0.bin", b"\0\1", b"\0\2"),))
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
+            self._verify(repo, base_sha, "b.py")
+        self.assertTrue((repo / ".rh-base" / "a.py").is_file())
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 0):
+            self._verify(repo, base_sha, "a.py")
+        self.assertIn("b.py", self._new_files(repo))
+
+    def test_a_new_agent_file_that_a_finding_names_is_listed(self):
+        repo, base_sha = self._make_repo()
+        (repo / "CLAUDE.md").write_text("rules\n", encoding="utf-8")
+        _git(repo, "add", "-f", "CLAUDE.md")
+        _git(repo, "commit", "-m", "rules")
+        self._verify(repo, base_sha, "CLAUDE.md")
+        self.assertIn("CLAUDE.md", self._new_files(repo))
+        self.assertFalse((repo / ".rh-base" / "CLAUDE.md").exists())
+
+    def test_a_base_that_reads_as_an_option_writes_no_file(self):
+        repo, _base_sha = self._make_repo()
+        target = repo / "keep.txt"
+        target.write_text("precious\n", encoding="utf-8")
+        self._verify(repo, "--output=" + str(target), "a.py")
+        self.assertEqual(target.read_text(encoding="utf-8"), "precious\n")
+
+    def test_a_file_that_is_not_utf8_or_too_many_bytes_is_left_out(self):
+        wide = "\u00e9".encode("utf-8") * (
+            verify_mod._BASE_CHANGED_BYTES // 2 + 1)
+        repo, base_sha = self._make_repo(extra=(
+            ("latin.txt", b"caf\xe9\n", b"x\n"),
+            ("wide.txt", wide, b"x\n"),
+        ))
+        self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "latin.txt").exists())
+        self.assertFalse((repo / ".rh-base" / "wide.txt").exists())
+
+    def test_a_renamed_file_has_its_old_text_and_is_not_new(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("old.py", b"one\ntwo\nthree\n", b"one\ntwo\nthree\n"),))
+        _git(repo, "mv", "old.py", "moved.py")
+        _git(repo, "commit", "-m", "move")
+        self._verify(repo, base_sha, "b.py")
+        self.assertEqual(
+            (repo / ".rh-base" / "moved.py").read_text(encoding="utf-8"),
+            "one\ntwo\nthree\n")
+        self.assertNotIn("moved.py", self._new_files(repo))
+
+    def _new_files(self, repo):
+        return (repo / ".rh-base" / "NEW_FILES.txt").read_text(
+            encoding="utf-8").splitlines()
 
     def test_a_named_agent_file_gets_no_base_copy(self):
         repo, base_sha = self._make_repo(extra=(
