@@ -13,7 +13,7 @@ from . import running
 # its test suite works in, which stays behind when a test run is killed.
 PREFIXES = ("rh-env-", "rh-canary-", "rh-learn-", "rh-doctype-",
             "rh-eval-", "rh-snap-", "rh-idx-", "rh-tests-",
-            "rh-router-")
+            "rh-router-", "rh-parse-")
 MAX_AGE_S = 24 * 3600
 LIMIT = 500
 STAMP = "rh-sweep-stamp"
