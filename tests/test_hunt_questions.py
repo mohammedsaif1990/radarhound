@@ -760,7 +760,12 @@ class ReviewQuestionsB7Test(unittest.TestCase):
         self.assertEqual(len(payload_q["questions"]), 2)
         md = output_mod.render_markdown(payload_q, chunks, scope)
         self.assertIn("## Questions checked", md)
-        self.assertIn("Dropped:", md)
+        self.assertIn(
+            "Dropped: 1 question (cap 1, near-duplicate 0, triage 0)", md)
+        payload_two = dict(payload_q, questions=questions + [questions[1]])
+        self.assertIn(
+            "Dropped: 2 questions (cap 2, near-duplicate 0, triage 0)",
+            output_mod.render_markdown(payload_two, chunks, scope))
         self.assertIn("1. a.py:10 [risk 5]", md)
         payload_s = output_mod.build_payload(
             "r2", scope, decision, chunks, [], [], [], [],
