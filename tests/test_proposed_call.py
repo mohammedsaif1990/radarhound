@@ -441,6 +441,52 @@ class BaseFilesTest(unittest.TestCase):
             "one\ntwo\nthree\n")
         self.assertNotIn("moved.py", self._new_files(repo))
 
+    def test_the_list_of_new_files_is_never_a_copy(self):
+        repo, _base_sha = self._make_repo()
+        (repo / "NEW_FILES.txt").write_text("a.py\n", encoding="utf-8")
+        _git(repo, "add", "NEW_FILES.txt")
+        _git(repo, "commit", "-m", "list")
+        base_sha = _git(repo, "rev-parse", "HEAD").strip()
+        (repo / "NEW_FILES.txt").write_text("x\n", encoding="utf-8")
+        _git(repo, "commit", "-am", "edit")
+        self._verify(repo, base_sha, "NEW_FILES.txt")
+        self.assertFalse((repo / ".rh-base" / "NEW_FILES.txt").exists())
+
+    def test_the_paths_tried_have_a_limit_too(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("0.bin", b"\0\1", b"\0\2"),
+            ("1.bin", b"\0\1", b"\0\2"),))
+        with mock.patch.object(verify_mod, "_BASE_CHANGED_MAX", 1):
+            self._verify(repo, base_sha, "b.py")
+        self.assertFalse((repo / ".rh-base" / "a.py").exists())
+
+    def test_a_named_binary_file_gets_no_base_copy(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("bin.dat", b"\0\1\2", b"\0\3"),))
+        self._verify(repo, base_sha, "bin.dat")
+        self.assertFalse((repo / ".rh-base" / "bin.dat").exists())
+
+    def test_a_second_path_in_another_case_does_not_overwrite(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("other.txt", b"other\n", b"changed\n"),))
+        changed = (["a.py", "A.PY"], set(), {"A.PY": "other.txt"})
+        with mock.patch.object(verify_mod, "_changed_paths",
+                               return_value=changed):
+            self._verify(repo, base_sha, "b.py")
+        copies = [item for item in (repo / ".rh-base").iterdir()
+                  if item.name.casefold() == "a.py"]
+        self.assertEqual(
+            [(item.name, item.read_text(encoding="utf-8")) for item in copies],
+            [("a.py", "base text\n")])
+
+    def test_a_name_that_is_not_utf8_is_not_listed_as_new(self):
+        repo, base_sha = self._make_repo()
+        changed = (["caf\ufffd.txt"], set(), {})
+        with mock.patch.object(verify_mod, "_changed_paths",
+                               return_value=changed):
+            self._verify(repo, base_sha, "a.py")
+        self.assertFalse((repo / ".rh-base" / "NEW_FILES.txt").exists())
+
     def _new_files(self, repo):
         return (repo / ".rh-base" / "NEW_FILES.txt").read_text(
             encoding="utf-8").splitlines()

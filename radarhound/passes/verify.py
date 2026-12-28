@@ -866,8 +866,8 @@ def _write_base_files(snapshot, base_sha, findings):
     ``.rh-base/NEW_FILES.txt``; any other git failure skips that file
     silently. Returns True when the base was usable (``base_sha`` is
     not None), else False. A renamed file's copy is its old text, under
-    the new path. A file of ``_agent_path`` gets no copy. An unnamed
-    binary or non-UTF-8 base file is skipped.
+    the new path. A file of ``_agent_path`` gets no copy, nor does a
+    binary or non-UTF-8 one, or an unnamed one over the size limit.
     """
     if not base_sha:
         return False
@@ -889,7 +889,9 @@ def _write_base_files(snapshot, base_sha, findings):
     changed, added, renamed = _changed_paths(snapshot, base_sha)
     named = _collect_base_paths(findings)
     others = [path for path in changed if path not in set(named)]
-    staged = 0
+    staged = tried = 0
+    # casefolded names that are taken: the list's own, then each copy
+    written = {"new_files.txt"}
     for norm in named + others:
         try:
             target = base_dir / norm
@@ -908,9 +910,16 @@ def _write_base_files(snapshot, base_sha, findings):
                 if norm in added:
                     new_files.append(norm)
                     continue
-                if staged >= _BASE_CHANGED_MAX:
+                # the second bound is for a commit of binaries
+                if (staged >= _BASE_CHANGED_MAX
+                        or tried >= 2 * _BASE_CHANGED_MAX):
                     continue
+                tried += 1
             source = renamed.get(norm, norm)
+            # a name that is not UTF-8 reads back with U+FFFD: git would
+            # not find it, and it would be listed as new
+            if "\ufffd" in source:
+                continue
             try:
                 gitutil_mod.run(
                     ["cat-file", "-e", "%s:%s" % (base_sha, source)],
@@ -921,7 +930,7 @@ def _write_base_files(snapshot, base_sha, findings):
                 continue
             except Exception:
                 continue
-            if _agent_path(norm):
+            if _agent_path(norm) or norm.casefold() in written:
                 continue
             try:
                 text = gitutil_mod.run(
@@ -936,13 +945,14 @@ def _write_base_files(snapshot, base_sha, findings):
                 continue
             # git's output is decoded with U+FFFD for bytes that are not
             # UTF-8: such a copy would not be the file
-            if norm in others and (
-                    "\0" in text or "\ufffd" in text
-                    or len(text.encode("utf-8")) > _BASE_CHANGED_BYTES):
+            if "\0" in text or "\ufffd" in text or (
+                    norm in others
+                    and len(text.encode("utf-8")) > _BASE_CHANGED_BYTES):
                 continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text or "", encoding="utf-8")
+                written.add(norm.casefold())
                 if norm in others:
                     staged += 1
             except (OSError, UnicodeDecodeError, UnicodeEncodeError):
