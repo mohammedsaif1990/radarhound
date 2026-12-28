@@ -19,6 +19,7 @@ change behaviour.
   so (#528).
 - A `git` or `glab` that could not be started (access denied, for example) gave a
   traceback; it is now said in one line.
+- The report's `Dropped:` line under "Questions checked" now says that it counts questions.
 - The verifier had the pre-change copy of only the files a finding names, so a finding that turned on
   another changed file stayed unsure. It now has the copy of every changed text file (up to 200).
 
