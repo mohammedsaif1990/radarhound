@@ -3,7 +3,16 @@ so no confirmed finding is missing from the report."""
 
 import unittest
 
+from radarhound import review as review_mod
 from tests.test_pre_existing_headings import _finding, _render, _section
+
+NOTE = "Note: it also cites lines this change added or rewrote"
+
+
+def _listed(finding):
+    return _section(_render([finding]),
+                    "## Pre-existing (not from this change)",
+                    "## Tests and docs")
 
 
 class PreExistingMembersTest(unittest.TestCase):
@@ -22,6 +31,26 @@ class PreExistingMembersTest(unittest.TestCase):
         self.assertIn("  - Also: Major: Second pull job skips the lock "
                       "(app.py:40)", pre)
         self.assertEqual(pre.count("Also:"), 1)
+
+    def test_the_list_and_the_file_say_new_code_is_cited(self):
+        finding = _finding("Old bug", "code", "pre-existing", "Major",
+                           cites_new_code=True)
+        self.assertIn("  - " + NOTE, _listed(finding))
+        self.assertIn(NOTE, "\n".join(
+            review_mod._pre_existing_entry_lines(finding)))
+
+    def test_a_member_that_cites_new_code_is_noted(self):
+        head = _finding("Old bug", "code", "pre-existing", "Major",
+                        group=1, group_head=True, also=[
+                            {"origin": "pre-existing",
+                             "cites_new_code": True}])
+        self.assertIn("  - " + NOTE, _listed(head))
+
+    def test_no_note_without_new_code(self):
+        finding = _finding("Old bug", "code", "pre-existing", "Major")
+        self.assertNotIn(NOTE, _listed(finding))
+        self.assertNotIn(NOTE, "\n".join(
+            review_mod._pre_existing_entry_lines(finding)))
 
 
 if __name__ == "__main__":

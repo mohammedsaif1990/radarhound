@@ -410,6 +410,10 @@ def base_line_counter(repo, base_sha):
     return count
 
 
+# A shorter added line ("}", "return None") says nothing about new code.
+_TELLING_LINE = 12
+
+
 def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
     """A finding on code this change added is never pre-existing, and
     one whose cause the change does not touch is never introduced.
@@ -547,7 +551,14 @@ def correct_origins(findings, scope, diff_text_by_file, base_lines=None):
             # mix of new and context lines): it cannot be older code.
             why = "the code it cites is not in this file before the change"
         else:
-            if cited is None or not all(number in added for number in cited):
+            if cited is None:
+                continue
+            if not all(number in added for number in cited):
+                # The verifier's word stays: the defect may be older. The
+                # report says that new code is cited too (#528).
+                if any(len(added.get(number, "").strip()) >= _TELLING_LINE
+                       for number in cited):
+                    finding["cites_new_code"] = True
                 continue
             # A rewritten line is not proof of new code: the cited part may
             # be the half the change kept.

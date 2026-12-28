@@ -96,6 +96,21 @@ def _budget():
     return budget_mod.Budget(40, 30)
 
 
+class MemberCitesNewCodeTest(unittest.TestCase):
+    def test_a_members_new_code_stays_in_the_head_entry(self):
+        tmp = Path(tempfile.mkdtemp(prefix="rh-test-b528-group-")).resolve()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        fake = FakeEngine(
+            responses=json.dumps({"groups": [[1, 3], [2], [4]]}))
+        findings = _four_findings()
+        findings[2]["cites_new_code"] = True
+        group_mod.group_findings(
+            findings, fake, "fake", config_mod.default_config(), str(tmp),
+            _budget(), str(tmp / "calls.jsonl"), "r1",
+            raw_dir=str(tmp / "raw"))
+        self.assertTrue(findings[0]["also"][0].get("cites_new_code"))
+
+
 class ParseGroupsTest(unittest.TestCase):
     def test_basic_appends_missing_as_singles(self):
         self.assertEqual(
