@@ -11,6 +11,9 @@ change behaviour.
 - The report says when `questions_per_mr` or `questions_per_file` is set above its
   default, since each kept question can cost an engine call (#501).
 
+### Fixed
+- A changed file that does not parse was not reported by the review that read it. Python files, and JavaScript files when `node` is installed, are now parsed without a model call: a file that parsed before the change and does not now is a Critical finding when no newer version of the language would accept the error (an unclosed string or bracket, a wrong indent; in JavaScript, with Node 18 or newer). Any other parse error, a file that did not parse before either and a file that could not be checked are named in a note (#494).
+
 ## [0.1.23] - 2026-12-27
 
 After upgrading, run `rh canary` again: an earlier run may have counted a step that

@@ -4707,6 +4707,18 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             _engine_notes.append(
                 "worker entry check failed (%s)" % type(exc).__name__)
         findings_mod.mark_changed_lines(kept, scope, diff_text_by_file)
+        # After the line marks: a file that does not parse is not about
+        # whether the change added the line the checker stopped at.
+        try:
+            from . import parsecheck as parsecheck_mod
+            broken, unparsed = parsecheck_mod.parse_findings(root, scope, cfg)
+            kept.extend(broken)
+            _engine_notes.extend(unparsed)
+        except Exception as exc:
+            print("radarhound: parse check failed: %s" % exc,
+                  file=sys.stderr)
+            _engine_notes.append(
+                "parse check failed (%s)" % type(exc).__name__)
         _pre_range = "%s..%s" % (scope.range_from, scope.head_sha)
         if not _pre_existing_on:
             append_pre_existing_md(
