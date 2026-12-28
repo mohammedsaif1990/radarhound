@@ -428,20 +428,26 @@ CITES_NEW_CODE = ("it also cites lines this change added or rewrote: check "
 def new_code_note(finding):
     """What to say when a pre-existing finding, or a member of its group,
     cites new code too; None when none does."""
-    if finding.get("cites_new_code"):
-        return CITES_NEW_CODE
     also = finding.get("also")
-    places = [_where(item)
-              for item in (also if isinstance(also, list) else [])
-              if isinstance(item, dict) and item.get("cites_new_code")]
-    if not places:
-        return None
+    members = [item for item in (also if isinstance(also, list) else [])
+               if isinstance(item, dict) and item.get("cites_new_code")]
+    head = bool(finding.get("cites_new_code"))
+    if not members:
+        return CITES_NEW_CODE if head else None
     # The note stands under the head: say whose lines these are.
-    return ("the %s at %s grouped under it %s lines this change added or "
-            "rewrote: check that they handle it" % (
-                "finding" if len(places) == 1 else "findings",
-                ", ".join(places),
-                "cites" if len(places) == 1 else "cite"))
+    named = [_where(item) for item in members if item.get("file")]
+    unnamed = len(members) - len(named)
+    who = ["it"] if head else []
+    if named:
+        who.append("the %s at %s" % (
+            "finding" if len(named) == 1 else "findings", ", ".join(named)))
+    if unnamed:
+        who.append("%d %s with no file location" % (
+            unnamed, "finding" if unnamed == 1 else "findings"))
+    return ("%s grouped under it %s lines this change added or rewrote: "
+            "check that they handle it" % (
+                " and ".join(who),
+                "cite" if head or len(members) > 1 else "cites"))
 
 
 def source_unread_run_note(findings, most=3):
