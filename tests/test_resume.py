@@ -753,6 +753,18 @@ class ResumeDryRunAfterStateAdvancedTest(unittest.TestCase):
         self.assertIsNone(info["json"])
         self.assertIn("would resume", out.getvalue())
 
+        # a stored base that git would read as an option
+        source["base_sha"] = "--output=x"
+        (reviews_dir / (source["id"] + ".json")).write_text(
+            json.dumps(source), encoding="utf-8")
+        with redirect_stdout(out), redirect_stderr(err), \
+                self.assertRaises(SystemExit) as refused:
+            run_review(repo=repo, dry_run=True, resume=True,
+                       engines={"fake": FakeEngine(responses=respond)})
+        self.assertEqual(refused.exception.code, 2)
+        self.assertIn("cannot rebuild the scope of the source review",
+                      err.getvalue())
+
 
 class ResumeSourceRangeMissingTest(unittest.TestCase):
     """T2 (Do 1): an empty source range_from refuses with a rebuild note."""

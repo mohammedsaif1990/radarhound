@@ -20,6 +20,7 @@ change behaviour.
 - A `git` or `glab` that could not be started (access denied, for example) gave a
   traceback; it is now said in one line.
 - The report's `Dropped:` line under "Questions checked" now says that it counts questions.
+- A `--base`, `--head` or `target_branch` that starts with `-` reached git as an option, and the review could then cover nothing without saying why. Such a name is now refused before git gets it, also when a stored review is resumed.
 - The verifier had the pre-change copy of only the files a finding names, so a finding that turned on
   another changed file stayed unsure. It now has the copy of every changed text file (up to 200).
 

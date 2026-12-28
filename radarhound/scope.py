@@ -326,6 +326,20 @@ def changed_files(repo, start, head_sha):
     return files
 
 
+def refuse_option(what, name):
+    """Raise GitError when git would read ``name`` as an option.
+
+    No branch, tag or commit id starts with "-"; ``what`` is the flag or
+    setting that gave the name.
+    """
+    from . import gitutil
+
+    if str(name).startswith("-"):
+        raise gitutil.GitError(
+            "%s %r reads as an option, not as a branch, tag or commit"
+            % (what, name))
+
+
 def resolve(repo, base=None, head=None, full=False, state=None, key=None):
     """Resolve the diff scope for ``head`` against ``base`` (or state).
 
@@ -340,10 +354,13 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
 
     repo = Path(repo)
     head_ref = head if head is not None else "HEAD"
+    refuse_option("--head", head_ref)
     head_sha = gitutil.run(["rev-parse", head_ref], cwd=repo).strip()
     from_config = base is None
     if from_config:
         base = config_mod.load(repo).target_branch
+    # merge-base would take it for an option and answer without a base
+    refuse_option("target_branch" if from_config else "--base", base)
     try:
         merge_base = gitutil.run(
             ["merge-base", base, head_ref], cwd=repo).strip()
