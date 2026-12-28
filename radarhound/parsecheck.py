@@ -173,8 +173,11 @@ def _blob(root, sha, path):
         raise _Unchecked("git could not read it")
     if not entry or entry[0] not in ("100644", "100755"):
         return None
-    done = subprocess.run(["git", "cat-file", "blob", entry[2]],
-                          cwd=str(root), capture_output=True)
+    try:
+        done = subprocess.run(["git", "cat-file", "blob", entry[2]],
+                              cwd=str(root), capture_output=True)
+    except OSError:
+        raise _Unchecked("git could not read it")
     if done.returncode != 0:
         raise _Unchecked("git could not read it")
     return done.stdout

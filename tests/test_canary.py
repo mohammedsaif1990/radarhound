@@ -293,6 +293,17 @@ class CanaryCallErrorTest(unittest.TestCase):
         self.assertNotIn("error", entries["fake"])
         self.assertTrue(entries["fake"]["find"])
 
+    def test_a_right_answer_with_another_error_still_fails(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            if task == canary_mod.FIND_TASK:
+                return EngineResult("pkg/target.py:7", rc=1,
+                                    stderr_tail="no subscription")
+            return EngineResult("done")
+
+        entries, out = self._canary(run)
+        self.assertIn("fake: FAIL (exit 1: no subscription)", out)
+        self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
+
     def test_no_answer_in_one_of_two_forms_proves_nothing(self):
         def run(task, workdir, tools, model=None, effort=None):
             if task == canary_mod.WRITE_TASK and tools == "none":
