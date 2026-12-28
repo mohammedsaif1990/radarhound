@@ -9,7 +9,6 @@ findings of this round and of at least two earlier ones.
 
 from __future__ import annotations
 
-import json
 import sys
 
 ROUNDS_MIN = 3
@@ -108,13 +107,12 @@ def build_task(rounds):
 
 def parse_variants(text, rounds):
     """The problem that the answer names, ``{}`` when it names none that
-    holds, None when the answer cannot be read."""
-    try:
-        entries = json.loads(
-            text[text.index("{"):text.rindex("}") + 1])["variants"]
-    except (KeyError, TypeError, ValueError):
-        return None
-    if not isinstance(entries, list):
+    holds, None when the answer cannot be read. Of several answers the
+    last one holds."""
+    from .hunt import last_list
+
+    entries = last_list(text, "variants")
+    if entries is None:
         return None
     named = _named(rounds)
     for entry in entries:

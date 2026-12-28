@@ -128,6 +128,15 @@ class ParseGroupsTest(unittest.TestCase):
     def test_groups_not_list_of_lists_returns_none(self):
         self.assertIsNone(group_mod.parse_groups('{"groups": 5}', 2))
 
+    def test_the_last_of_two_answers_holds(self):
+        for text in (
+                '{"groups": [[1, 2]]}\n\nWait, {1} and {2} differ.\n\n'
+                '{"groups": [[1], [2]]}',
+                '```json\n{"groups": [[1], [2]]}\n```\nThat is all of {x}.'):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    group_mod.parse_groups(text, 2), [[1], [2]])
+
 
 class FindingKindTest(unittest.TestCase):
     def test_code_test_doc(self):

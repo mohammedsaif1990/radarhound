@@ -126,6 +126,14 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(
             variants_mod.parse_variants('{"variants": []}', self.ROUNDS), {})
 
+    def test_the_last_of_two_answers_holds(self):
+        full = json.dumps({"variants": [ANSWER]})
+        none = '{"variants": []}'
+        self.assertEqual(variants_mod.parse_variants(
+            full + "\nNo, they differ.\n" + none, self.ROUNDS), {})
+        self.assertEqual(variants_mod.parse_variants(
+            none + "\nNo, they are one.\n" + full, self.ROUNDS)["rounds"], 3)
+
 
 class ReportTest(unittest.TestCase):
     def test_the_section_names_the_problem_and_its_findings(self):
