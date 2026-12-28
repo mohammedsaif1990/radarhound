@@ -18,6 +18,7 @@ from pathlib import Path
 from radarhound import budget as budget_mod
 from radarhound import config as config_mod
 from radarhound import findings as findings_mod
+from radarhound import gitutil
 from radarhound.chunking import Chunk
 from radarhound.engines.fake import FakeEngine
 from radarhound.passes import group as group_mod
@@ -348,7 +349,7 @@ class BaseFilesTest(unittest.TestCase):
     def test_a_changed_file_no_finding_names_is_staged(self):
         repo, base_sha = self._make_repo()
         task = self._verify(repo, base_sha, "b.py")
-        self.assertIn("of the changed files", task)
+        self.assertIn("do not take it for new", task)
         self.assertEqual(
             (repo / ".rh-base" / "a.py").read_text(encoding="utf-8"),
             "base text\n")
@@ -375,11 +376,13 @@ class BaseFilesTest(unittest.TestCase):
         big = b"x" * (verify_mod._BASE_CHANGED_CHARS + 1)
         repo, base_sha = self._make_repo(extra=(
             ("big.txt", big, b"small\n"),
+            ("edge.txt", big[1:], b"small\n"),
             ("bin.dat", b"\0\1\2", b"\0\3"),
         ))
         self._verify(repo, base_sha, "b.py")
         self.assertFalse((repo / ".rh-base" / "big.txt").exists())
         self.assertFalse((repo / ".rh-base" / "bin.dat").exists())
+        self.assertTrue((repo / ".rh-base" / "edge.txt").is_file())
         self._verify(repo, base_sha, "big.txt")
         self.assertTrue((repo / ".rh-base" / "big.txt").is_file())
 
@@ -389,6 +392,25 @@ class BaseFilesTest(unittest.TestCase):
             self._verify(repo, base_sha, "b.py")
         self.assertTrue((repo / ".rh-base" / "a.py").is_file())
         self.assertFalse((repo / ".rh-base" / "c.py").exists())
+
+    def test_a_named_agent_file_gets_no_base_copy(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("CLAUDE.md", b"old\n", b"new\n"),))
+        self._verify(repo, base_sha, "CLAUDE.md")
+        self.assertFalse((repo / ".rh-base" / "CLAUDE.md").exists())
+
+    def test_a_failed_diff_still_stages_the_named_files(self):
+        repo, base_sha = self._make_repo()
+        real = gitutil.run
+
+        def no_diff(args, **kwargs):
+            if args[0] == "diff":
+                raise gitutil.GitError("diff failed")
+            return real(args, **kwargs)
+
+        with mock.patch.object(gitutil, "run", no_diff):
+            self._verify(repo, base_sha, "a.py")
+        self.assertTrue((repo / ".rh-base" / "a.py").is_file())
 
     def test_absolute_and_parent_paths_skipped(self):
         repo, base_sha = self._make_repo()

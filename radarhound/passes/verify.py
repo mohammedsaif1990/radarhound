@@ -308,9 +308,10 @@ def build_task(findings, context=None, base_available=False, note=None,
         lines.append("")
     if base_available:
         lines.append(
-            "The pre-change version of the changed files and of the files "
-            "named below is at `.rh-base/<path>`; a path listed in "
-            "`.rh-base/NEW_FILES.txt` is new in this change. "
+            "The pre-change version of the files named below, and of most "
+            "other changed text files, is at `.rh-base/<path>`; a path "
+            "listed in `.rh-base/NEW_FILES.txt` is new in this change. A "
+            "file in neither place was not copied: do not take it for new. "
             "Compare before deciding `origin`."
         )
     else:
@@ -816,11 +817,18 @@ _BASE_CHANGED_MAX = 200
 _BASE_CHANGED_CHARS = 400000
 
 
-def _changed_paths(snapshot, base_sha):
-    """Paths the snapshot's commit changes against ``base_sha``. A file that
-    a coding agent loads by itself (#92) gets no copy."""
-    from .. import gitutil as gitutil_mod
+def _agent_path(path):
+    """True for a path a coding agent loads by itself (#92): no base copy,
+    also when a finding names it."""
     from ..snapshot import AGENT_NAMES
+
+    return any(part.lower() in AGENT_NAMES for part in path.split("/"))
+
+
+def _changed_paths(snapshot, base_sha):
+    """Paths the snapshot's commit changes against ``base_sha``, without
+    those of ``_agent_path``."""
+    from .. import gitutil as gitutil_mod
 
     try:
         out = gitutil_mod.run(
@@ -829,8 +837,7 @@ def _changed_paths(snapshot, base_sha):
     except gitutil_mod.GitError:
         return []
     return [path for path in out.split("\0")
-            if path and not any(part.lower() in AGENT_NAMES
-                                for part in path.split("/"))]
+            if path and not _agent_path(path)]
 
 
 def _write_base_files(snapshot, base_sha, findings):
@@ -863,7 +870,8 @@ def _write_base_files(snapshot, base_sha, findings):
     except Exception:
         base_resolved = None
     new_files = []
-    named = _collect_base_paths(findings)
+    named = [path for path in _collect_base_paths(findings)
+             if not _agent_path(path)]
     others = [path for path in _changed_paths(snapshot, base_sha)
               if path not in set(named)][:_BASE_CHANGED_MAX]
     for norm in named + others:
