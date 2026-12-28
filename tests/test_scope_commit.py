@@ -10,6 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from radarhound import config as config_mod
 from radarhound import gitutil
 from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _chdir_init, _commit, _git, _make_repo
@@ -173,6 +174,18 @@ class ScopeCommitTest(unittest.TestCase):
         path = self.repo / ".radarhound" / "state.json"
         state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         self.assertNotIn(head, state.values())
+
+    def test_commit_scope_does_not_read_the_target_branch(self):
+        _git(self.repo, "checkout", "-q", "-b", "feat")
+        _commit(self.repo, "f.py", "f = 1\n")
+        _chdir_init(self.repo)
+        config_mod.set_value(self.repo, "target_branch", "--output=x")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            info = review_mod.run_review(
+                repo=self.repo, head="feat", scope_choice="commit",
+                dry_run=True)
+        self.assertEqual([item.path for item in info["scope"].files],
+                         ["f.py"])
 
     def test_commit_scope_skips_the_unfetched_base_note(self):
         _git(self.repo, "checkout", "-q", "-b", "feat")

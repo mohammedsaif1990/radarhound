@@ -824,8 +824,9 @@ def _collect_base_paths(findings):
 _BASE_CHANGED_MAX = 200
 _BASE_CHANGED_BYTES = 400000
 
-# Where a filesystem takes several spellings for one file (_copy_key).
-_NAMES_FOLD = sys.platform in ("win32", "cygwin", "darwin")
+# Whose filesystem takes several spellings for one file (_copy_key).
+_NAMES_FOLD = {"win32": "windows", "cygwin": "windows",
+               "darwin": "macos"}.get(sys.platform)
 
 
 def _agent_path(path):
@@ -836,12 +837,15 @@ def _agent_path(path):
     return any(part in AGENT_NAMES for part in _copy_key(path).split("/"))
 
 
-def _copy_key(path):
+def _copy_key(path, windows=True):
     """One key for the spellings a filesystem can take for one file: the
-    case, NFC or NFD, and on Windows a dot or space at the end of a part
-    or a stream name after a colon."""
-    parts = unicodedata.normalize("NFC", path).casefold().split("/")
-    return "/".join(part.split(":")[0].rstrip(". ") for part in parts)
+    case, NFC or NFD, and with ``windows`` a dot or space at the end of a
+    part or a stream name after a colon."""
+    key = unicodedata.normalize("NFC", path).casefold()
+    if not windows:
+        return key
+    return "/".join(part.split(":")[0].rstrip(". ")
+                    for part in key.split("/"))
 
 
 def _changed_paths(snapshot, base_sha):
@@ -881,16 +885,17 @@ def _write_base_files(snapshot, base_sha, findings):
     finding can turn on a changed file it does not name), ``git cat-file
     blob <base_sha>:<path>`` (run with ``cwd=`` the snapshot, which is a
     worktree of the same repo) is written to ``.rh-base/<path>``. A
-    path absent at the base (``git cat-file -s`` fails) is listed in
-    ``.rh-base/NEW_FILES.txt``, unless the diff says it was there; any
-    other git failure skips that file silently. Returns False without a
-    ``base_sha``, "named" when only the named files are covered (the diff
-    failed), else True. A copy holds
-    the blob's bytes; a renamed file's holds the old ones, under the new
-    path. A file of ``_agent_path`` gets no copy, nor does a binary or
-    non-UTF-8 one, or an unnamed one over the size limit.
+    path the diff adds is listed in ``.rh-base/NEW_FILES.txt``; without
+    the diff, a path absent at the base (``git cat-file -s`` fails) is.
+    Any other git failure skips that file silently. Returns False without
+    a ``base_sha`` git can take, "named" when only the named files are
+    covered (the diff failed), else True. A copy holds the blob's bytes; a
+    renamed file's holds the old ones, under the new path. A file of
+    ``_agent_path`` gets no copy, nor does a binary or non-UTF-8 one, or an
+    unnamed one over the size limit.
     """
-    if not base_sha:
+    # git would read the second kind as an option
+    if not base_sha or str(base_sha).startswith("-"):
         return False
     try:
         from pathlib import Path as _Path
@@ -935,14 +940,16 @@ def _write_base_files(snapshot, base_sha, findings):
                     is_inside = str(resolved).startswith(str(base_resolved))
                 if not is_inside:
                     continue
-            # taken before any skip: another spelling of this name must
-            # not leave its own text here
             folded = _copy_key(norm)
-            key = folded if _NAMES_FOLD else norm
+            key = (_copy_key(norm, _NAMES_FOLD != "macos")
+                   if _NAMES_FOLD else norm)
             # nor a file or a folder in the place of the list
             no_copy = (_agent_path(norm) or key in written
                        or folded.split("/")[0] == "new_files.txt")
-            written.add(key)
+            # taken before any skip: another spelling of this name must
+            # not leave its own text here
+            if norm in in_diff:
+                written.add(key)
             if norm in unnamed:
                 if norm in added:
                     new_files.append(norm)
@@ -958,13 +965,15 @@ def _write_base_files(snapshot, base_sha, findings):
                     cwd=str(snapshot),
                 ))
             except gitutil_mod.GitError:
-                # the diff has it at the base: the lookup failed for
-                # another reason (a blob that is not there, say)
-                if norm not in in_diff or norm in added:
+                # not new when the diff does not add it: a finding can
+                # misspell a name, and the lookup can fail for a blob
+                # that is not there
+                if changes is None or norm in added:
                     new_files.append(norm)
                 continue
             except Exception:
                 continue
+            written.add(key)
             if no_copy or (norm in unnamed and size > _BASE_CHANGED_BYTES):
                 continue
             try:
