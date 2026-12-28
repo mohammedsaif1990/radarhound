@@ -50,6 +50,8 @@ def run(args, cwd=None, env=None, timeout=None, config=()):
         )
     except FileNotFoundError as exc:
         raise GitError("git executable not found: %s" % exc)
+    except OSError as exc:
+        raise GitError("git could not be started: %s" % exc)
     except subprocess.TimeoutExpired as exc:
         raise GitError(
             "git %s timed out after %s s" % (" ".join(cmd[1:]), timeout),

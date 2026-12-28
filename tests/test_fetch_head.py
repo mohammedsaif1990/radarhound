@@ -12,6 +12,16 @@ from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _commit, _git, _make_repo
 
 
+class GitNotStartedTest(unittest.TestCase):
+    def test_a_git_that_cannot_be_started_is_a_git_error(self):
+        denied = PermissionError(13, "Access is denied")
+        with mock.patch.object(gitutil.subprocess, "run",
+                               side_effect=denied), \
+                self.assertRaisesRegex(gitutil.GitError,
+                                       "git could not be started"):
+            gitutil.run(["status"])
+
+
 class TagNamedLikeABranchTest(unittest.TestCase):
     """#316: git takes the tag for a short name that a branch has too."""
 

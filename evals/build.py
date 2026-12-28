@@ -91,8 +91,11 @@ def _commit(branch, message, files):
 
 
 def _git(repo, *args, data=None):
-    done = subprocess.run(["git", "-C", str(repo), *args], input=data,
-                          capture_output=True)
+    try:
+        done = subprocess.run(["git", "-C", str(repo), *args], input=data,
+                              capture_output=True)
+    except OSError as exc:
+        raise CaseError("git could not be started: %s" % exc)
     if done.returncode:
         raise CaseError("git %s failed: %s" % (
             args[0], done.stderr.decode("utf-8", "replace").strip()))
