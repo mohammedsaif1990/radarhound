@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from radarhound import cli
 from radarhound import eval as eval_mod
@@ -123,6 +124,13 @@ class RefusedTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("is not an empty folder", err)
         self.assertEqual([p.name for p in self.root.iterdir()], ["mine.txt"])
+
+    def test_a_git_that_cannot_be_started_is_said_plainly(self):
+        denied = PermissionError(13, "Access is denied")
+        with mock.patch.object(build.subprocess, "run", side_effect=denied):
+            code, _out, err = _main(self.root / "set")
+        self.assertEqual(code, 2)
+        self.assertIn("git could not be started", err)
 
     def test_a_case_that_cannot_be_used_is_named(self):
         good = (EVALS / "cases" / "list-root.md").read_text(encoding="utf-8")

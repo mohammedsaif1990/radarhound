@@ -17,6 +17,8 @@ change behaviour.
   356)" in a file of 325 lines, when the text also named a longer file (#527).
 - A pre-existing finding that also cites lines the change added or rewrote now says
   so (#528).
+- A `git` or `glab` that could not be started (access denied, for example) gave a
+  traceback; it is now said in one line.
 - The verifier had the pre-change copy of only the files a finding names, so a finding that turned on
   another changed file stayed unsure. It now has the copy of every changed text file (up to 200).
 
