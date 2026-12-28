@@ -20,6 +20,7 @@ change behaviour.
 - A `git` or `glab` that could not be started (access denied, for example) gave a
   traceback; it is now said in one line.
 - The report's `Dropped:` line under "Questions checked" now says that it counts questions.
+- A `--base` or `target_branch` that starts with `-` reached git as an option, and the review could then cover nothing without saying why. Such a base is now refused, also when a stored review is resumed.
 
 ## [0.1.23] - 2026-12-27
 
