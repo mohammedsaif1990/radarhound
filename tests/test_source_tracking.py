@@ -46,6 +46,10 @@ class SourceTrackingRefTest(unittest.TestCase):
         self.assertEqual(result.base_sha, _git(
             self.clone, "rev-parse", "HEAD").strip())
 
+    def test_a_base_that_reads_as_an_option_is_refused(self):
+        self.assertIn("--base '--independent' reads as an option",
+                      self._error("--independent"))
+
     def test_other_names_keep_the_branch_list(self):
         _git(self.source, "tag", "later", "main")  # not in the clone
         for base in ("host/nowhere", "host/dev~1", "refs/tags/later"):

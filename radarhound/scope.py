@@ -344,6 +344,11 @@ def resolve(repo, base=None, head=None, full=False, state=None, key=None):
     from_config = base is None
     if from_config:
         base = config_mod.load(repo).target_branch
+    if str(base).startswith("-"):
+        # merge-base would take it for an option and answer without a base
+        raise gitutil.GitError(
+            "%s %r reads as an option, not as a branch, tag or commit"
+            % ("target_branch" if from_config else "--base", base))
     try:
         merge_base = gitutil.run(
             ["merge-base", base, head_ref], cwd=repo).strip()

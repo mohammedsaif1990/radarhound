@@ -3249,6 +3249,8 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
         # The base of the source review, not the default one: it decides
         # which lines a merge of it brought in (#201).
         base = str(source.get("base_sha") or "")
+        if base.startswith("-"):
+            raise ValueError("the stored base reads as an option")
         scope = scope_mod.resolve(
             root, base if github_mod._has_commit(root, base) else None,
             scope.head_sha, False, {key: source_range_from}, key=key)
