@@ -5,6 +5,7 @@ import shutil
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from radarhound import gitutil, scope
 from radarhound import review as review_mod
@@ -49,6 +50,33 @@ class SourceTrackingRefTest(unittest.TestCase):
     def test_a_base_that_reads_as_an_option_is_refused(self):
         self.assertIn("--base '--independent' reads as an option",
                       self._error("--independent"))
+
+    def test_an_option_like_name_reaches_no_git_call(self):
+        name = "--output=./out"
+        config = self.clone / ".radarhound" / "config.toml"
+        config.parent.mkdir()
+        config.write_text('target_branch = "%s"\n' % name, encoding="utf-8")
+        real, seen = gitutil.run, []
+
+        def run(args, *rest, **kwargs):
+            seen.extend(arg for arg in args if name in str(arg))
+            return real(args, *rest, **kwargs)
+
+        for what, given in (("--base", {"base": name}),
+                            ("target_branch", {}),
+                            ("--head", {"base": "HEAD", "head": name})):
+            with self.subTest(what=what), \
+                    mock.patch.object(gitutil, "run", run):
+                with self.assertRaises(gitutil.GitError) as raised:
+                    review_mod.run_review(
+                        repo=self.clone, dry_run=True, **given)
+                self.assertIn("%s %r reads as an option" % (what, name),
+                              str(raised.exception))
+                self.assertEqual(seen, [])
+        with self.assertRaises(gitutil.GitError) as raised:
+            scope.resolve(self.clone, "HEAD", "--independent", False, {})
+        self.assertIn("--head '--independent' reads as an option",
+                      str(raised.exception))
 
     def test_other_names_keep_the_branch_list(self):
         _git(self.source, "tag", "later", "main")  # not in the clone

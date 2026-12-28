@@ -4063,6 +4063,12 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         _base_for_fetch = (
             base if base is not None
             else config_mod.load(root).target_branch)
+        # Before the checks below hand the names to git.
+        scope_mod.refuse_option("--head", head)
+        if _scope_choice_str != "commit":
+            scope_mod.refuse_option(
+                "target_branch" if base is None else "--base",
+                _base_for_fetch)
         _asked_head = head
         head = _resolve_bare_head(root, head, no_fetch)
         if head != _asked_head:
