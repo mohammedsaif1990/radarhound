@@ -23,6 +23,9 @@ from radarhound.scope import ChangedFile, Scope
 LFS_POINTER = ("version https://git-lfs.github.com/spec/v1\n"
                "oid sha256:" + "0" * 64 + "\nsize 12\n")
 HAS_NODE = bool(parsecheck._node(Path(__file__).resolve().parent))
+# An older node names a broken script and does not judge it.
+NODE_JUDGES = HAS_NODE and bool(parsecheck._every_node(parsecheck._node_version(
+    parsecheck._node(Path(__file__).resolve().parent))))
 GOOD_JS = "const label = 'a b';\nfunction show() { return label; }\n"
 # A real line break inside a quoted string: the script cannot load.
 BROKEN_JS = "const label = 'a\nb';\nfunction show() { return label; }\n"
@@ -171,7 +174,7 @@ class ParseCheckTest(unittest.TestCase):
         findings, _notes = parsecheck.parse_findings(repo, scope)
         self.assertEqual([f["file"] for f in findings], ["current.py"])
 
-    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    @unittest.skipUnless(NODE_JUDGES, "node 18 or newer is needed")
     def test_the_message_is_the_one_of_node(self):
         findings, _notes = self._check(
             {}, {"a.js": "const a = 1;\nSyntaxError: can't;\n"})
@@ -180,7 +183,7 @@ class ParseCheckTest(unittest.TestCase):
             "This file does not parse: `SyntaxError: Invalid or unexpected "
             "token`")
 
-    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    @unittest.skipUnless(NODE_JUDGES, "node 18 or newer is needed")
     def test_a_line_break_in_a_quoted_string_of_a_script(self):
         findings, notes = self._check({"app.js": GOOD_JS},
                                       {"app.js": BROKEN_JS})
@@ -253,7 +256,7 @@ class ParseCheckTest(unittest.TestCase):
         self.assertEqual(self._check({}, {
             "a.py": b"# -*- coding: latin-1 -*-\ncaf\xe9 = 1\n"}), ([], []))
 
-    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    @unittest.skipUnless(NODE_JUDGES, "node 18 or newer is needed")
     def test_an_import_that_is_not_code_does_not_make_a_module(self):
         findings, _notes = self._check({}, {"a.js": (
             "/*\nimport nothing\n*/\nimport('./x.js');\n"
@@ -287,7 +290,7 @@ class ParseCheckTest(unittest.TestCase):
         (base / "rh-parse-left").mkdir()
         self.assertEqual(tempsweep.sweep_stale(str(base), max_age_s=-60), 1)
 
-    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    @unittest.skipUnless(NODE_JUDGES, "node 18 or newer is needed")
     def test_the_text_before_a_rename_is_read_as_what_it_was(self):
         repo = self._repo({"app.mjs": "export const a = 1;\n"},
                           {"b.py": "y = 2\n"})
@@ -360,7 +363,7 @@ class ParseCheckTest(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertIn("may be written for another version", notes[0])
 
-    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    @unittest.skipUnless(NODE_JUDGES, "node 18 or newer is needed")
     def test_the_node_a_project_asks_for_does_not_hide_a_broken_file(self):
         findings, _notes = self._check(
             {"package.json": '{"engines": {"node": ">=999"}}\n'},
@@ -385,7 +388,7 @@ class ParseCheckTest(unittest.TestCase):
             self.assertEqual(findings, [], version)
             self.assertIn("may be written for another version", notes[0])
 
-    @unittest.skipUnless(HAS_NODE, "node is not installed")
+    @unittest.skipUnless(NODE_JUDGES, "node 18 or newer is needed")
     def test_the_words_of_the_checker_are_shown_as_code(self):
         findings, _notes = self._check(
             {}, {"a.js": "const r = /`([a](b)/;\n"})
@@ -428,6 +431,20 @@ class ParseCheckTest(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertIn("the version before could not be checked "
                       "(git could not read it)", notes[0])
+
+    def test_a_git_that_cannot_be_started_for_a_blob_is_a_note(self):
+        real = parsecheck.subprocess.run
+
+        def run(args, **kwargs):
+            if list(args[1:2]) == ["cat-file"]:
+                raise OSError("boom")
+            return real(args, **kwargs)
+
+        with mock.patch.object(parsecheck.subprocess, "run", run):
+            findings, notes = self._check({}, {"a.py": "x = (\n"})
+        self.assertEqual(findings, [])
+        self.assertEqual(
+            notes, ["a.py: syntax not checked (git could not read it)"])
 
     def test_node_of_the_checkout_is_not_used(self):
         root = Path(tempfile.mkdtemp(prefix="rh-test-parse-")).resolve()
