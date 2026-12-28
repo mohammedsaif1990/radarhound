@@ -169,6 +169,33 @@ class ProseCiteTest(unittest.TestCase):
         self.assertEqual(
             findings_mod.flag_bad_citations([finding], self.tmp), 0)
 
+    def relocate_beside_a_long_file(self, body, *evidence):
+        # A file that does have the line: a bare cite could be its line.
+        (self.tmp / "src" / "long.py").write_text("x" + NL * 700,
+                                                  encoding="utf-8")
+        finding = {"chunk": 1, "file": OWN, "line_start": 47, "line_end": 50,
+                   "evidence": list(evidence), "body": body}
+        self.relocate(finding)
+        return finding["body"]
+
+    def test_a_bare_line_the_finding_also_cites_by_path_is_mapped(self):
+        # #527: the finding cites src/app.py:657 itself.
+        body = ("The check (line %d) is the only one; `src/long.py:131` "
+                "reads the text.")
+        self.assertEqual(
+            self.relocate_beside_a_long_file(body % 657, _at(OWN, 657)),
+            body % 47)
+
+    def test_a_bare_line_another_file_is_cited_near_stays(self):
+        body = "`src/long.py:650` sets it and line 657 reads it."
+        self.assertEqual(
+            self.relocate_beside_a_long_file(body, _at(OWN, 657)), body)
+
+    def test_a_bare_line_the_finding_does_not_cite_by_path_stays(self):
+        body = "`src/long.py` holds the other half, and line 657 reads it."
+        self.assertEqual(
+            self.relocate_beside_a_long_file(body, _at(OWN, 660)), body)
+
     def test_one_unmapped_cite_in_words_holds_back_nothing(self):
         finding = {"chunk": 1, "file": OWN, "line_start": 657,
                    "line_end": 660, "evidence": [_at(OWN, 657, 660)],
