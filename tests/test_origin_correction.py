@@ -128,6 +128,12 @@ class CitesNewCodeTest(unittest.TestCase):
     def test_old_lines_alone_add_nothing(self):
         self.assertNotIn("also cites", self._correct(4, 4))
 
+    def test_a_short_added_line_marks_nothing(self):
+        self.DIFF = NL.join(["@@ -1,2 +1,3 @@", " def label(text):",
+                             "+    else:",
+                             "     return one_row(text)", ""])
+        self.assertNotIn("also cites", self._correct(2, 3))
+
 
 class AbsentFromBaseTest(unittest.TestCase):
     """#116: code that is not in the file before the change cannot be

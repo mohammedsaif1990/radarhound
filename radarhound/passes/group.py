@@ -392,6 +392,8 @@ def group_findings(findings, engine, engine_name, cfg, snapshot, budget,
                     "trigger": _trigger,
                     "kind": _kind,
                 })
+                if member.get("cites_new_code"):
+                    also[-1]["cites_new_code"] = True
             except Exception:
                 continue
         best = ""
