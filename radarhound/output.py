@@ -682,6 +682,9 @@ def _call_line(finding):
                                and member.get("origin") == "pre-existing"))
             parts.append("pre-existing (%d similar %s from this change)" % (
                 _new, "is" if _new == 1 else "are"))
+        elif origin == "pre-existing" and finding.get("cites_new_code"):
+            parts.append("pre-existing (it also cites lines this change added "
+                         "or rewrote: check that they handle it)")
         else:
             parts.append(str(origin))
     if stakes:
