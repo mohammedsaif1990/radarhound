@@ -824,6 +824,9 @@ def _collect_base_paths(findings):
 _BASE_CHANGED_MAX = 200
 _BASE_CHANGED_BYTES = 400000
 
+# Where a filesystem takes several spellings for one file (_copy_key).
+_NAMES_FOLD = sys.platform in ("win32", "cygwin", "darwin")
+
 
 def _agent_path(path):
     """True for a path a coding agent loads by itself (#92): no base copy,
@@ -875,8 +878,8 @@ def _write_base_files(snapshot, base_sha, findings):
 
     For every distinct path from ``_collect_base_paths``, and for the
     changed text files of ``_changed_paths`` within the limits above (a
-    finding can turn on a changed file it does not name), ``git show
-    <base_sha>:<path>`` (run with ``cwd=`` the snapshot, which is a
+    finding can turn on a changed file it does not name), ``git cat-file
+    blob <base_sha>:<path>`` (run with ``cwd=`` the snapshot, which is a
     worktree of the same repo) is written to ``.rh-base/<path>``. A
     path absent at the base (``git cat-file -s`` fails) is listed in
     ``.rh-base/NEW_FILES.txt``, unless the diff says it was there; any
@@ -912,8 +915,7 @@ def _write_base_files(snapshot, base_sha, findings):
     # sets: a commit can change tens of thousands of files
     unnamed, in_diff = set(others), set(changed)
     staged = tried = 0
-    # the names that are taken: the list's own, then each path seen
-    written = {_copy_key("NEW_FILES.txt")}
+    written = set()  # the names that are taken
     for norm in named + others:
         try:
             source = renamed.get(norm, norm)
@@ -935,8 +937,11 @@ def _write_base_files(snapshot, base_sha, findings):
                     continue
             # taken before any skip: another spelling of this name must
             # not leave its own text here
-            key = _copy_key(norm)
-            no_copy = _agent_path(norm) or key in written
+            folded = _copy_key(norm)
+            key = folded if _NAMES_FOLD else norm
+            # nor a file or a folder in the place of the list
+            no_copy = (_agent_path(norm) or key in written
+                       or folded.split("/")[0] == "new_files.txt")
             written.add(key)
             if norm in unnamed:
                 if norm in added:
@@ -964,7 +969,8 @@ def _write_base_files(snapshot, base_sha, findings):
                 continue
             try:
                 data = gitutil_mod.run(
-                    ["show", "%s:%s" % (base_sha, source)],
+                    # fails on a folder, where show gives its listing
+                    ["cat-file", "blob", "%s:%s" % (base_sha, source)],
                     cwd=str(snapshot), binary=True,
                 )
                 # the verifier reads text: this raises on a blob that is not
@@ -1075,7 +1081,7 @@ def run_verify(findings, depth, engine, engine_name, cfg, snapshot,
     try:
         base_available = _write_base_files(snapshot, base_sha, findings)
     except Exception:
-        base_available = bool(base_sha)
+        base_available = False  # do not promise copies that may be missing
     kept_by_batch = [None] * len(batches)
     refuted_by_batch = [None] * len(batches)
     record_by_batch = [None] * len(batches)

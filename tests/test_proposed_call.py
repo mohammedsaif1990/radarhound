@@ -281,6 +281,13 @@ class CappedSeverityTest(unittest.TestCase):
 
 
 class BaseFilesTest(unittest.TestCase):
+    def setUp(self):
+        # the names of Windows and macOS, wherever the tests run
+        patcher = mock.patch.object(verify_mod, "_NAMES_FOLD", True,
+                                    create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _make_repo(self, extra=()):
         """A repository of two commits; ``extra`` holds ``(path, bytes at
         the base, bytes at the head)``."""
@@ -579,8 +586,8 @@ class BaseFilesTest(unittest.TestCase):
         real, shown = gitutil.run, []
 
         def note_shows(args, **kwargs):
-            if args[0] == "show":
-                shown.append(args[1])
+            if args[:2] == ["cat-file", "blob"] or args[0] == "show":
+                shown.append(args[-1])
             return real(args, **kwargs)
 
         with mock.patch.object(gitutil, "run", note_shows), \
@@ -589,6 +596,47 @@ class BaseFilesTest(unittest.TestCase):
             self.assertEqual(shown, [])
             self._verify(repo, base_sha, "a.py")
             self.assertEqual(shown, [base_sha + ":a.py"])
+
+    def test_names_that_differ_in_case_are_two_files_on_linux(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("other.txt", b"other\n", b"changed\n"),))
+        real, read = gitutil.run, []
+
+        def note_reads(args, **kwargs):
+            if args[0] in ("cat-file", "show") and args[1] != "-s":
+                read.append(args[-1].split(":")[1])
+            return real(args, **kwargs)
+
+        renamed = {"a.py": "a.py", "A.PY": "other.txt"}
+        for folds, expected in ((True, ["a.py"]),
+                                (False, ["a.py", "other.txt"])):
+            read.clear()
+            with self.subTest(folds=folds), \
+                    mock.patch.object(verify_mod, "_NAMES_FOLD", folds,
+                                      create=True), \
+                    mock.patch.object(gitutil, "run", note_reads):
+                self._staged(repo, base_sha, renamed)
+                self.assertEqual(read, expected)
+
+    def test_a_folder_that_a_finding_names_is_not_copied(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("src/c.py", b"old\n", b"new\n"),))
+        self._verify(repo, base_sha, "src")
+        self.assertEqual(
+            (repo / ".rh-base" / "src" / "c.py").read_bytes(), b"old\n")
+
+    def test_a_folder_with_the_name_of_the_list_is_not_copied(self):
+        repo, base_sha = self._make_repo(extra=(
+            ("NEW_FILES.txt/x.py", b"old\n", b"new\n"),))
+        self._verify(repo, base_sha, "NEW_FILES.txt/x.py")
+        self.assertEqual(self._new_files(repo), ["b.py"])
+
+    def test_copies_that_failed_are_not_promised(self):
+        repo, base_sha = self._make_repo()
+        with mock.patch.object(verify_mod, "_write_base_files",
+                               side_effect=ValueError("null byte")):
+            task = self._verify(repo, base_sha, "a.py")
+        self.assertIn("The pre-change base is unavailable", task)
 
     def _new_files(self, repo):
         return (repo / ".rh-base" / "NEW_FILES.txt").read_text(
