@@ -204,7 +204,9 @@ class ProseCiteTest(unittest.TestCase):
     def test_only_a_cite_near_the_line_keeps_it(self):
         # NEAR_LINES is the window, both ends in.
         for cited, mapped in ((657 - findings_mod.NEAR_LINES, False),
-                              (656 - findings_mod.NEAR_LINES, True)):
+                              (656 - findings_mod.NEAR_LINES, True),
+                              (657 + findings_mod.NEAR_LINES, False),
+                              (658 + findings_mod.NEAR_LINES, True)):
             body = "`src/long.py:%d` sets it and line %d reads it."
             self.assertEqual(
                 self.relocate_beside_a_long_file(body % (cited, 657),
@@ -225,6 +227,34 @@ class ProseCiteTest(unittest.TestCase):
                    "trigger": "Run %s." % _at(OWN, 657)}
         self.relocate(finding)
         self.assertEqual(finding["body"], body)
+
+    def test_a_line_not_cited_by_path_stays_beside_a_far_cite(self):
+        body = "The check (line 657) is read by `src/long.py:131`."
+        self.assertEqual(
+            self.relocate_beside_a_long_file(body, _at(OWN, 660)), body)
+
+    def test_a_cite_in_evidence_counts_beside_a_trigger(self):
+        (self.tmp / "src" / "long.py").write_text("x" + NL * 700,
+                                                  encoding="utf-8")
+        body = "The check (line %d) is read by `src/long.py:131`."
+        finding = {"chunk": 1, "file": OWN, "line_start": 47, "line_end": 50,
+                   "evidence": [_at(OWN, 657)], "body": body % 657,
+                   "trigger": "Run it."}
+        self.relocate(finding)
+        self.assertEqual(finding["body"], body % 47)
+
+    def test_a_near_cite_in_any_text_keeps_the_bare_line(self):
+        (self.tmp / "src" / "long.py").write_text("x" + NL * 700,
+                                                  encoding="utf-8")
+        body = "The check reads line 657."
+        for extra in ({"why_call": "`src/long.py:650` sets it."},
+                      {"evidence": ["src/long.py:650", _at(OWN, 657)]}):
+            finding = {"chunk": 1, "file": OWN, "line_start": 47,
+                       "line_end": 50, "evidence": [_at(OWN, 657)],
+                       "body": body}
+            finding.update(extra)
+            self.relocate(finding)
+            self.assertEqual(finding["body"], body, extra)
 
     def test_one_unmapped_cite_in_words_holds_back_nothing(self):
         finding = {"chunk": 1, "file": OWN, "line_start": 657,
