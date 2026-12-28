@@ -13,6 +13,8 @@ change behaviour.
 
 ### Fixed
 - A changed file that does not parse was not reported by the review that read it. Python files, and JavaScript files when `node` is installed, are now parsed without a model call: a file that parsed before the change and does not now is a Critical finding when no newer version of the language would accept the error (an unclosed string or bracket, a wrong indent; in JavaScript, with Node 18 or newer). Any other parse error, a file that did not parse before either and a file that could not be checked are named in a note (#494).
+- A finding's text could give a position in the diff as a line of the file, "(line
+  356)" in a file of 325 lines, when the text also named a longer file (#527).
 - A pre-existing finding that also cites lines the change added or rewrote now says
   so (#528).
 
