@@ -862,14 +862,9 @@ def parse_triage(text, count, per_mr):
     if per_mr_i <= 0:
         return None
     try:
-        cleaned = hunt_mod._strip_fences(text)
-        scanned = hunt_mod._scan_objects(cleaned)
+        last_ids = hunt_mod.last_list(text, "ids")
     except Exception:
         return None
-    last_ids = None
-    for _start, obj, _end in scanned:
-        if isinstance(obj, dict) and isinstance(obj.get("ids"), list):
-            last_ids = obj.get("ids")
     if last_ids is None:
         return None
     kept = []

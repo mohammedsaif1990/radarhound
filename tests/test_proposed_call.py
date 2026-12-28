@@ -563,8 +563,13 @@ class BaseFilesTest(unittest.TestCase):
                      ".claude./x.md"):
             with self.subTest(path=path):
                 repo, base_sha = self._make_repo()
-                self.assertEqual(
-                    self._staged(repo, base_sha, {path: "a.py"}), [])
+                self.assertEqual(self._staged(
+                    repo, base_sha, {path: "a.py", "c.py": "a.py"}), ["c.py"])
+
+    def test_a_name_of_the_diff_stays_taken_when_its_lookup_fails(self):
+        repo, base_sha = self._make_repo()
+        self.assertEqual(self._staged(repo, base_sha, {
+            "a.py": "gone.py", "A.PY": "a.py", "c.py": "a.py"}), ["c.py"])
 
     def test_the_name_of_a_skipped_file_stays_taken(self):
         repo, base_sha = self._make_repo(extra=(

@@ -258,6 +258,17 @@ def _scan_objects(cleaned):
     return out
 
 
+def last_list(text, key):
+    """The list under ``key`` in the last JSON object of an answer that
+    has one, or None. A model that corrects itself writes its answer a
+    second time, and the second one holds."""
+    found = None
+    for _start, obj, _end in _scan_objects(_strip_fences(text)):
+        if isinstance(obj.get(key), list):
+            found = obj[key]
+    return found
+
+
 def _has_done(text):
     """True when any decoded object in the answer is a done marker."""
     for _start, obj, _end in _scan_objects(_strip_fences(text)):

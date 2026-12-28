@@ -23,6 +23,7 @@ change behaviour.
 - A `--base`, `--head` or `target_branch` that starts with `-` reached git as an option, and the review could then cover nothing without saying why. Such a name is now refused before git gets it, also when a stored review is resumed.
 - The verifier had the pre-change copy of only the files a finding names, so a finding that turned on
   another changed file stayed unsure. It now has the copy of every changed text file (up to 200).
+- When the model corrected itself and gave its answer twice, the finding groups (and the look for variants of one problem) were skipped as "unparsed", and a complete review ended with exit code 1. The last answer is now used.
 
 ## [0.1.23] - 2026-12-27
 

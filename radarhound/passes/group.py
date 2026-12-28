@@ -9,7 +9,6 @@ other members) and ``group_severity`` (the highest severity).
 
 from __future__ import annotations
 
-import json
 import sys
 import time
 from pathlib import Path
@@ -114,28 +113,17 @@ def parse_groups(text, count):
 
     Ids that are not ints, are out of ``1..count`` or were already
     placed are skipped; empty groups are skipped; every id never
-    placed is appended as a group of one, in id order.
+    placed is appended as a group of one, in id order. Of several
+    answers the last one holds.
     """
+    from .hunt import last_list
+
     try:
         count_i = int(count)
     except (TypeError, ValueError):
         return None
-    try:
-        blob = str(text)
-        start = blob.index("{")
-        end = blob.rindex("}")
-    except (ValueError, AttributeError):
-        return None
-    if end < start:
-        return None
-    try:
-        obj = json.loads(blob[start:end + 1])
-    except ValueError:
-        return None
-    if not isinstance(obj, dict):
-        return None
-    groups = obj.get("groups")
-    if not isinstance(groups, list):
+    groups = last_list(text, "groups")
+    if groups is None:
         return None
     for entry in groups:
         if not isinstance(entry, list):
