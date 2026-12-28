@@ -98,6 +98,8 @@ class GlabClient:
                 )
             except FileNotFoundError as exc:
                 raise GlabError("glab executable not found: %s" % exc)
+            except OSError as exc:
+                raise GlabError("glab could not be started: %s" % exc)
             if completed.returncode == 0:
                 try:
                     return json.loads(completed.stdout or "null")

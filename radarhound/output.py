@@ -420,6 +420,19 @@ def other_age_line(finding, most=5):
         else "Older copies of this defect", text)
 
 
+# #528: said wherever a pre-existing finding is listed.
+CITES_NEW_CODE = ("it also cites lines this change added or rewrote: check "
+                  "that they handle it")
+
+
+def cites_new_code(finding):
+    """True when a finding, or a member of its group, cites new code too."""
+    also = finding.get("also")
+    items = [finding] + (also if isinstance(also, list) else [])
+    return any(isinstance(item, dict) and item.get("cites_new_code")
+               for item in items)
+
+
 def source_unread_run_note(findings, most=3):
     """The run note for checked findings whose verifier could not read
     source it wanted (#207), naming them and what it wanted (#251), or
@@ -682,6 +695,8 @@ def _call_line(finding):
                                and member.get("origin") == "pre-existing"))
             parts.append("pre-existing (%d similar %s from this change)" % (
                 _new, "is" if _new == 1 else "are"))
+        elif origin == "pre-existing" and cites_new_code(finding):
+            parts.append("pre-existing (%s)" % CITES_NEW_CODE)
         else:
             parts.append(str(origin))
     if stakes:
@@ -2151,6 +2166,8 @@ def render_markdown(payload, chunks, scope):
             _other_age = other_age_line(finding)
             if _other_age:
                 lines.append("  - " + _other_age)
+            if cites_new_code(finding):
+                lines.append("  - Note: %s." % CITES_NEW_CODE)
             # #206: the other members of its group were nowhere in the
             # report; list them under their head.
             for member in _group_members(payload, finding):

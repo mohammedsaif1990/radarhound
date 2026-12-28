@@ -102,6 +102,39 @@ class RewrittenLineTest(unittest.TestCase):
         self.assertEqual(inserted["origin"], "introduced")
 
 
+class CitesNewCodeTest(unittest.TestCase):
+    """#528: a pre-existing finding that also cites new code says so."""
+
+    DIFF = NL.join(["@@ -1,2 +1,4 @@", " def label(text):",
+                    "+    if too_wide(text):",
+                    "+        return two_rows(text)",
+                    "     return one_row(text)", ""])
+
+    def _correct(self, start, end):
+        scope = SimpleNamespace(files=[SimpleNamespace(path="c.py",
+                                                       status="M")])
+        finding = {"file": "c.py", "line_start": start, "line_end": end,
+                   "origin": "pre-existing"}
+        count = findings_mod.correct_origins([finding], scope,
+                                             {"c.py": self.DIFF})
+        self.assertEqual(count, 0)
+        self.assertEqual(finding["origin"], "pre-existing")
+        return output_mod._call_line(finding)
+
+    def test_new_and_old_lines_are_both_named(self):
+        self.assertIn("it also cites lines this change added or rewrote",
+                      self._correct(3, 4))
+
+    def test_old_lines_alone_add_nothing(self):
+        self.assertNotIn("also cites", self._correct(4, 4))
+
+    def test_a_short_added_line_marks_nothing(self):
+        self.DIFF = NL.join(["@@ -1,2 +1,3 @@", " def label(text):",
+                             "+    else:",
+                             "     return one_row(text)", ""])
+        self.assertNotIn("also cites", self._correct(2, 3))
+
+
 class AbsentFromBaseTest(unittest.TestCase):
     """#116: code that is not in the file before the change cannot be
     pre-existing, whatever the diff's shape."""

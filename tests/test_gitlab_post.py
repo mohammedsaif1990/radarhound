@@ -108,6 +108,15 @@ class ClientWriteTest(unittest.TestCase):
                 NOTES, method="POST", fields={"body": "x"})
         self.assertEqual(run.call_count, 1)
 
+    def test_a_glab_that_cannot_be_started_is_a_glab_error(self):
+        denied = PermissionError(13, "Access is denied")
+        with mock.patch.object(gitlab_mod.subprocess, "run",
+                               side_effect=denied) as run, \
+                self.assertRaisesRegex(gitlab_mod.GlabError,
+                                       "glab could not be started"):
+            gitlab_mod.GlabClient().api(NOTES)
+        self.assertEqual(run.call_count, 1)
+
     def test_a_write_with_an_unreadable_answer_is_done(self):
         # Told as a failure, a review of the latest push is posted twice.
         for module, client in ((gitlab_mod, gitlab_mod.GlabClient()),
