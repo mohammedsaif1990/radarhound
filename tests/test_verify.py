@@ -73,6 +73,8 @@ class VerifyEvidenceTest(unittest.TestCase):
                     ("#70", "read the pre-change code it is about first"),
                     ("#339", "A warning is not a failure"),
                     ("#485", "\"why\" begins \"Settle it by compiling\" and names what to build"),
+                    ("lint", "it takes the output of the check on this code"),
+                    ("lint", "\"why\" names the command to run"),
                     ("#490", "and theirs. When you did not, the finding is UNSURE"),
                     ("#422", "follow what its mocks return through the code"),
                     ("#422", "ends the function before X"),
@@ -124,6 +126,15 @@ class VerifyTaskTest(unittest.TestCase):
         self.assertIn("that call is the accepted trigger; when no caller in "
                       "the repository passes such input, give "
                       "\"likelihood\":\"rare\".", task)
+
+    def test_a_lint_complaint_is_minor_for_every_finder(self):
+        from radarhound.passes import hunt as hunt_mod
+        from radarhound.passes import questions as questions_mod
+
+        for prefix in (hunt_mod.load_prefix(),
+                       questions_mod.load_probe_prefix(),
+                       questions_mod.load_probe_group_prefix()):
+            self.assertRegex(prefix, r"Minor\b.* a format or lint complaint")
 
     def test_the_probes_ask_for_the_imports(self):
         # #490: "no defect" about an import that nobody had read.
