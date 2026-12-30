@@ -386,6 +386,18 @@ class FollowOnceTest(unittest.TestCase):
         self.assertIn("took more than 10 minutes", buf.getvalue())
         self.assertNotIn("check --source", buf.getvalue())
 
+    def test_a_ref_whose_commit_is_gone_is_named_with_the_way_out(self):
+        lost = self.follower / ".git" / "refs" / "remotes" / "origin" / "lost"
+        lost.parent.mkdir(parents=True, exist_ok=True)
+        lost.write_text("12345678" * 5 + "\n")
+        buf = io.StringIO()
+        code = self.run_follow(repo=self.follower, source=str(self.src),
+                               branch="feat", once=True,
+                               review_fn=_stub([]), out=buf)
+        self.assertEqual(code, 2)
+        self.assertIn("`git update-ref -d refs/remotes/origin/lost`",
+                      buf.getvalue())
+
     def test_a_missing_target_branch_stops_before_the_loop(self):
         (self.follower / ".radarhound").mkdir(exist_ok=True)
         (self.follower / ".radarhound" / "config.toml").write_text(
