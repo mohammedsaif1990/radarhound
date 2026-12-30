@@ -641,6 +641,27 @@ def _branch_reviews(reviews_dir, state_key, root=None, scope=None):
     return out
 
 
+def _known_reviews(reviews_dir, branch_reviews, root, scope):
+    """The ids of the reviews whose findings a new one may undo or repeat:
+    those of the branch (``branch_reviews``), and those of any branch whose
+    head is in the history of the reviewed commit, since their fixes are in
+    this code: the branch this one was built on, or one merged before it.
+    An id is a day, a time and the first seven characters of its head."""
+    from . import gitutil
+
+    known = set(branch_reviews)
+    try:
+        heads = {commit[:7] for commit in gitutil.run(
+            ["rev-list", "--max-count=5000", scope.head_sha],
+            cwd=root).split()}
+        for path in Path(reviews_dir).glob("*.json"):
+            if path.stem.split("-")[2:3] and path.stem.split("-")[2] in heads:
+                known.add(path.stem)
+    except (gitutil.GitError, OSError):
+        pass
+    return known
+
+
 def _find_latest_reviewed_ancestor(root, head_sha, base_sha=None, key=None):
     """Return ``(head_sha, id)`` of the newest earlier review payload.
 
@@ -3486,11 +3507,13 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
             _earlier_reviews = _branch_reviews(
                 reviews_dir, state_key, root, scope)
             _branch_review_ids = set(_earlier_reviews)
+            _known_ids = _known_reviews(
+                reviews_dir, _earlier_reviews, root, scope)
             try:
                 findings_mod.attach_ruled_out(kept_new, _earlier_reviews)
                 findings_mod.attach_earlier(
                     root / ".radarhound" / "findings.jsonl",
-                    kept_new, snap, _branch_review_ids)
+                    kept_new, snap, _known_ids)
             except Exception:
                 pass
             try:
@@ -3528,7 +3551,7 @@ def _run_resumed_review(root, cfg, scope, state, state_file, head_ref,
                 review_id, kept,
                 [item.path for item in scope.files], snap,
                 carry_from=_carry_from or None,
-                earlier_reviews=_branch_review_ids)
+                earlier_reviews=_known_ids)
     saved_ids = resume_mod.saved_fingerprints(
         saved_findings, source.get("refuted"), source.get("suppressed"),
         source.get("tracked"), source.get("still_open"),
@@ -4663,11 +4686,13 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
         _earlier_reviews = _branch_reviews(
             reviews_dir, state_key, root, scope)
         _branch_review_ids = set(_earlier_reviews)
+        _known_ids = _known_reviews(
+            reviews_dir, _earlier_reviews, root, scope)
         try:
             findings_mod.attach_ruled_out(deduped_findings, _earlier_reviews)
             findings_mod.attach_earlier(
                 root / ".radarhound" / "findings.jsonl",
-                deduped_findings, snap, _branch_review_ids)
+                deduped_findings, snap, _known_ids)
         except Exception:
             pass
         kept, refuted, verify_calls = verify_mod.run_verify(
@@ -4746,7 +4771,7 @@ def _run_review_impl(repo=None, base=None, head=None, full=False,
             [item.path for item in scope.files],
             snap,
             carry_from=_carry_from,
-            earlier_reviews=_branch_review_ids,
+            earlier_reviews=_known_ids,
         )
         # Each suppressed finding shows why it was declined (#57).
         from . import feedback as feedback_mod

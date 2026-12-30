@@ -94,7 +94,8 @@ RELATIONS = ("reverses", "repeats", "unrelated")
 
 RELATION_INSTRUCTION = (
     "A finding with \"earlier\" lists findings that earlier reviews of "
-    "this branch raised near it. One with the status \"open\" may be fixed "
+    "this branch, or of one it holds, raised near it. One with the status "
+    "\"open\" may be fixed "
     "in the code by now: look. For "
     "each, add to the finding's JSON line \"relation\":"
     "{\"E1\":\"reverses|repeats|unrelated\"}: reverses when the fix this "
