@@ -16,6 +16,7 @@ change behaviour.
 - The report's note about source that the verifier could not read now names the setting `read_dirs`, which opens such a folder to it.
 - A question within three lines of another one was dropped as its near-duplicate, whatever it asked, so a second defect of the same lines could be missed. It is now dropped only when its claim says the same. Where no cap binds, a review makes about 8% more model calls.
 - A finding that names a file by its base name only (`utils.ts:971`) kept a position in the diff as the line number. It is now turned into the line of the file, as for a full path; a name that two files share is left alone.
+- A review with `--pr` or `--mr`, or `rh follow`, in a clone that lost the commit of a remote-tracking ref gave git's message only. It now names the ref and the command that deletes it, as a review of a branch does; the name is quoted for a shell.
 - `python scripts/run_tests.py` runs the test suite in several processes.
 
 ## [0.1.24] - 2026-12-30
