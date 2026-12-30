@@ -150,6 +150,27 @@ class FetchHeadTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("could not fetch origin/no-such", err.getvalue())
 
+    def test_a_ref_whose_commit_is_gone_is_named_with_the_way_out(self):
+        _commit(self.upstream, "c.txt", "c\n")
+        lost = self.clone / ".git" / "refs" / "remotes" / "origin" / "lost"
+        lost.write_text("12345678" * 5 + "\n")
+        for fetch in (
+                lambda: review_mod._ensure_head_fresh(
+                    self.clone, "origin/feature"),
+                lambda: review_mod._ensure_base_fresh(
+                    self.clone, "origin/main", False),
+                lambda: review_mod._ensure_base_fresh(
+                    self.clone, "main", False)):
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit):
+                fetch()
+            self.assertIn("could not fetch origin/", err.getvalue())
+            self.assertIn("`git update-ref -d refs/remotes/origin/lost`",
+                          err.getvalue())
+        _git(self.clone, "update-ref", "-d", "refs/remotes/origin/lost")
+        self.assertTrue(
+            review_mod._ensure_head_fresh(self.clone, "origin/feature"))
+
     def test_a_head_with_nothing_beyond_the_base_is_refused(self):
         err = io.StringIO()
         with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
