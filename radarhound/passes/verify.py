@@ -124,6 +124,11 @@ EVIDENCE_RULES = (
     "warning is not a failure. With none of these the finding is UNSURE, "
     "and \"why\" begins \"Settle it by compiling\" and names what to "
     "build.\n"
+    # A Major about unused imports; the check had passed on that commit.
+    "- \"The formatter, the linter or a style check fails\": its rules, its "
+    "version and what it skips decide that, so it takes the output of the "
+    "check on this code. Without that output the finding is UNSURE, and "
+    "\"why\" names the command to run.\n"
     # #422
     "- \"The test does not mock X\", so X really runs: follow what its "
     "mocks return through the code up to that call. When a returned value "
