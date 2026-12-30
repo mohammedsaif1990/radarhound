@@ -14,6 +14,7 @@ change behaviour.
 - A review on a branch that starts from another reviewed branch did not know that branch's findings, and could ask for the opposite of one of them. Reviews of any branch whose reviewed commit is in the history of the head now count as earlier ones.
 - A claim that another writer's change is lost was confirmed although the save, which the finding did not cite, reads the row again and writes only the changed fields. The verifier now has to follow the value to the statement that stores it, and refutes the claim only when the save checks a version, locks the row or writes only fields that the other writer does not change; it answers UNSURE when it did not see that statement.
 - The report's note about source that the verifier could not read now names the setting `read_dirs`, which opens such a folder to it.
+- A question within three lines of another one was dropped as its near-duplicate, whatever it asked, so a second defect of the same lines could be missed. It is now dropped only when its claim says the same. Where no cap binds, a review makes about 8% more model calls.
 
 ## [0.1.24] - 2026-12-30
 
