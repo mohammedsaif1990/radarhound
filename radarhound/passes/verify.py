@@ -163,6 +163,12 @@ EVIDENCE_RULES = (
     "judge it as usual. Neither is a value or a note that the change shows "
     "in one output (a report, a comment, a JSON file) and leaves out of "
     "another output of the same data: judge that as usual too.\n"
+    # A save that patched single fields, confirmed as a lost update.
+    "- \"Another user's or device's change is overwritten\", \"an old copy "
+    "is saved\": follow the value to the statement that stores it. When the "
+    "save reads the row again, writes only the changed fields or checks a "
+    "version, the finding is REFUTED; cite that line. When you did not see "
+    "that statement, the finding is UNSURE.\n"
     # #46
     "- A finding that rests on a file you name in \"unread\" is UNSURE.\n"
     "- A schedule, a limit or a setting: read the place that defines it. A "
