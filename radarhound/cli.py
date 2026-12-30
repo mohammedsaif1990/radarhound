@@ -474,6 +474,10 @@ def main(argv=None):
     ran), it says to run it again instead of a traceback (#125)."""
     from pathlib import Path as _Path
 
+    for stream in (sys.stdout, sys.stderr):
+        # A Windows console may not know every character of a finding.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     argv = _shorthand_refs(argv)
     command = _command_of(argv)
     try:

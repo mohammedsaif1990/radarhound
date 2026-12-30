@@ -30,6 +30,19 @@ class PreloadTest(unittest.TestCase):
                               env=env, capture_output=True, text=True)
         self.assertEqual(proc.stdout.strip(), "True", proc.stderr)
 
+    def test_a_character_the_console_lacks_does_not_stop_a_command(self):
+        code = ("import sys; from radarhound import cli; "
+                "cli._main = lambda argv: print('a \\u2212 b') or print("
+                "'\\u2212', file=sys.stderr) or 0; "
+                "sys.exit(cli.main(['config', 'show']))")
+        env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONUTF8="0",
+                   PYTHONIOENCODING="cp1252:strict")
+        proc = subprocess.run([sys.executable, "-c", code], cwd=str(ROOT),
+                              env=env, capture_output=True, text=True)
+        self.assertEqual(
+            (proc.returncode, proc.stdout, proc.stderr),
+            (0, "a \\u2212 b\n", "\\u2212\n"))
+
     def test_a_long_command_preloads_before_it_runs(self):
         calls = []
         with mock.patch.object(review_mod, "_preload_modules",
