@@ -70,6 +70,16 @@ class CorrectOriginsTest(unittest.TestCase):
                       "corrected: the file is new in this change)",
                       output_mod._call_line(finding))
 
+    def test_the_call_line_names_the_older_line_of_the_verifier(self):
+        for base, said in (("a.py:1", "pre-existing because of a.py:1; "),
+                           ("none", "pre-existing; "),
+                           (None, "pre-existing; ")):
+            finding = dict(self._finding("a.py", 13, 13), base_cause=base)
+            findings_mod.correct_origins([finding], _scope(), {"a.py": DIFF})
+            self.assertIn("introduced (the verifier said %scorrected: every "
+                          "line it cites" % said,
+                          output_mod._call_line(finding))
+
 
 class RewrittenLineTest(unittest.TestCase):
     def test_a_rewritten_line_keeps_the_verifier_word(self):
