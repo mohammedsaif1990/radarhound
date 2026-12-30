@@ -165,10 +165,13 @@ EVIDENCE_RULES = (
     "another output of the same data: judge that as usual too.\n"
     # A save that patched single fields, confirmed as a lost update.
     "- \"Another user's or device's change is overwritten\", \"an old copy "
-    "is saved\": follow the value to the statement that stores it. When the "
-    "save reads the row again, writes only the changed fields or checks a "
-    "version, the finding is REFUTED; cite that line. When you did not see "
-    "that statement, the finding is UNSURE.\n"
+    "is saved\": follow the value to the statement that stores it. The "
+    "finding is REFUTED when the save checks a version, holds a lock on the "
+    "row from its read to its write, or writes only fields that the other "
+    "one does not change; cite that line. Neither a second read nor a "
+    "transaction settles it by itself: unless the transaction locks the row "
+    "or is serializable, the other write can come after that read. When you "
+    "did not see that statement, the finding is UNSURE.\n"
     # #46
     "- A finding that rests on a file you name in \"unread\" is UNSURE.\n"
     "- A schedule, a limit or a setting: read the place that defines it. A "

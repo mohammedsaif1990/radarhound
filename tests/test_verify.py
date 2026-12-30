@@ -89,7 +89,11 @@ class VerifyEvidenceTest(unittest.TestCase):
                     ("#256", "leaves out of another output of the same data"),
                     ("lost update",
                      "follow the value to the statement that stores it"),
-                    ("lost update", "writes only the changed fields"),
+                    ("lost update", "holds a lock on the row from its read "
+                                    "to its write"),
+                    ("lost update", "fields that the other one does not"),
+                    ("lost update", "Neither a second read nor a transaction "
+                                    "settles it by itself"),
                     ("lost update", "did not see that statement, the"),
                     ("#46", "rests on a file you name in \"unread\" is UNSURE"),
                     ("#46", "read the place that defines it"),
