@@ -9,6 +9,8 @@ change behaviour.
 ### Fixed
 - On a Windows console whose code page lacks a character (a minus sign U+2212 in cp1252, for example), a command that
   printed it ended in a traceback and exit code 1, also when its work was done. The character is now printed as an escape.
+- A claim that another writer's change is lost was confirmed although the save, which the finding did not cite, reads the row again and writes only the changed fields. The verifier now has to follow the value to the statement that stores it, and answers UNSURE when it did not see that statement.
+- The report's note about source that the verifier could not read now names the setting `read_dirs`, which opens such a folder to it.
 
 ## [0.1.24] - 2026-12-30
 
