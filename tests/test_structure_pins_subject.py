@@ -149,6 +149,76 @@ class UnresolvableSubjectTest(unittest.TestCase):
         self.assertIn('expects no "x" in Foo.kt', findings[0]["title"])
 
 
+class LoopedFilesTest(unittest.TestCase):
+    HAS = 'assertThat(File(%s).readText().contains("rule")).isTrue()\n'
+    HAS_NOT = 'assertThat(File(%s).readText().contains("rule")).isFalse()\n'
+    LISTS = ('val asks = listOf(\n    "src/Foo.kt", // the search box\n'
+             '    "src/Baz.kt"\n)\n'
+             'val forms = listOf("src/Bar.kt")\n')
+
+    def _pinned(self, tests, before="", after="rule\n"):
+        """For each test, the lines of its findings when src/Foo.kt changes."""
+        paths = ["tests/T%dTest.kt" % number for number in range(len(tests))]
+        repo, base = _make_repo(dict(
+            zip(paths, tests), **{"src/Foo.kt": before}))
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        head = _change(repo, {"src/Foo.kt": after})
+        findings = structure_mod.stale_text_pins(
+            repo, _scope(base, head, "src/Foo.kt"), _cfg())
+        return [[finding["evidence"][0] for finding in findings
+                 if finding["file"] == path] for path in paths]
+
+    def test_a_loop_reads_the_files_of_its_own_list(self):
+        right, wrong, has, has_not = [], [], [], []
+        for loop, name in (
+                ("%s.forEach { path ->\n", "path"),
+                ("%s.forEach {\n", "it"),
+                ("%s\n    .filter { it.isNotEmpty() }.forEach { path ->\n",
+                 "path"),
+                ("for (path in %s) {\n", "path"),
+                ("for ((n, path) in %s.withIndex()) {\n", "path"),
+                ("%s.forEachIndexed { n, path: String ->\n", "path")):
+            asks, forms = self.LISTS + loop % "asks", "}\n" + loop % "forms"
+            has.append([(self.HAS % name).strip()])
+            has_not.append([(self.HAS_NOT % name).strip()])
+            right.append(asks + self.HAS % name + forms
+                         + self.HAS_NOT % name + "}\n")
+            wrong.append(asks + self.HAS_NOT % name + forms
+                         + self.HAS % name + "}\n")
+        self.assertEqual(self._pinned(right), [[] for _ in right])
+        self.assertEqual(self._pinned(wrong), has_not)
+        self.assertEqual(self._pinned(right, "rule\n", ""), has)
+
+    def test_the_file_is_followed_through_the_blocks(self):
+        gone = 'assertThat(src).doesNotContain("rule")'
+        read = "val src = File(p).readText()\n"
+        stale = (
+            'listOf("src/Foo.kt").forEach { p ->\n' + read + "%s\n}\n",
+            'read("src/Foo.kt").let { src ->\n%s\n}\n')
+        fine = (
+            # The list stands in the loop itself.
+            'listOf("src/Bar.kt").forEach { p ->\n' + read + "%s\n}\n",
+            'read("src/Bar.kt").let { src ->\n%s\n}\n',
+            # Two blocks give one name to two files.
+            'listOf("src/Foo.kt").forEach { p ->\n' + read + "}\n"
+            'listOf("src/Bar.kt").forEach { p ->\n' + read + "%s\n}\n",
+            # A property, and a loop that is not about files.
+            'class T {\nprivate val src: String = read("src/Bar.kt")\n'
+            "fun a() {\nlistOf(1, 2).forEach { n ->\n%s\n}\n}\n}\n",
+            # Constants, which may stand at the end of the class.
+            "class T {\nfun a() {\nfor (p in listOf(BAR, BAZ)) {\n" + read
+            + '%s\n}\n}\ncompanion object {\nconst val BAR = "src/Bar.kt"\n'
+            'const val FOO = "src/Foo.kt"\nconst val BAZ =\n    "src/Baz.kt"\n'
+            "}\n}\n",
+            # A loop whose files are not known says nothing.
+            "fun a(all: List<String>) {\nall.forEach { p ->\n" + read
+            + "%s\n}\n}\n")
+        self.assertEqual(
+            self._pinned(['val names = "src/Foo.kt"\n' + test % gone
+                          for test in stale + fine]),
+            [[gone]] * len(stale) + [[]] * len(fine))
+
+
 class AssertionDirectionTest(unittest.TestCase):
     def test_a_finding_needs_a_text_the_test_wants(self):
         # #367: "isFalse()" was read as "the file must hold this text".
