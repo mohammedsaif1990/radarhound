@@ -10,6 +10,7 @@ change behaviour.
 - On a Windows console whose code page lacks a character (a minus sign U+2212 in cp1252, for example), a command that
   printed it ended in a traceback and exit code 1, also when its work was done. The character is now printed as an escape.
 - A review clone that borrows its objects from another repository could keep a remote-tracking ref whose commit was gone. git then refused every fetch and the review never started. The message now names the ref and gives the command that deletes it.
+- A review on a branch that starts from another reviewed branch did not know that branch's findings, and could ask for the opposite of one of them. Reviews of any branch whose reviewed commit is in the history of the head now count as earlier ones.
 
 ## [0.1.24] - 2026-12-30
 
