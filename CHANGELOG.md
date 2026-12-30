@@ -18,6 +18,7 @@ change behaviour.
 - A finding that names a file by its base name only (`utils.ts:971`) kept a position in the diff as the line number. It is now turned into the line of the file, as for a full path; a name that two files share is left alone.
 - A review with `--pr` or `--mr`, or `rh follow`, in a clone that lost the commit of a remote-tracking ref gave git's message only. It now names the ref and the command that deletes it, as a review of a branch does; the name is quoted for a shell.
 - `python scripts/run_tests.py` runs the test suite in several processes.
+- An engine that ended well but answered nothing passed `rh canary`, and an empty answer of the document classifier counted as a good call. The canary now fails an engine that says nothing in every step, and the classifier reports such a call as failed.
 
 ## [0.1.24] - 2026-12-30
 
