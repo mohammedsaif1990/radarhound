@@ -679,9 +679,14 @@ def _expression_start(code, end):
 
 def _expression_end(text, code, pos):
     """Where the expression at ``pos`` ends: at the end of a line, outside
-    brackets. ``text`` and ``code`` as for ``_read_assertion``."""
+    brackets, that the next line does not go on. ``text`` and ``code`` as for
+    ``_read_assertion``."""
     pos += len(text[pos:]) - len(text[pos:].lstrip())
-    while pos < len(code) and code[pos] not in "\n;)]}":
+    while pos < len(code) and code[pos] not in ";)]}":
+        if code[pos] == "\n" and not (
+                text[:pos].rstrip().endswith(tuple("+-=.,:&|"))
+                or re.match(r"\s*(?:\?*[.:]|[+&|]|else\b)", code[pos:])):
+            break
         if code[pos] in "([{":
             pos = _bracket(code, pos + 1, 1)
             if pos < 0:
@@ -690,12 +695,21 @@ def _expression_end(text, code, pos):
     return pos
 
 
+# These run their block once, on the value itself: no loop.
+_ONE_VALUE = ("let", "also", "use", "run", "apply", "takeIf", "takeUnless")
+
+
 def _loop_source(code, opened):
     """``(names, start, end)`` of the block that opens at ``opened``: the
     names it gives to the items of ``code[start:end]``, a list it loops over
-    or the value a lambda is called on. No names when it is neither."""
+    or the value a lambda is called on. The parameters of a function come from
+    nowhere (0, 0). No names when it is none of these."""
     if code[opened] != "{":
         return set(), 0, 0
+    head = re.split(r"\bfun\b", re.split(r"[{}]", code[:opened])[-1])
+    after = _bracket(head[-1], head[-1].find("(") + 1, 1)
+    if head[1:] and "=" not in head[-1][after:]:
+        return _names_in(head[-1]), 0, 0
     pos = len(code[:opened].rstrip())
     if code[pos - 1:pos] == ")":
         start = _bracket(code, pos - 1, -1)
@@ -703,26 +717,40 @@ def _loop_source(code, opened):
         if head and _name_before(code, start)[1] == "for":
             return _names_in(head[1]), start + 1 + head.end(), pos - 1
         return set(), 0, 0
-    before = code[:_name_before(code, pos)[0]].rstrip()
-    if not before.endswith("."):
+    pos, called = _name_before(code, pos)
+    before = code[:pos].rstrip()
+    names = re.match(r"\s*([\w\s,:()?<>.]*?)->", code[opened + 1:])
+    # The value of these two is "this"; "it" is still that of a block outside.
+    if not before.endswith(".") or not names and called in ("run", "apply"):
         return set(), 0, 0
     end = len(before.rstrip(".?!"))
-    names = re.match(r"\s*([\w\s,:()]*?)->", code[opened + 1:])
     return (_names_in(names[1]) if names else {"it"},
             _expression_start(code, end), end)
 
 
-def _block_files(subject, text, code, pos):
-    """The base names of the files whose text ``subject`` at ``pos`` can be,
-    read from the blocks around it (a ``val``, or the list that a loop goes
-    over), then from the one ``val`` of that name in the file. None when
-    nothing says it, an empty set when the subject comes from a loop whose
-    files cannot be read. ``text`` and ``code`` as for
-    ``_read_assertion``."""
-    def files(start, end):
-        return {_basename(_unescape(match[1]))
-                for match in _LITERAL_RE.finditer(text[start:end])
-                if match[1].endswith(_SOURCE_EXTS)}
+def _in_function(code, pos):
+    """Whether ``pos`` stands in a block, other than the body of a class."""
+    opened = _bracket(code, pos, -1)
+    return opened >= 0 and not re.search(
+        r"\b(?:class|object|interface)\b",
+        re.split(r"[{}]", code[:opened])[-1])
+
+
+def _block_files(subject, text, code, pos, known):
+    """The base names of the files whose text ``subject`` at ``pos`` can be:
+    all that it names, that the blocks around it give to its names (a
+    ``val``, or the list that a loop goes over), or that the one ``val`` of
+    such a name outside a function does. None when nothing says it, an empty
+    set when the subject comes from a loop whose files cannot be read.
+    ``text`` and ``code`` as for ``_read_assertion``; ``known`` are the base
+    names of the changed files, which can end in anything."""
+    def files(part):
+        names = {_basename(_unescape(match[1]))
+                 for match in _LITERAL_RE.finditer(part)}
+        return {name for name in names
+                if name in known or name.endswith(_SOURCE_EXTS)}
+
+    found = files(subject)
 
     names = _names_in(_only_code(subject))
     vals = [(match.start(), match[1], match.end())
@@ -742,16 +770,16 @@ def _block_files(subject, text, code, pos):
             bound, start, end = _loop_source(code, opened)
             if not bound & names:
                 continue
-            looped = True
-        found = files(start, end)
-        if found:
-            return found
+            looped = looped or end > 0 and _name_before(
+                code, opened)[1] not in _ONE_VALUE
+        found |= files(text[start:end])
         names = (names - bound) | _names_in(code[start:end])
+    vals = [val for val in vals
+            if val[1] in names and not _in_function(code, val[0])]
     every = [name for _start, name, _end in vals]
-    found = set()
     for _start, name, start in vals:
-        if name in names and every.count(name) == 1:
-            found |= files(start, _expression_end(text, code, start))
+        if every.count(name) == 1:
+            found |= files(text[start:_expression_end(text, code, start)])
     return found or (set() if looped else None)
 
 
@@ -984,7 +1012,8 @@ def stale_text_pins(root, scope, cfg):
                                 path, tracked)
                         else:
                             target = _block_files(
-                                subject, words, code, pin_start)
+                                subject, words, code, pin_start,
+                                {_basename(item.path) for item in named})
                             if target is None:
                                 name = _subject_file(
                                     subject, val_files, valid_scopes)
