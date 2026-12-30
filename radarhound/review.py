@@ -1963,6 +1963,18 @@ def _no_branch_exit(ref):
     raise SystemExit(2)
 
 
+def _fetch_error(exc):
+    """Why a fetch failed, in one line. A remote-tracking ref whose commit
+    the clone lost stops every fetch, also of other branches: git names the
+    ref, but not what to do."""
+    text = (exc.stderr or "").strip() or str(exc).strip() or "fetch failed"
+    broken = re.search(r"bad object (refs/remotes/\S+)", text)
+    if broken:
+        return ("the commit of %s is missing in this clone; delete that ref "
+                "with `git update-ref -d %s`" % (broken[1], broken[1]))
+    return text.splitlines()[0]
+
+
 def _unfetched_base_note(root, base):
     """The note for a base no fetch can refresh (#292), or None.
 
@@ -2082,16 +2094,10 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
             try:
                 gitutil.run(args, cwd=str(root))
             except gitutil.GitError as exc:
-                first = (exc.stderr or "").strip().splitlines()
-                if first and first[0].strip():
-                    detail = first[0].strip()
-                elif str(exc).strip():
-                    detail = str(exc).strip().splitlines()[0]
-                else:
-                    detail = "fetch failed"
                 print(
                     "radarhound: could not fetch %s (%s); %s"
-                    % (base, detail, _source_tracking_hint(root, base)
+                    % (base, _fetch_error(exc),
+                       _source_tracking_hint(root, base)
                        or "pass --no-fetch to review against the local copy"),
                     file=sys.stderr,
                 )
@@ -2122,17 +2128,10 @@ def _ensure_base_fresh(root, base, no_fetch, head=None,
         try:
             gitutil.run(args, cwd=str(root))
         except gitutil.GitError as exc:
-            first = (exc.stderr or "").strip().splitlines()
-            if first and first[0].strip():
-                detail = first[0].strip()
-            elif str(exc).strip():
-                detail = str(exc).strip().splitlines()[0]
-            else:
-                detail = "fetch failed"
             print(
                 "radarhound: could not fetch %s (%s); pass "
                 "--no-fetch to review against the local copy"
-                % (upstream, detail),
+                % (upstream, _fetch_error(exc)),
                 file=sys.stderr,
             )
             raise SystemExit(2)
@@ -2302,16 +2301,9 @@ def _ensure_head_fresh(root, head):
     try:
         gitutil.run(args, cwd=str(root))
     except gitutil.GitError as exc:
-        first = (exc.stderr or "").strip().splitlines()
-        if first and first[0].strip():
-            detail = first[0].strip()
-        elif str(exc).strip():
-            detail = str(exc).strip().splitlines()[0]
-        else:
-            detail = "fetch failed"
         print(
             "radarhound: could not fetch %s (%s); pass "
-            "--no-fetch to review the local copy" % (head, detail),
+            "--no-fetch to review the local copy" % (head, _fetch_error(exc)),
             file=sys.stderr,
         )
         raise SystemExit(2)
