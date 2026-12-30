@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+- On a Windows console whose code page lacks a character (a minus sign U+2212 in cp1252, for example), a command that
+  printed it ended in a traceback and exit code 1, also when its work was done. The character is now printed as an escape.
+
 ## [0.1.24] - 2026-12-30
 
 ### Added
