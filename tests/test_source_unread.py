@@ -238,6 +238,7 @@ class SourceUnreadTest(unittest.TestCase):
         self.assertIn("for 1 checked finding (", note)
         self.assertIn('"Retry loop leaks" at a.go:3, wanted lib/db.go', note)
         self.assertIn("that verdict rests partly on memory", note)
+        self.assertIn("`read_dirs` names folders outside", note)
         self.assertNotIn("other", note)
         self.assertIsNone(output_mod.source_unread_run_note(
             [_finding(source_unread=False)]))
