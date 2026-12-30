@@ -11,6 +11,7 @@ change behaviour.
   printed it ended in a traceback and exit code 1, also when its work was done. The character is now printed as an escape.
 - A review clone that borrows its objects from another repository could keep a remote-tracking ref whose commit was gone. git then refused every fetch and the review never started. The message now names the ref and gives the command that deletes it.
 - A claim that a formatter, linter or style check fails is no longer confirmed without the output of that tool, and a format or lint complaint is Minor. When the report corrects "pre-existing" to "introduced", it names the reason the verifier gave.
+- A review on a branch that starts from another reviewed branch did not know that branch's findings, and could ask for the opposite of one of them. Reviews of any branch whose reviewed commit is in the history of the head now count as earlier ones.
 
 ## [0.1.24] - 2026-12-30
 
