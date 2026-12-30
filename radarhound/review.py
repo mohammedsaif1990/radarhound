@@ -1943,15 +1943,11 @@ def _no_branch_exit(ref):
 
 
 def _fetch_error(exc):
-    """Why a fetch failed, in one line. A remote-tracking ref whose commit
-    the clone lost stops every fetch, also of other branches: git names the
-    ref, but not what to do."""
+    """Why a fetch failed, in one line."""
+    from . import gitutil
+
     text = (exc.stderr or "").strip() or str(exc).strip() or "fetch failed"
-    broken = re.search(r"bad object (refs/remotes/\S+)", text)
-    if broken:
-        return ("the commit of %s is missing in this clone; delete that ref "
-                "with `git update-ref -d %s`" % (broken[1], broken[1]))
-    return text.splitlines()[0]
+    return gitutil.lost_ref(exc) or text.splitlines()[0]
 
 
 def _unfetched_base_note(root, base):
