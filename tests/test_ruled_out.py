@@ -212,6 +212,48 @@ class ReviewTest(unittest.TestCase):
         # git cannot say what the range holds.
         self.assertEqual(found("feat", "0" * 40), ["c", "e"])
 
+    def test_a_finding_of_the_branch_below_is_compared(self):
+        # The base branch of a stacked one was told the opposite.
+        _git(self.repo, "checkout", "-q", "-b", "below")
+        _commit(self.repo, "f.py", "price = typed\n")
+        self._verify_tasks("The typed price hides the current one",
+                           "CONFIRMED", base="main")
+        _git(self.repo, "checkout", "-q", "-b", "above")
+        _commit(self.repo, "f.py", "price = current\n")
+
+        def respond(task, workdir, tools, model, effort):
+            if "## Findings under review" not in task:
+                return (_hunted("The current price hides the typed one")
+                        + '{"done": true, "files_read": 1}\n')
+            return json.dumps({
+                "index": 0, "verdict": "CONFIRMED", "why": "w",
+                "evidence": ["f.py:1"], "relation": {"E1": "reverses"}})
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            info = review_mod.run_review(repo=self.repo, base="below", engines={
+                "fake": FakeEngine(responses=respond)})
+        self.assertIn("Reverses: the earlier pass's finding",
+                      Path(info["md"]).read_text(encoding="utf-8"))
+
+    def test_which_reviews_of_other_branches_are_in_the_history(self):
+        base, first, head = self._two_commits()
+        for day, commit in ((1, first), (2, base), (3, "f" * 40)):
+            self._store_review("2026010%d-000000-%s" % (day, commit[:7]),
+                               "other", commit)
+        self._store_review("20260104-000000-%s-2" % head[:7], "other", head)
+        self._store_review("notes", "other", head)
+
+        def known(commit):
+            return sorted(rid[7] for rid in review_mod._known_reviews(
+                self.repo / ".radarhound" / "reviews",
+                {"20260109-000000-c": {}}, self.repo,
+                SimpleNamespace(base_sha=base, head_sha=commit)))
+
+        self.assertEqual(known(head), ["1", "2", "4", "9"])
+        self.assertEqual(known(base), ["2", "9"])
+        # git does not know the commit: the branch's own reviews.
+        self.assertEqual(known("0" * 40), ["9"])
+
     def test_a_resumed_review_counts_a_review_of_an_earlier_commit(self):
         from tests.test_resume import _payload, _question
 

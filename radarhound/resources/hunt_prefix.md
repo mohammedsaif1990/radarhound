@@ -9,7 +9,7 @@ Severities:
 
 - Critical: data loss, money wrong, security.
 - Major: wrong behaviour a user or the data will hit.
-- Minor: edge case, misleading code, weak test.
+- Minor: edge case, misleading code, weak test, a format or lint complaint.
 - Trivial: skip these.
 
 Every finding needs evidence: the file:line lines you read that prove it,

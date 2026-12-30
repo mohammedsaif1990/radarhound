@@ -2539,8 +2539,8 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
             _declined = [entry for entry in _repeats
                          if entry.get("status") == "declined"]
             if _declined:
-                # The same ask as a finding declined earlier on this
-                # branch, reworded or at another severity: the decline
+                # The same ask as a finding declined earlier in this
+                # history, reworded or at another severity: the decline
                 # holds, and this record is declined with it (#57).
                 record["status"] = "declined"
                 record["repeat_of_declined"] = dict(_declined[0])
