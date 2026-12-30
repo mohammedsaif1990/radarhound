@@ -21,4 +21,4 @@ If no, write one line for that claim: {"claim": N, "no_defect": true, "why": "<o
 ["path:line", ...]} with the lines that prove it is handled.
 Every claim number must appear in at least one finding line or one no_defect line.
 Severities: Critical = data loss, money wrong, security; Major = wrong behaviour a user or the data will hit;
-Minor = edge case, misleading code, weak test.
+Minor = edge case, misleading code, weak test, a format or lint complaint.

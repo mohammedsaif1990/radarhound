@@ -94,7 +94,8 @@ RELATIONS = ("reverses", "repeats", "unrelated")
 
 RELATION_INSTRUCTION = (
     "A finding with \"earlier\" lists findings that earlier reviews of "
-    "this branch raised near it. One with the status \"open\" may be fixed "
+    "this branch, or of one it holds, raised near it. One with the status "
+    "\"open\" may be fixed "
     "in the code by now: look. For "
     "each, add to the finding's JSON line \"relation\":"
     "{\"E1\":\"reverses|repeats|unrelated\"}: reverses when the fix this "
@@ -123,6 +124,11 @@ EVIDENCE_RULES = (
     "warning is not a failure. With none of these the finding is UNSURE, "
     "and \"why\" begins \"Settle it by compiling\" and names what to "
     "build.\n"
+    # A Major about unused imports; the check had passed on that commit.
+    "- \"The formatter, the linter or a style check fails\": its rules, its "
+    "version and what it skips decide that, so it takes the output of the "
+    "check on this code. Without that output the finding is UNSURE, and "
+    "\"why\" names the command to run.\n"
     # #422
     "- \"The test does not mock X\", so X really runs: follow what its "
     "mocks return through the code up to that call. When a returned value "
@@ -163,6 +169,15 @@ EVIDENCE_RULES = (
     "judge it as usual. Neither is a value or a note that the change shows "
     "in one output (a report, a comment, a JSON file) and leaves out of "
     "another output of the same data: judge that as usual too.\n"
+    # A save that patched single fields, confirmed as a lost update.
+    "- \"Another user's or device's change is overwritten\", \"an old copy "
+    "is saved\": follow the value to the statement that stores it. The "
+    "finding is REFUTED when the save checks a version, holds a lock on the "
+    "row from its read to its write, or writes only fields that the other "
+    "one does not change; cite that line. Neither a second read nor a "
+    "transaction settles it by itself: unless the transaction locks the row "
+    "or is serializable, the other write can come after that read. When you "
+    "did not see that statement, the finding is UNSURE.\n"
     # #46
     "- A finding that rests on a file you name in \"unread\" is UNSURE.\n"
     "- A schedule, a limit or a setting: read the place that defines it. A "

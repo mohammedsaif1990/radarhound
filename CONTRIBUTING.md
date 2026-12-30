@@ -19,6 +19,9 @@ python -m unittest discover -s tests
 You need Python 3.12 or newer and git. The tests use a fake engine, so they
 need no model and no account.
 
+`python scripts/run_tests.py` runs the same tests in several processes, which
+takes less time where several processors are free.
+
 ## Ground rules
 
 - **Standard library only.** The package has no dependencies. Keep it so.

@@ -573,13 +573,25 @@ def parse_guards(text, changed_paths, max_n=SIBLING_GUARDS_PER_CHUNK):
         return []
 
 
+def _same_claim(one, other):
+    """Whether two claims about one place say the same: they share at least
+    half the words (four letters or more) of the shorter one. Two claims
+    about one line are mostly about two defects."""
+    if one.split() == other.split():
+        return True
+    words, others = ({word for word in re.findall(r"\w{4,}", text.lower())}
+                     for text in (one, other))
+    return bool(words and others) and (
+        len(words & others) * 2 >= min(len(words), len(others)))
+
+
 def rank_questions(questions, per_mr, per_file):
     """Rank questions; return ``(kept, dropped)`` in rank order.
 
     Sort by ``(-risk, chunk, order)``. First walk keeps while kept <
     ``per_mr`` and that file has fewer than ``per_file`` kept;
-    near-duplicates (same file, ``|line - kept.line| <= 3``) drop with
-    ``dropped_reason: "near-duplicate"``. Second walk keeps while kept
+    near-duplicates (same file, ``|line - kept.line| <= 3``, the same claim)
+    drop with ``dropped_reason: "near-duplicate"``. Second walk keeps while kept
     < ``per_mr`` regardless of ``per_file``; the rest drop with
     ``dropped_reason: "cap"``.
     """
@@ -629,7 +641,9 @@ def rank_questions(questions, per_mr, per_file):
                 other_line = int(other.get("line"))
             except (TypeError, ValueError):
                 continue
-            if line is not None and abs(line - other_line) <= 3:
+            if line is not None and abs(line - other_line) <= 3 and (
+                    _same_claim(str(item.get("q") or ""),
+                                str(other.get("q") or ""))):
                 dup = True
                 break
         if dup:
