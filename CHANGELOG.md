@@ -6,6 +6,10 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+- A test that loops over two lists of files, one that must hold a text and one that must not, got a false "Source-text
+  test will fail" finding. The check now follows the loop variable to the list its files come from.
+
 ## [0.1.24] - 2026-12-30
 
 ### Added
