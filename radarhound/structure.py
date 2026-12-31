@@ -668,12 +668,19 @@ def _block_files(subject, text, code, pos, known):
                 code, opened)[1] not in _ONE_VALUE
         found |= files(text[start:end])
         names = (names - bound) | _names_in(code[start:end])
-    vals = [val for val in vals
-            if val[1] in names and not _in_function(code, val[0])]
-    every = [name for _start, name, _end in vals]
-    for _start, name, start in vals:
-        if every.count(name) == 1:
-            found |= files(text[start:_expression_end(text, code, start)])
+    seen = set()
+    while names:
+        seen |= names
+        outside = [val for val in vals
+                   if val[1] in names and not _in_function(code, val[0])]
+        every = [name for _start, name, _end in outside]
+        names = set()
+        for _start, name, start in outside:
+            if every.count(name) == 1:
+                end = _expression_end(text, code, start)
+                found |= files(text[start:end])
+                names |= _names_in(code[start:end])
+        names -= seen
     return found or (set() if looped else None)
 
 
