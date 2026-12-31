@@ -2,7 +2,7 @@
 
 import os
 
-__version__ = "0.1.24"
+__version__ = "0.1.25"
 
 if os.name == "nt":
     # Windows looks for a program in the current folder before PATH, and rh
