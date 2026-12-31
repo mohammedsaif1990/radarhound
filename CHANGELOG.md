@@ -22,6 +22,7 @@ change behaviour.
 - A test that loops over two lists of files, one that must hold a text and one that must not, got a false "Source-text
   test will fail" finding. The check now follows the loop variable to the list its files come from.
 - A Critical or Major finding that was there before the change was one line in the report. The report now prints it in full, with reason, trigger and evidence.
+- The check for source-text tests took the file of an assertion from a value of the same name in another test function. It now uses only the names that the assertion can see.
 
 ## [0.1.24] - 2026-12-30
 
