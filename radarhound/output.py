@@ -475,7 +475,8 @@ def source_unread_run_note(findings, most=3):
     if len(hit) > most:
         named.append("%d more" % (len(hit) - most))
     return ("the verifier could not read source it wanted for %d checked "
-            "finding%s (%s); %s partly on memory" % (
+            "finding%s (%s); %s partly on memory. The setting `read_dirs` "
+            "names folders outside the repository that it may read" % (
                 len(hit), "" if len(hit) == 1 else "s", "; ".join(named),
                 "that verdict rests" if len(hit) == 1
                 else "those verdicts rest"))
@@ -692,9 +693,12 @@ def _call_line(finding):
         if corrected:
             # The verifier said otherwise and the diff decides; say whose
             # word the Why is, or the two read as one self-contradiction
-            # (#96).
-            parts.append("%s (the verifier said %s; corrected: %s)"
-                         % (origin, was, corrected))
+            # (#96). The older line it named lets the reader check it.
+            base = str(finding.get("base_cause") or "").strip()
+            named = (" because of %s" % base if was == "pre-existing"
+                     and base.lower() not in ("", "none") else "")
+            parts.append("%s (the verifier said %s%s; corrected: %s)"
+                         % (origin, was, named, corrected))
         elif (origin.rstrip("?") in ("introduced", "worsened") and cause
               and cause != "none"):
             parts.append("%s (cause %s)" % (origin, cause))

@@ -7,6 +7,8 @@ from contextlib import redirect_stderr
 from unittest import mock
 from pathlib import Path
 
+from radarhound import github as github_mod
+from radarhound import gitlab as gitlab_mod
 from radarhound import gitutil
 from radarhound import review as review_mod
 from tests.test_fetch_scope_timing import _commit, _git, _make_repo
@@ -149,6 +151,47 @@ class FetchHeadTest(unittest.TestCase):
             review_mod._ensure_head_fresh(self.clone, "origin/no-such")
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("could not fetch origin/no-such", err.getvalue())
+
+    def test_a_ref_whose_commit_is_gone_is_named_with_the_way_out(self):
+        newer = _commit(self.upstream, "c.txt", "c\n")
+        lost = self.clone / ".git" / "refs" / "remotes" / "origin" / "lo;st"
+        lost.write_text("12345678" * 5 + "\n")
+        # A fetch that fails keeps the commits it got, so each has its own.
+        _git(self.upstream, "update-ref", "refs/pull/7/head", self.head_sha)
+        _git(self.upstream, "update-ref", "refs/merge-requests/7/head", newer)
+        base = self._rev("HEAD")
+        for what, fetch in (
+                ("pull request #7", lambda: github_mod.ensure_commits(
+                    self.clone, 7, base, self.head_sha)),
+                ("MR !7", lambda: gitlab_mod.ensure_mr_commits(
+                    self.clone, "", 7, base, newer)),
+                ("origin/feature", lambda: review_mod._ensure_head_fresh(
+                    self.clone, "origin/feature")),
+                ("origin/main", lambda: review_mod._ensure_base_fresh(
+                    self.clone, "origin/main", False)),
+                ("origin/main", lambda: review_mod._ensure_base_fresh(
+                    self.clone, "main", False))):
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit):
+                fetch()
+            self.assertIn("could not fetch %s" % what, err.getvalue())
+            self.assertIn("`git update-ref -d "
+                          "\"refs/remotes/origin/lo;st\"`", err.getvalue())
+        _git(self.clone, "update-ref", "-d", "refs/remotes/origin/lo;st")
+        self.assertTrue(
+            review_mod._ensure_head_fresh(self.clone, "origin/feature"))
+
+    def test_another_failed_fetch_of_a_request_keeps_the_words_of_git(self):
+        base = self._rev("HEAD")
+        for fetch in (
+                lambda: github_mod.ensure_commits(
+                    self.clone, 8, base, self.head_sha),
+                lambda: gitlab_mod.ensure_mr_commits(
+                    self.clone, "", 8, base, self.head_sha)):
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit):
+                fetch()
+            self.assertRegex(err.getvalue(), "find remote ref .*/8/head")
 
     def test_a_head_with_nothing_beyond_the_base_is_refused(self):
         err = io.StringIO()

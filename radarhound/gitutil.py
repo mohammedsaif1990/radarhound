@@ -7,6 +7,7 @@ raises :class:`GitError` (carrying stderr) on a non-zero exit.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 
 
@@ -19,6 +20,20 @@ class GitError(Exception):
         self.stderr = stderr
         self.stdout = stdout
         self.returncode = returncode
+
+
+def lost_ref(exc):
+    """What to do when a fetch failed because of a remote-tracking ref whose
+    commit the clone lost, or "". Such a ref stops every fetch, also of other
+    branches: git names it, but not what to do."""
+    from .review import _quote_arg
+
+    broken = re.search(r"bad object (refs/remotes/\S+)",
+                       getattr(exc, "stderr", "") or "")
+    # Quoted: the name comes from the remote, and git allows ";" in it.
+    return ("the commit of %s is missing in this clone; delete that ref with "
+            "`git update-ref -d %s`" % (broken[1], _quote_arg(broken[1]))
+            if broken else "")
 
 
 def run(args, cwd=None, env=None, timeout=None, config=(), binary=False):

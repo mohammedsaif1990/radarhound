@@ -9,6 +9,18 @@ change behaviour.
 ### Fixed
 - On a Windows console whose code page lacks a character (a minus sign U+2212 in cp1252, for example), a command that
   printed it ended in a traceback and exit code 1, also when its work was done. The character is now printed as an escape.
+- A review clone that borrows its objects from another repository could keep a remote-tracking ref whose commit was gone. git then refused every fetch and the review never started. The message now names the ref and gives the command that deletes it.
+- A claim that a formatter, linter or style check fails is no longer confirmed without the output of that tool, and a format or lint complaint is Minor. When the report corrects "pre-existing" to "introduced", it names the reason the verifier gave.
+- A review on a branch that starts from another reviewed branch did not know that branch's findings, and could ask for the opposite of one of them. Reviews of any branch whose reviewed commit is in the history of the head now count as earlier ones.
+- A claim that another writer's change is lost was confirmed although the save, which the finding did not cite, reads the row again and writes only the changed fields. The verifier now has to follow the value to the statement that stores it, and refutes the claim only when the save checks a version, locks the row or writes only fields that the other writer does not change; it answers UNSURE when it did not see that statement.
+- The report's note about source that the verifier could not read now names the setting `read_dirs`, which opens such a folder to it.
+- A question within three lines of another one was dropped as its near-duplicate, whatever it asked, so a second defect of the same lines could be missed. It is now dropped only when its claim says the same. Where no cap binds, a review makes about 8% more model calls.
+- A finding that names a file by its base name only (`utils.ts:971`) kept a position in the diff as the line number. It is now turned into the line of the file, as for a full path; a name that two files share is left alone.
+- A review with `--pr` or `--mr`, or `rh follow`, in a clone that lost the commit of a remote-tracking ref gave git's message only. It now names the ref and the command that deletes it, as a review of a branch does; the name is quoted for a shell.
+- `python scripts/run_tests.py` runs the test suite in several processes.
+- An engine that ended well but answered nothing passed `rh canary`, and an empty answer of the document classifier counted as a good call. The canary now fails an engine that says nothing in every step, and the classifier reports such a call as failed.
+- A test that loops over two lists of files, one that must hold a text and one that must not, got a false "Source-text
+  test will fail" finding. The check now follows the loop variable to the list its files come from.
 
 ## [0.1.24] - 2026-12-30
 

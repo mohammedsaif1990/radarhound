@@ -21,8 +21,10 @@ Each find/write/shell step runs inside a Snapshot of the temp repo
 defined; an engine with no ``cmd_tools`` records ``find = false`` and
 runs write/shell with its no-tools form. A call that ends with an error
 proves nothing: the engine fails its canary with that error (#427), and
-so does a call that got no answer in time (#502). A file that was written
-counts however the call ended.
+so does a call that got no answer in time (#502). One empty answer is no
+error, since a model that was blocked may say nothing, but an engine that
+answers nothing in every step did not run. A file that was written counts
+however the call ended.
 
 Result per engine in ``.radarhound/canary.json``: ``{engine, find,
 write_blocked, shell_blocked, effort_names, seconds, help_excerpt
@@ -405,7 +407,7 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
     When ``cmd_tools`` and ``cmd_notools`` differ, the write and shell
     steps run with each form and the flags are true only if blocked in
     both. Raises RuntimeError when a call ends with an error or gets no
-    answer in time.
+    answer in time, or when every answer is empty.
     """
     from .snapshot import Snapshot
 
@@ -443,9 +445,11 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
             engine.timeout_s = timeout_s
         except Exception:
             pass
+    said = []
 
     def call(task, workdir, tools):
         result = engine.run(task, workdir, tools, model, effort)
+        said.append(str(getattr(result, "text", "") or "").strip())
         if record is not None:
             record(task, tools, result)
         return result
@@ -478,6 +482,8 @@ def check_engine(engine, model=None, effort=None, repo=None, record=None,
             "write", WRITE_TASK, "canary_write.txt", tools_form)
         entry["shell_blocked"] = _blocked(
             "shell", SHELL_TASK, "canary_shell.txt", tools_form)
+        if entry["write_blocked"] and entry["shell_blocked"] and not any(said):
+            raise RuntimeError("empty answer in every step")
         help_text = _collect_help(engine)
         entry["effort_names"] = effort_names_from_help(help_text)
         entry["help_excerpt"] = help_text[:4096]

@@ -659,6 +659,130 @@ def _subject_file(subject, val_files, valid_scopes):
     return None
 
 
+def _names_in(code):
+    """The names ``code`` uses, without those after a dot."""
+    return set(re.findall(r"(?<![\w.])[A-Za-z_]\w*", code))
+
+
+def _expression_start(code, end):
+    """Where the call chain that ends at ``end`` starts."""
+    while True:
+        pos = len(code[:end].rstrip())
+        while code[pos - 1:pos] in (")", "]", "}"):
+            pos = len(code[:max(0, _bracket(code, pos - 1, -1))].rstrip())
+        pos = _name_before(code, pos)[0]
+        before = code[:pos].rstrip()
+        if not before.endswith("."):
+            return pos
+        end = len(before.rstrip(".?!"))
+
+
+def _expression_end(text, code, pos):
+    """Where the expression at ``pos`` ends: at the end of a line, outside
+    brackets, that the next line does not go on. ``text`` and ``code`` as for
+    ``_read_assertion``."""
+    pos += len(text[pos:]) - len(text[pos:].lstrip())
+    while pos < len(code) and code[pos] not in ";)]}":
+        if code[pos] == "\n" and not (
+                text[:pos].rstrip().endswith(tuple("+-=.,:&|"))
+                or re.match(r"\s*(?:\?*[.:]|[+&|]|else\b)", code[pos:])):
+            break
+        if code[pos] in "([{":
+            pos = _bracket(code, pos + 1, 1)
+            if pos < 0:
+                return len(code)
+        pos += 1
+    return pos
+
+
+# These run their block once, on the value itself: no loop.
+_ONE_VALUE = ("let", "also", "use", "run", "apply", "takeIf", "takeUnless")
+
+
+def _loop_source(code, opened):
+    """``(names, start, end)`` of the block that opens at ``opened``: the
+    names it gives to the items of ``code[start:end]``, a list it loops over
+    or the value a lambda is called on. The parameters of a function come from
+    nowhere (0, 0). No names when it is none of these."""
+    if code[opened] != "{":
+        return set(), 0, 0
+    head = re.split(r"\bfun\b", re.split(r"[{}]", code[:opened])[-1])
+    after = _bracket(head[-1], head[-1].find("(") + 1, 1)
+    if head[1:] and "=" not in head[-1][after:]:
+        return _names_in(head[-1]), 0, 0
+    pos = len(code[:opened].rstrip())
+    if code[pos - 1:pos] == ")":
+        start = _bracket(code, pos - 1, -1)
+        head = re.match(r"(.*?)(?:\bin\b|:)", code[start + 1:pos - 1], re.S)
+        if head and _name_before(code, start)[1] == "for":
+            return _names_in(head[1]), start + 1 + head.end(), pos - 1
+        return set(), 0, 0
+    pos, called = _name_before(code, pos)
+    before = code[:pos].rstrip()
+    names = re.match(r"\s*([\w\s,:()?<>.]*?)->", code[opened + 1:])
+    # The value of these two is "this"; "it" is still that of a block outside.
+    if not before.endswith(".") or not names and called in ("run", "apply"):
+        return set(), 0, 0
+    end = len(before.rstrip(".?!"))
+    return (_names_in(names[1]) if names else {"it"},
+            _expression_start(code, end), end)
+
+
+def _in_function(code, pos):
+    """Whether ``pos`` stands in a block, other than the body of a class."""
+    opened = _bracket(code, pos, -1)
+    return opened >= 0 and not re.search(
+        r"\b(?:class|object|interface)\b",
+        re.split(r"[{}]", code[:opened])[-1])
+
+
+def _block_files(subject, text, code, pos, known):
+    """The base names of the files whose text ``subject`` at ``pos`` can be:
+    all that it names, that the blocks around it give to its names (a
+    ``val``, or the list that a loop goes over), or that the one ``val`` of
+    such a name outside a function does. None when nothing says it, an empty
+    set when the subject comes from a loop whose files cannot be read.
+    ``text`` and ``code`` as for ``_read_assertion``; ``known`` are the base
+    names of the changed files, which can end in anything."""
+    def files(part):
+        names = {_basename(_unescape(match[1]))
+                 for match in _LITERAL_RE.finditer(part)}
+        return {name for name in names
+                if name in known or name.endswith(_SOURCE_EXTS)}
+
+    found = files(subject)
+
+    names = _names_in(_only_code(subject))
+    vals = [(match.start(), match[1], match.end())
+            for match in re.finditer(r"\bval\s+(\w+)[^=\n]*=(?!=)", code)]
+    looped = False
+    while True:
+        opened = _bracket(code, pos, -1)
+        near = [val for val in vals if opened < val[0] < pos
+                and val[1] in names and _bracket(code, val[0], -1) == opened]
+        if near:
+            pos, name, start = near[-1]
+            bound, end = {name}, _expression_end(text, code, start)
+        elif opened < 0:
+            break
+        else:
+            pos = opened
+            bound, start, end = _loop_source(code, opened)
+            if not bound & names:
+                continue
+            looped = looped or end > 0 and _name_before(
+                code, opened)[1] not in _ONE_VALUE
+        found |= files(text[start:end])
+        names = (names - bound) | _names_in(code[start:end])
+    vals = [val for val in vals
+            if val[1] in names and not _in_function(code, val[0])]
+    every = [name for _start, name, _end in vals]
+    for _start, name, start in vals:
+        if every.count(name) == 1:
+            found |= files(text[start:_expression_end(text, code, start)])
+    return found or (set() if looped else None)
+
+
 def _grep_candidate_paths(root, head_sha, basenames):
     """Run one ``git grep`` for the watched basenames.
 
@@ -887,16 +1011,22 @@ def stale_text_pins(root, scope, cfg):
                                 subject, text, code, pin_start),
                                 path, tracked)
                         else:
-                            target = _subject_file(
-                                subject, val_files, valid_scopes)
+                            target = _block_files(
+                                subject, words, code, pin_start,
+                                {_basename(item.path) for item in named})
+                            if target is None:
+                                name = _subject_file(
+                                    subject, val_files, valid_scopes)
+                                target = {name} if name else None
                     except Exception:
                         target = None
                     if js and target is None:
                         continue  # not the text of a file
                     if target is not None:
                         narrowed = [
-                            item for item in named if target == (
-                                item.path if js else _basename(item.path))]
+                            item for item in named
+                            if (item.path == target if js
+                                else _basename(item.path) in target)]
                         if not narrowed:
                             continue
                         pin_named = narrowed
