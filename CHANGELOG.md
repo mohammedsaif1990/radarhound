@@ -6,6 +6,9 @@ change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+- `rh eval` did not say in its result that another engine had replaced one of the config, so a run looked comparable with a run on the normal engines. The summary now says it once, with the number of reviews, and `.radarhound/eval.jsonl` keeps the notes of each review.
+
 ## [0.1.25] - 2026-12-31
 
 ### Fixed
