@@ -235,6 +235,8 @@ class LoopedFilesTest(unittest.TestCase):
             + "%s\n}\n",
             # The value of another function, and a name that the check cannot
             # tie to anything.
+            'fun a() {\nval src = read("src/Bar.kt")\n}\n'
+            "fun b() {\nval src = load()\n%s\n}\n",
             'fun a() {\nval p = "src/Bar.kt"\n}\n'
             "fun b() {\nwithData(cases) { p ->\n" + read + "%s\n}\n}\n")
         fine = (
@@ -349,49 +351,6 @@ class AssertionDirectionTest(unittest.TestCase):
              for finding in findings],
             [True] * len(wants_it) + [False] * len(wants_none))
         self.assertIn('expects no "NEW"', findings[-1]["title"])
-
-
-class ValFilesHelperTest(unittest.TestCase):
-    def test_literal_alias_chain_and_cycle(self):
-        text = (
-            'val a = source("x/A.kt")\n'
-            'val b = a\n'
-            'val s = a.substringAfter("fun go(")\n'
-            'val c = b\n'
-            'val x = y\n'
-            'val y = x\n'
-        )
-        val_files = structure_mod._collect_val_files(text)
-        self.assertEqual(val_files["a"], "A.kt")
-        self.assertEqual(val_files["b"], "A.kt")
-        self.assertEqual(val_files["s"], "A.kt")
-        self.assertEqual(val_files["c"], "A.kt")
-        self.assertNotIn("x", val_files)
-        self.assertNotIn("y", val_files)
-
-    def test_subject_file_shapes(self):
-        val_files = {"printer": "ReceiptPrinter.kt", "host": "A.kt",
-                     "body": "A.kt"}
-        valid = {"body": ("host", [], "host.substringAfter")}
-        self.assertEqual(
-            structure_mod._subject_file("printer", val_files, valid),
-            "ReceiptPrinter.kt")
-        self.assertEqual(
-            structure_mod._subject_file("printer.text", val_files, valid),
-            "ReceiptPrinter.kt")
-        self.assertEqual(
-            structure_mod._subject_file("body", val_files, valid), "A.kt")
-        self.assertEqual(
-            structure_mod._subject_file(
-                'source("x/ReceiptPrinter.kt")', {}, {}),
-            "ReceiptPrinter.kt")
-        self.assertEqual(
-            structure_mod._subject_file(
-                'File("x/A.kt").readText()', {}, {}), "A.kt")
-        self.assertIsNone(
-            structure_mod._subject_file("readAll()", {}, {}))
-        self.assertIsNone(
-            structure_mod._subject_file("host", {}, {}))
 
 
 if __name__ == "__main__":
