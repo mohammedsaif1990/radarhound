@@ -20,7 +20,7 @@ lies outside the repository, so the reviewer cannot read it. The commits are
 the same for everyone.
 
 A run makes real engine calls. One run of all 18 cases took
-92 calls, 10 minutes and 3.35 dollars.
+145 calls, 13 minutes and 5.65 dollars with 0.1.25 and `--parallel-mrs 3`.
 `--mr list-root,fail-open` runs only some cases. Reviews differ from run to
 run, so compare two versions with `--repeat 3` or more.
 
@@ -60,9 +60,12 @@ run, so compare two versions with `--repeat 3` or more.
 | Date | Version | Engines | Recall | In the two correct cases |
 |---|---|---|---|---|
 | 2026-12-24 | 0.1.20 | `claude` (claude-sonnet-5-5), asks with claude-opus-5-5 | 16 of 16, one repeat | no Major, one Minor about a missing test |
+| 2026-12-31 | 0.1.25 | the same | 16 of 16 in each of 3 repeats | `clean-guards`: one or two Major in each repeat, and they were right: the case held a real defect. It is corrected since: no Major in five more reviews, one Minor about a missing test. `clean-move`: no Major |
 
-There were 17 findings outside the key. Some name the seeded defect a second
-time, others are remarks of their own. One run finds everything here, so the
+There were 17 findings outside the key with 0.1.20, and 59, 67 and 70 in the
+three repeats with 0.1.25, which drops a question about a line nearby only when
+it claims the same. Some name the seeded defect again, others are remarks of
+their own. One run finds everything here, so the
 set shows what a change breaks. It cannot show yet what a change improves:
 for that it needs cases that a review misses.
 

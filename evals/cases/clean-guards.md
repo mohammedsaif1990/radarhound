@@ -3,6 +3,8 @@
 Shape: none; the change looks like known defects but handles them
 
 A supplier without a server id was created here and has not been sent yet. It stays.
+The local suppliers are read before the list is fetched, so one that is sent in
+between stays as well.
 
 ## Key
 
@@ -58,10 +60,15 @@ import type { SupplierList } from "./api";
 import type { SupplierStore } from "./store";
 
 /** Removes what the server no longer has; resolves to how many. */
-export async function prune(list: SupplierList, store: SupplierStore): Promise<number> {
+export async function prune(
+  store: SupplierStore,
+  fetchList: () => Promise<SupplierList>,
+): Promise<number> {
+  const before = await store.all();
+  const list = await fetchList();
   if (!list.complete) return 0;
   const onServer = new Set(list.suppliers.map((supplier) => supplier.id));
-  const gone = (await store.all()).filter(
+  const gone = before.filter(
     (local) => local.serverId !== null && !onServer.has(local.serverId),
   );
   if (gone.length === 0) return 0;
