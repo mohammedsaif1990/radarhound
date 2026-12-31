@@ -2181,7 +2181,9 @@ def render_markdown(payload, chunks, scope):
                 _where(finding),
             ))
             _other_age = other_age_line(finding)
-            if _other_age:
+            # One printed in full below says it there.
+            if _other_age and _shown_severity(finding) not in (
+                    "Critical", "Major"):
                 lines.append("  - " + _other_age)
             if new_code_note(finding):
                 lines.append("  - Note: %s." % new_code_note(finding))
@@ -2222,6 +2224,11 @@ def render_markdown(payload, chunks, scope):
             lines.append(_td_pre_note)
         lines.append("Full text: .radarhound/pre-existing.md")
         lines.append("")
+        # A serious one is a task of its own: its reason and its trigger
+        # stand in the report, not only in a file on one machine.
+        for finding in _new_pre:
+            if _shown_severity(finding) in ("Critical", "Major"):
+                _render_block(_shown_severity(finding), finding)
     else:
         for finding in pre_existing:
             _render_block(_shown_severity(finding), finding)
