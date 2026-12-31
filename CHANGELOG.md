@@ -23,6 +23,7 @@ change behaviour.
   test will fail" finding. The check now follows the loop variable to the list its files come from.
 - A Critical or Major finding that was there before the change was one line in the report. The report now prints it in full, with reason, trigger and evidence.
 - `rh eval` scored a matcher call that failed or answered nothing as if the review had missed every finding. It now asks again, up to three times, and stops the run when no answer comes.
+- `rh learn --from-gitlab N` and `rh learn --from-github N` saved every review bot comment as a miss when the call that matches them failed or gave no answer, and never asked again. A comment without an answer now stays unread for the next run, and the message says so. An incomplete or skipped review no longer counts as having missed a comment.
 
 ## [0.1.24] - 2026-12-30
 
