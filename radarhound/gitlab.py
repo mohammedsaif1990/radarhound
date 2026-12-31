@@ -965,7 +965,8 @@ def _learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                 rh_findings.append(finding)
     matcher_failed = 0
     matcher_error = ""
-    if fresh and reviews:
+    mapping = {}
+    if fresh and rh_findings:
         from . import canary as canary_mod
         from . import engines as engines_mod
 
@@ -994,6 +995,10 @@ def _learn_from_threads(root, cfg, discussions, name, key, reviews, where,
             def _failure_reason(res):
                 return getattr(res, "raised", None) or _fr(res)
 
+            text = getattr(result, "text", "") or ""
+            why = _failure_reason(result)
+            if not why:
+                mapping = parse_matches(text, len(fresh), len(rh_findings))
             calllog.record(
                 root / ".radarhound" / "calls.jsonl",
                 engine=getattr(engine, "name", "engine"),
@@ -1003,30 +1008,32 @@ def _learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                 seconds=getattr(result, "seconds", 0.0),
                 rc=getattr(result, "rc", 0),
                 task_chars=len(task),
-                answer_chars=len(getattr(result, "text", "") or ""),
+                answer_chars=len(text),
                 review_id="learn",
                 pass_name="match",
                 usage=getattr(result, "usage", None),
-                error=_failure_reason(result),
+                parsed=None if why else bool(mapping),
+                error=why,
             )
-            text = getattr(result, "text", "") or ""
-            if getattr(result, "rc", 0) == 0:
-                mapping = parse_matches(text, len(fresh), len(rh_findings))
-            else:
-                mapping = {}
+            if len(mapping) < len(fresh):
                 matcher_failed = 1
-                matcher_error = (_failure_reason(result) or "failed")[:200]
+                matcher_error = (why or "no answer for %d of %d comments" % (
+                    len(fresh) - len(mapping), len(fresh)))[:200]
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
-    else:
-        mapping = {}
-        if fresh and not reviews:
-            print(
-                "radarhound: no Radarhound review for "
-                "%s; review bot findings teach but are not misses"
-                % where
-            )
+    # Only a review that ran to its end can have missed something, and one
+    # that was skipped looked at nothing.
+    complete = any((payload.get("status") or "reviewed") == "reviewed"
+                   for payload in reviews)
+    if fresh and not complete:
+        print(
+            "radarhound: no %sRadarhound review for "
+            "%s; review bot findings teach but are not misses"
+            % ("complete " if reviews else "", where)
+        )
     for index, item in enumerate(fresh):
+        if rh_findings and index not in mapping:
+            continue  # No answer: it stays unread, the next run asks again.
         source = "%s%s#n%s" % (repo_label, name, item.get("note_id"))
         paired = mapping.get(index)
         if paired is not None and 0 <= paired < len(rh_findings):
@@ -1108,7 +1115,7 @@ def _learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                 })
                 summary["miss"] += 1
                 continue
-            if not reviews:
+            if not complete:
                 imported(item.get("note_id"), {
                     "ts": _now(),
                     "kind": "bot_accepted",
@@ -1164,8 +1171,9 @@ def _learn_from_threads(root, cfg, discussions, name, key, reviews, where,
                summary["declined"], matcher_failed, distill_failed)
         )
         if matcher_failed and matcher_error:
-            print("radarhound: the matcher call failed (%s); run `rh canary "
-                  "%s` to check its engine; the call is in "
+            print("radarhound: the matcher call failed (%s); the next `rh "
+                  "learn` reads the comments without an answer again; run "
+                  "`rh canary %s` to check its engine; the call is in "
                   ".radarhound/calls.jsonl"
                   % (matcher_error, getattr(engine, "name", "engine")))
     else:

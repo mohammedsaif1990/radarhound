@@ -18,7 +18,7 @@ from radarhound import github as github_mod
 from radarhound import gitlab as gitlab_mod
 from radarhound.cli import main
 from radarhound.config import load as load_config
-from radarhound.engines import register, unregister
+from radarhound.engines import EngineResult, register, unregister
 from radarhound.engines.fake import FakeEngine
 
 REPO = "acme/shop-app"
@@ -31,6 +31,7 @@ FINDINGS = [
      "line_start": 7, "title": "Stale cache key",
      "body": "Not fixed by the retry."},
 ]
+ANSWER = '{"cr":0,"rh":0}\n{"cr":1,"rh":null}\n{"cr":2,"rh":null}'
 
 
 def _comment(number, body, login="reviewbot[bot]", who="NONE", start=None):
@@ -78,7 +79,7 @@ class GitHubLearnTest(unittest.TestCase):
                              anchor_sha1="0" * 40, lessons=[], history=[])
             for item in FINDINGS})
         self.save_review("github:%s#12" % REPO)
-        self.engine = FakeEngine(responses={"*": '{"cr":0,"rh":0}'})
+        self.engine = FakeEngine(responses={"*": ANSWER})
         register("opencode", self.engine)
         self.addCleanup(unregister, "opencode")
         (self.state / "canary.json").write_text(json.dumps({"opencode": {
@@ -94,10 +95,11 @@ class GitHubLearnTest(unittest.TestCase):
             'review_bot_users = %s\ngithub_repo = "%s"\n'
             'gitlab_project = "%s"\n' % (bots, REPO, REPO), encoding="utf-8")
 
-    def save_review(self, branch):
-        (self.state / "reviews" / "r1.json").write_text(json.dumps({
-            "id": "r1", "branch": branch, "head_sha": "c" * 40,
-            "findings": FINDINGS}), encoding="utf-8")
+    def save_review(self, branch, findings=FINDINGS, status="reviewed",
+                    name="r1"):
+        (self.state / "reviews" / (name + ".json")).write_text(json.dumps({
+            "id": name, "branch": branch, "head_sha": "c" * 40,
+            "status": status, "findings": findings}), encoding="utf-8")
 
     def learn(self, *args, **kwargs):
         out = io.StringIO()
@@ -134,6 +136,78 @@ class GitHubLearnTest(unittest.TestCase):
                          {"%s#12" % REPO: [1, 2, 3]})
         again, _out = self.learn(threads)
         self.assertEqual((again["miss"], again["bot_declined"]), (0, 0))
+
+    def test_a_comment_without_an_answer_stays_unread(self):
+        threads = [_bot(1, "The wallet is charged twice"),
+                   _bot(2, "The sync loop never ends"),
+                   _bot(3, "Rename this helper for clarity"),
+                   _comment(4, "By design.", "ann", "MEMBER", start=3)]
+
+        def fails(*_args, **_kwargs):
+            return EngineResult(text=ANSWER, seconds=0.0, rc=3)
+
+        def raises(*_args, **_kwargs):
+            raise OSError("no such engine")
+
+        for name, run, answer, why, read in (
+                ("exit code", fails, "", "exit 3", []),
+                ("raised", raises, "", "could not", []),
+                ("empty", None, "", "empty answer", []),
+                ("prose", None, "I found nothing.",
+                 "no answer for 3 of 3 comments", []),
+                ("cut off", None, '{"cr":1,"rh":null}\n{"cr":2,',
+                 "no answer for 2 of 3 comments", [2])):
+            with self.subTest(name):
+                shutil.rmtree(self.state / "memory", ignore_errors=True)
+                self.engine.responses = {"*": answer}
+                with mock.patch.object(
+                        self.engine, "run", run or self.engine.run):
+                    summary, out = self.learn(threads)
+                self.assertEqual(
+                    [summary[key] for key in (
+                        "matcher_failed", "miss", "bot_declined",
+                        "accepted")], [1, len(read), 0, 0])
+                self.assertIn("the matcher call failed (%s" % why, out)
+                self.assertEqual(
+                    gitlab_mod.load_learned(self.repo),
+                    {"%s#12" % REPO: read} if read else {})
+                # The next run asks again about the others.
+                self.engine.responses = {"*": "\n".join(
+                    ANSWER.splitlines()[:3 - len(read)])}
+                summary, _out = self.learn(threads)
+                self.assertEqual(gitlab_mod.load_learned(self.repo),
+                                 {"%s#12" % REPO: [1, 2, 3]})
+        log = (self.state / "calls.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(
+            [(entry.get("error", "")[:6], entry.get("parsed"))
+             for entry in map(json.loads, log.splitlines())
+             if entry.get("review_id") == "learn"][::2],
+            [("exit 3", None), ("could ", None), ("empty ", None),
+             ("", False), ("", True)])
+
+    def test_a_review_that_did_not_end_missed_nothing(self):
+        bot = [_bot(1, "The sync loop never ends")]
+        self.engine.responses = {"*": '{"cr":0,"rh":null}'}
+        for findings, status, kind, calls in (
+                ([], "reviewed", "miss", 0),
+                ([], "incomplete", "bot_accepted", 0),
+                ([], "skipped", "bot_accepted", 0),
+                (FINDINGS, "incomplete", "bot_accepted", 1),
+                # One review that came to its end is enough.
+                ([], "incomplete and reviewed", "miss", 0)):
+            with self.subTest(findings=len(findings), status=status):
+                shutil.rmtree(self.state / "memory", ignore_errors=True)
+                for number, part in enumerate(status.split(" and ")):
+                    self.save_review("github:%s#12" % REPO, findings, part,
+                                     "r%d" % (number + 1))
+                del self.engine.calls[:]
+                summary, out = self.learn(bot)
+                self.assertEqual(
+                    (summary[kind], summary["miss"] + summary["bot_accepted"],
+                     summary["matcher_failed"]), (1, 1, 0))
+                self.assertEqual(len(self.engine.calls), calls)
+                self.assertEqual("no complete Radarhound review for pull "
+                                 "request #12" in out, kind != "miss")
 
     def test_only_people_of_the_repository_are_heard(self):
         bot = _bot(1, "Rename this helper for clarity")
