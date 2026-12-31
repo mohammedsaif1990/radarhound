@@ -6,6 +6,8 @@ change behaviour.
 
 ## [Unreleased]
 
+## [0.1.25] - 2026-12-31
+
 ### Fixed
 - On a Windows console whose code page lacks a character (a minus sign U+2212 in cp1252, for example), a command that
   printed it ended in a traceback and exit code 1, also when its work was done. The character is now printed as an escape.
@@ -1188,6 +1190,7 @@ timed out as a blocked write or shell.
 
 - First public release, on PyPI.
 
+[0.1.25]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.24...v0.1.25
 [0.1.24]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.23...v0.1.24
 [0.1.23]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/mohammedsaif1990/radarhound/compare/v0.1.21...v0.1.22
