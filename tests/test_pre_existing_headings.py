@@ -68,6 +68,45 @@ class PreExistingHeadingsTest(unittest.TestCase):
             "Old critical", "Old major", "Old minor one", "Old minor two")]
         self.assertEqual(order, sorted(order))
 
+    def test_a_serious_pre_existing_finding_is_shown_in_full(self):
+        text = _render([
+            _finding("Old major", "code", "pre-existing", "Major",
+                     body="It drops the last row.",
+                     trigger="Save two rows."),
+            _finding("Old critical", "code", "pre-existing", "Critical",
+                     body="It deletes the table."),
+            _finding("Old minor", "code", "pre-existing", "Minor",
+                     body="A slow loop."),
+            _finding("Old known", "code", "pre-existing", "Major",
+                     body="Seen before.", repeat_of="r0"),
+        ])
+        pre = _section(text, "## Pre-existing (not from this change)",
+                       "## Tests and docs")
+        block = pre.split("### Major: Old major", 1)[1]
+        self.assertIn("It drops the last row.", block)
+        self.assertIn("Trigger: Save two rows.", block)
+        self.assertIn("Verdict: CONFIRMED", block)
+        worst = pre.split("### Critical: Old critical", 1)[1]
+        self.assertIn("It deletes the table.", worst)
+        self.assertEqual(pre.count("### "), 2)
+        self.assertNotIn("A slow loop.", pre)
+        self.assertNotIn("Seen before.", pre)
+        self.assertIn("- Minor: Old minor (app.py:7)", pre)
+
+    def test_the_older_copy_line_stands_once(self):
+        text = _render([
+            _finding("Old major", "code", "pre-existing", "Major",
+                     other_age=["src/a.js:2"]),
+            _finding("Old minor", "code", "pre-existing", "Minor",
+                     other_age=["src/b.js:3"]),
+        ])
+        line = "An older copy of the new defect at: `src/%s`."
+        self.assertEqual(text.count(line % "a.js:2"), 1)
+        self.assertIn(line % "a.js:2",
+                      text.split("### Major: Old major", 1)[1])
+        self.assertIn("- Minor: Old minor (app.py:7)\n  - "
+                      + line % "b.js:3" + "\n", text)
+
     def test_an_unknown_pre_existing_severity_trails_last(self):
         text = _render([
             _finding("Odd one", "code", "pre-existing", "Info"),
