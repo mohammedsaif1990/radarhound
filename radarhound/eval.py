@@ -637,6 +637,8 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                 stopped.append("MR %s: git error: %s" % (mr_key, exc))
                 return None
             payload = result["payload"]
+            # This note is about findings, not about an engine.
+            unread = output_mod.source_unread_run_note(payload.get("findings"))
             chunks = result["chunks"]
             scope = result["scope"]
             rh_findings = result["findings"]
@@ -841,7 +843,9 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                 "probe_minutes": _probe_mins,
                 "key_asked_any": _asked_any,
                 "key_asked_kept": _asked_kept,
-                "engine_notes": list(payload.get("engine_notes") or []),
+                "engine_notes": [
+                    note for note in payload.get("engine_notes") or []
+                    if note != unread],
             }
             return (mr_key, entry_result, extras_list, real, score,
                     minutes, calls)

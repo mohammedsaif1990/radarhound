@@ -358,7 +358,16 @@ class EvalRunTest(unittest.TestCase):
         self.assertEqual(json.loads(line)["engines"], {"verify": "other"})
 
     def test_the_result_says_once_that_an_engine_was_replaced(self):
+        from radarhound import review as review_mod
         from radarhound.config import load as load_config
+
+        run_review = review_mod.run_eval_review
+
+        def replaced_only_in_316(*args, **kwargs):
+            result = run_review(*args, **kwargs)
+            if kwargs["review_id"].startswith("317"):
+                del result["payload"]["engine_notes"]
+            return result
 
         self._canary("fake")
         cfg = load_config(self.repo)
@@ -368,7 +377,9 @@ class EvalRunTest(unittest.TestCase):
         key_path.write_text(json.dumps({"316": entry, "317": entry}),
                             encoding="utf-8")
         out = io.StringIO()
-        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+        with redirect_stdout(out), redirect_stderr(io.StringIO()), \
+                mock.patch.object(review_mod, "run_eval_review",
+                                  replaced_only_in_316):
             eval_mod.run_eval(
                 self.repo, str(key_path), cfg, no_memory=True, repeat=2,
                 engines={name: FakeEngine(responses="[]")
@@ -377,13 +388,39 @@ class EvalRunTest(unittest.TestCase):
         said = [line for line in out.getvalue().splitlines()
                 if "ask_engine 'other' not usable" in line]
         self.assertEqual(len(said), 1, out.getvalue())
-        self.assertTrue(said[0].startswith("engine note (4 of 4 reviews): "))
+        self.assertTrue(said[0].startswith("engine note (2 of 4 reviews): "))
         lines = (self.repo / ".radarhound" / "eval.jsonl").read_text(
             encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
         for line in lines:
-            for info in json.loads(line)["per_mr"].values():
-                self.assertIn("ask_engine 'other' not usable",
-                              info["engine_notes"][0])
+            per_mr = json.loads(line)["per_mr"]
+            self.assertIn("ask_engine 'other' not usable",
+                          per_mr["316"]["engine_notes"][0])
+            self.assertEqual(per_mr["317"]["engine_notes"], [])
+
+    def test_source_that_was_not_read_is_no_engine_note(self):
+        from radarhound.config import load as load_config
+
+        self._canary("fake")
+        engine = _hunt_verify_engine(_hunt_one())
+        answer = engine.responses
+        engine.responses = lambda *args: answer(*args).replace(
+            '"why": "yes"', '"why": "yes", "unread": ["/opt/lib/db.py"]')
+        key_path = self._write_key([], mr="316")
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            run_id, _recalls = eval_mod.run_eval(
+                self.repo, str(key_path), load_config(self.repo),
+                no_memory=True, repeat=1, engines={"fake": engine},
+                hunt_mode="sweep")
+        folder = self.repo / ".radarhound" / "eval" / run_id
+        self.assertIn("could not read source it wanted",
+                      (folder / "316-r1.md").read_text(encoding="utf-8"))
+        self.assertNotIn("engine note", out.getvalue())
+        line = (self.repo / ".radarhound" / "eval.jsonl").read_text(
+            encoding="utf-8")
+        self.assertEqual(
+            json.loads(line)["per_mr"]["316"]["engine_notes"], [])
 
     def test_an_engine_without_a_canary_ends_the_eval_at_once(self):
         key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
