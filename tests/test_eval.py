@@ -357,6 +357,34 @@ class EvalRunTest(unittest.TestCase):
             encoding="utf-8")
         self.assertEqual(json.loads(line)["engines"], {"verify": "other"})
 
+    def test_the_result_says_once_that_an_engine_was_replaced(self):
+        from radarhound.config import load as load_config
+
+        self._canary("fake")
+        cfg = load_config(self.repo)
+        cfg.ask_engine = "other"
+        entry = _key_entry(self.base, self.head, [])
+        key_path = self.repo / "key.json"
+        key_path.write_text(json.dumps({"316": entry, "317": entry}),
+                            encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            eval_mod.run_eval(
+                self.repo, str(key_path), cfg, no_memory=True, repeat=2,
+                engines={name: FakeEngine(responses="[]")
+                         for name in ("fake", "other")},
+                hunt_mode="questions")
+        said = [line for line in out.getvalue().splitlines()
+                if "ask_engine 'other' not usable" in line]
+        self.assertEqual(len(said), 1, out.getvalue())
+        self.assertTrue(said[0].startswith("engine note (4 of 4 reviews): "))
+        lines = (self.repo / ".radarhound" / "eval.jsonl").read_text(
+            encoding="utf-8").splitlines()
+        for line in lines:
+            for info in json.loads(line)["per_mr"].values():
+                self.assertIn("ask_engine 'other' not usable",
+                              info["engine_notes"][0])
+
     def test_an_engine_without_a_canary_ends_the_eval_at_once(self):
         key_path = self._write_key([_key_finding("Major", "A", "Wrong.")])
         for choice, code in (("verify=codex", 3), ("codex", 2)):

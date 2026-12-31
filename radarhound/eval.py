@@ -602,6 +602,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     eval_jsonl = root / ".radarhound" / "eval.jsonl"
     recalls = []
     all_extras = []
+    engine_notes = {}
     # Only the failure stop of a review's budget, for the matcher calls.
     streak = budget_mod.Budget(
         repeat * len(entries), 0,
@@ -840,6 +841,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                 "probe_minutes": _probe_mins,
                 "key_asked_any": _asked_any,
                 "key_asked_kept": _asked_kept,
+                "engine_notes": list(payload.get("engine_notes") or []),
             }
             return (mr_key, entry_result, extras_list, real, score,
                     minutes, calls)
@@ -885,6 +887,8 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             total_score += _score
             total_minutes += _mins
             total_calls += _calls
+            for note in _entry_result["engine_notes"]:
+                engine_notes[note] = engine_notes.get(note, 0) + 1
             for extra in _extras:
                 all_extras.append((mr_key, rep, extra))
         recall = (total_score / total_real) if total_real else 1.0
@@ -934,6 +938,10 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
         run_id, key_path, "on" if use_memory else "off", lessons_active))
     for note in enginechoice.notes(engine_choice, "run"):
         print(note)
+    # A run on other engines than another one does not compare with it.
+    for note, count in engine_notes.items():
+        print("engine note (%d of %d reviews): %s" % (
+            count, len(recalls) * len(selected), note))
     last_line = None
     if recalls:
         try:
