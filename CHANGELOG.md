@@ -21,6 +21,7 @@ change behaviour.
 - An engine that ended well but answered nothing passed `rh canary`, and an empty answer of the document classifier counted as a good call. The canary now fails an engine that says nothing in every step, and the classifier reports such a call as failed.
 - A test that loops over two lists of files, one that must hold a text and one that must not, got a false "Source-text
   test will fail" finding. The check now follows the loop variable to the list its files come from.
+- `rh eval` scored a matcher call that failed or answered nothing as if the review had missed every finding. It now asks again, up to three times, and stops the run when no answer comes.
 
 ## [0.1.24] - 2026-12-30
 
