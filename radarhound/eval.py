@@ -4,7 +4,8 @@ Key format: a JSON object ``{"<mr>": {base, head,
 from_mr_base, review_note, findings: [{sev, file, line, body,
 replies: [str]}]}}``. Runs full reviews through the normal pipeline
 (router forced to review), matches to the key with one matcher call
-per MR-run on ``verify_engine`` (tools off), writes
+per MR-run on ``verify_engine`` (tools off; a failed call is made
+again, and the eval stops when it keeps failing), writes
 ``.radarhound/eval/<run_id>/<mr>-r<k>.json`` + ``.md`` and one line
 per repeat to ``.radarhound/eval.jsonl``. Eval mode never updates
 ``state.json``, ``findings.jsonl`` or lesson ``hits``/``last_used``.
@@ -23,6 +24,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 EVAL_TASK_NAME = "match.md"
+
+# How often the matcher is asked about one MR before the eval stops.
+MATCH_TRIES = 3
 
 TITLE_RE = re.compile(r"(?m)^\*\*([^*\n]{8,220})\*\*[ \t]*$")
 
@@ -336,7 +340,8 @@ def build_eval_matcher_task(key_findings, rh_findings):
 def parse_eval_matches(text, key_count, rh_count):
     """Parse eval matcher output into ``{key: (rh|None, match)}``.
 
-    Invalid lines count as miss. Missing keys count as miss.
+    Invalid lines count as miss. Missing keys count as miss, but an
+    answer without any line about a key gives ``{}``: it scored nothing.
     """
     mapping = {}
     for raw_line in (text or "").splitlines():
@@ -377,10 +382,59 @@ def parse_eval_matches(text, key_count, rh_count):
             mapping[key] = (None, "miss")
             continue
         mapping[key] = (rh_index, match)
-    for key in range(key_count):
-        if key not in mapping:
-            mapping[key] = (None, "miss")
+    if mapping:
+        for key in range(key_count):
+            mapping.setdefault(key, (None, "miss"))
     return mapping
+
+
+def _ask_matcher(engine, name, task, root, review_id, key_count, rh_count):
+    """One matcher call, written to the call log: ``(result, started,
+    mapping, why)``. ``mapping`` is empty when the call failed, and ``why``
+    says why. A call that raises is a failed result. ``started`` leaves out
+    the engine's wait before the call."""
+    from . import calllog
+    from .engines import EngineResult, failure_reason
+
+    workdir = tempfile.mkdtemp(prefix="rh-eval-")
+    started = time.perf_counter()
+    try:
+        result = engine.run(
+            task, workdir, "none", None, None, EVAL_TASK_NAME)
+    except Exception as exc:
+        result = EngineResult(
+            text="", seconds=0.0, rc=1, stderr_tail=str(exc)[-2000:])
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    ended = time.perf_counter()
+    rc = getattr(result, "rc", 0)
+    text = getattr(result, "text", "") or ""
+    why = failure_reason(result, rc, text)
+    mapping = {} if why else parse_eval_matches(text, key_count, rh_count)
+    calllog.record(
+        root / ".radarhound" / "calls.jsonl",
+        engine=getattr(engine, "name", name),
+        model=None,
+        effort=None,
+        tools="none",
+        seconds=getattr(result, "seconds", 0.0),
+        rc=rc,
+        task_chars=len(task),
+        answer_chars=len(text),
+        review_id=review_id,
+        pass_name="match",
+        usage=getattr(result, "usage", None),
+        parsed=None if why else bool(mapping),
+        error=why,
+    )
+    try:
+        if float(getattr(result, "seconds", 0.0)) > 0:
+            started = max(started, ended - float(result.seconds))
+    except (TypeError, ValueError):
+        pass
+    if not mapping:
+        why = why or "no line with a match"
+    return result, started, mapping, why
 
 
 def _eval_dir(root, run_id):
@@ -454,13 +508,11 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
     from threading import Lock
 
     from . import budget as budget_mod
-    from . import calllog
     from . import config as config_mod
     from . import enginechoice
     from . import gitutil
     from . import output as output_mod
     from . import review as review_mod
-    from .engines import failure_reason
 
     root = Path(root)
     if cfg is None:
@@ -592,68 +644,30 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
             if result.get("failing"):
                 stopped.append("MR %s: %s" % (mr_key, result["failing"]))
                 return None
-            # Matcher call on the config's verify_engine, tools off.
+            # Matcher call on the config's verify_engine, tools off. A failed
+            # one says nothing about the review, so it is never scored. A
+            # review without findings misses all: nothing to ask.
             key_findings = key_all[mr_key]
             task = build_eval_matcher_task(key_findings, rh_findings)
-            workdir = tempfile.mkdtemp(prefix="rh-eval-")
-            try:
-                engine = _matcher_engine()
-                call_started = time.perf_counter()
-                try:
-                    mresult = engine.run(
-                        task, workdir, "none", None, None,
-                        EVAL_TASK_NAME)
-                except Exception as exc:
-                    from .engines import EngineResult
-
-                    mresult = EngineResult(
-                        text="", seconds=0.0, rc=1,
-                        stderr_tail=str(exc)[-2000:])
-                call_ended = time.perf_counter()
-                text = getattr(mresult, "text", "") or ""
-                why = failure_reason(
-                    mresult, getattr(mresult, "rc", 0), text)
-                calllog.record(
-                    root / ".radarhound" / "calls.jsonl",
-                    engine=getattr(engine, "name", verify_name),
-                    model=None,
-                    effort=None,
-                    tools="none",
-                    seconds=getattr(mresult, "seconds", 0.0),
-                    rc=getattr(mresult, "rc", 0),
-                    task_chars=len(task),
-                    answer_chars=len(text),
-                    review_id=review_id,
-                    pass_name="match",
-                    usage=getattr(mresult, "usage", None),
-                    error=why,
-                )
-                try:
-                    if float(getattr(mresult, "seconds", 0.0)) > 0:
-                        call_started = max(
-                            call_started,
-                            call_ended - float(mresult.seconds))
-                except (TypeError, ValueError):
-                    pass
+            mapping = {}
+            tries = 0
+            while key_findings and rh_findings and not mapping:
+                tries += 1
+                mresult, started, mapping, why = _ask_matcher(
+                    _matcher_engine(), verify_name, task, root, review_id,
+                    len(key_findings), len(rh_findings))
                 with streak_lock:
+                    # An answer without a match counts as no answer.
                     streak.note_outcome(
-                        getattr(mresult, "rc", 0), len(text), error=why,
+                        getattr(mresult, "rc", 0), len(mapping), error=why,
                         seconds=getattr(mresult, "seconds", None),
-                        started=call_started)
+                        started=started)
                     failing = streak.failing()
-                if failing:
-                    stopped.append("MR %s, matcher: %s" % (mr_key, failing))
+                if why and (failing or tries == MATCH_TRIES):
+                    stopped.append("MR %s, matcher: %s" % (
+                        mr_key, failing or "%d calls failed; last: %s"
+                        % (tries, why)))
                     return None
-                if getattr(mresult, "rc", 0) == 0:
-                    mapping = parse_eval_matches(
-                        text, len(key_findings), len(rh_findings))
-                else:
-                    mapping = {
-                        key: (None, "miss")
-                        for key in range(len(key_findings))
-                    }
-            finally:
-                shutil.rmtree(workdir, ignore_errors=True)
             denom = key_denominator[mr_key]
             # Map each denominator item to its key position by object
             # identity, falling back to an equality scan.
@@ -689,7 +703,7 @@ def run_eval(root, key_path, cfg=None, mrs=None, no_memory=False,
                 if idx not in matched_rh
             ]
             minutes = float(result["minutes"])
-            calls = len(result["calls"]) + 1
+            calls = len(result["calls"]) + tries
             try:
                 changed_paths = [item.path for item in result["scope"].files]
             except Exception:

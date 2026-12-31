@@ -146,6 +146,10 @@ class EvalUnitTest(unittest.TestCase):
         self.assertEqual(mapping[2], (None, "miss"))
         self.assertEqual(mapping[3], (None, "miss"))
 
+    def test_an_answer_without_a_match_line_is_no_match_at_all(self):
+        for text in ("", "I cannot do that.", '{"key": 7, "rh": 0}'):
+            self.assertEqual(eval_mod.parse_eval_matches(text, 2, 1), {})
+
 
 class EvalRunTest(unittest.TestCase):
     def setUp(self):
@@ -365,7 +369,8 @@ class EvalRunTest(unittest.TestCase):
 
     def _failing_eval(self, fails, streak, repeat=2, parallel_mrs=1):
         """Run the eval over three MRs; ``fails(kind, count)`` says if the
-        count-th call of its kind ("match" or "review") fails."""
+        count-th call of its kind ("match" or "review") fails; a text is
+        what that call answers instead."""
         from radarhound.config import load as load_config
 
         cfg = load_config(self.repo)
@@ -386,7 +391,9 @@ class EvalRunTest(unittest.TestCase):
                 counts[kind] += 1
                 failed = fails(kind, counts[kind])
                 result = super().run(task, *args, **kwargs)
-                if failed:
+                if isinstance(failed, str):
+                    result.text = failed
+                elif failed:
                     result.text, result.rc = "", 1
                 return result
 
@@ -396,7 +403,7 @@ class EvalRunTest(unittest.TestCase):
                 eval_mod.run_eval(
                     self.repo, str(key_path), cfg, no_memory=True,
                     repeat=repeat, engines={"fake": Engine(good.responses)},
-                    parallel_mrs=parallel_mrs)
+                    parallel_mrs=parallel_mrs, hunt_mode="sweep")
         self.assertEqual(caught.exception.code, 1)
         eval_file = self.repo / ".radarhound" / "eval.jsonl"
         lines = (eval_file.read_text(encoding="utf-8").splitlines()
@@ -434,8 +441,55 @@ class EvalRunTest(unittest.TestCase):
             lambda kind, count: kind == "match", streak=2)
         self.assertEqual(counts["match"], 2)
         self.assertEqual(lines, [])
-        self.assertIn("eval stopped (MR 317, matcher: engine failing: "
+        self.assertIn("eval stopped (MR 316, matcher: engine failing: "
                       "2 calls in a row failed; last: exit 1)", err)
+
+    def test_a_failed_matcher_call_is_made_again(self):
+        counts, lines, _out, err = self._failing_eval(
+            lambda kind, count: kind == "match" and (
+                count in (1, 2) or count > 5), streak=9)
+        self.assertEqual(counts["match"], 8)
+        line, = [json.loads(line) for line in lines]
+        self.assertEqual(line["recall"], 1.0)
+        self.assertIn("eval stopped (MR 316, matcher: 3 calls failed; "
+                      "last: exit 1); 1 of 2 repeats finished", err)
+
+    def test_an_answer_without_a_match_line_is_never_scored(self):
+        counts, lines, _out, err = self._failing_eval(
+            lambda kind, count: kind == "match" and "I cannot do that.",
+            streak=9)
+        self.assertEqual(counts["match"], 3)
+        self.assertEqual(lines, [])
+        self.assertIn("matcher: 3 calls failed; last: no line with a match)",
+                      err)
+        log = (self.repo / ".radarhound" / "calls.jsonl").read_text(
+            encoding="utf-8")
+        self.assertEqual(
+            [entry.get("parsed") for entry in map(json.loads, log.splitlines())
+             if entry["pass"] == "match"], [False] * 3)
+
+    def test_unreadable_answers_count_as_failed_calls_in_a_row(self):
+        counts, _lines, _out, err = self._failing_eval(
+            lambda kind, count: kind == "match" and "I cannot do that.",
+            streak=2)
+        self.assertEqual(counts["match"], 2)
+        self.assertIn("2 calls in a row failed; last: no line with a match",
+                      err)
+
+    def test_a_review_without_findings_is_scored_without_a_matcher(self):
+        from radarhound.config import load as load_config
+
+        key_path = self._write_key([
+            _key_finding("Major", "A", "**Kept major title**\n\nDetail.")],
+            mr="316")
+        engine = _hunt_verify_engine(
+            '{"done": true, "files_read": 1}', "There is nothing to match.")
+        _run_id, recalls = eval_mod.run_eval(
+            self.repo, str(key_path), load_config(self.repo), no_memory=True,
+            repeat=1, engines={"fake": engine})
+        self.assertEqual(list(recalls), [0.0])
+        self.assertFalse([call for call in engine.calls
+                          if "Match each key finding" in call["task"]])
 
     def test_an_eval_that_stops_keeps_the_finished_repeats(self):
         counts, lines, out, err = self._failing_eval(
@@ -490,7 +544,7 @@ class EvalRunTest(unittest.TestCase):
         with mock.patch.object(budget_mod.Budget, "note_outcome", note):
             eval_mod.run_eval(
                 self.repo, str(key_path), cfg, no_memory=True, repeat=1,
-                engines={"fake": Engine(good.responses)})
+                engines={"fake": Engine(good.responses)}, hunt_mode="sweep")
         (seconds, started), = [item for item in noted if item[0] == 0.015]
         self.assertGreaterEqual(started + seconds, ended[0] - 0.001)
 
@@ -511,7 +565,7 @@ class EvalRunTest(unittest.TestCase):
 
         class Engine(FakeEngine):
             def run(self, task, *args, **kwargs):
-                if "Match each key finding" in task:
+                if "Match each key finding" in task and not ended:
                     time.sleep(0.3)  # the engine's start gap
                     ended.append(time.perf_counter())
                     return matcher_run()
@@ -529,8 +583,9 @@ class EvalRunTest(unittest.TestCase):
         with mock.patch.object(budget_mod.Budget, "note_outcome", note):
             eval_mod.run_eval(
                 self.repo, str(key_path), cfg, no_memory=True, repeat=1,
-                engines={"fake": Engine(good.responses)})
-        return noted[-1], ended[0]
+                engines={"fake": Engine(good.responses)}, hunt_mode="sweep")
+        # The last one is the second try, which got its answer.
+        return noted[-2], ended[0]
 
     def test_a_raised_matcher_call_keeps_its_start(self):
         def raise_it():
@@ -569,6 +624,9 @@ class EvalRunTest(unittest.TestCase):
         extras = (self.repo / ".radarhound" / "eval" / run_id
                   / "extras.md").read_text(encoding="utf-8")
         self.assertLessEqual(extras.count("## MR"), 10)
+        # Nothing to match without key findings.
+        self.assertFalse([call for call in engine.calls
+                          if "Match each key finding" in call["task"]])
         # Stable with the seed: rerun in a fresh repo state for eval
         # output and compare the sampled titles.
         (self.repo / ".radarhound" / "eval.jsonl").unlink()
