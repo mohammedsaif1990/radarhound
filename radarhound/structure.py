@@ -553,112 +553,6 @@ _SOURCE_EXTS = (".kt", ".java", ".kts", ".xml", ".py", ".php")
 _LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
-def _collect_val_files(test_text):
-    """Map test ``val`` names to the source basename they read (B29).
-
-    For every ``val NAME = RHS`` line, when RHS holds a string
-    literal ending in a source extension, ``NAME`` maps to that
-    literal's basename (the last one when several). Plain aliases
-    (``val b = a``) and scoped chains
-    (``val s = a.substringAfter(...)``) follow their root name;
-    a cycle maps to nothing.
-    """
-    direct = {}
-    alias = {}
-    for line in test_text.splitlines():
-        match = _VAL_RE.match(line)
-        if not match:
-            continue
-        name, rhs = match.group(1), match.group(2).strip()
-        if rhs.endswith(";"):
-            rhs = rhs[:-1].strip()
-        lits = [
-            m.group(1) for m in _LITERAL_RE.finditer(rhs)
-            if m.group(1).endswith(_SOURCE_EXTS)]
-        if lits:
-            direct[name] = _basename(_unescape(lits[-1]))
-            continue
-        lead = _LEAD_IDENT_RE.match(rhs)
-        if not lead:
-            continue
-        root = lead.group(1)
-        if _IDENT_RE.match(rhs.strip()):
-            alias[name] = root
-            continue
-        suffix = (rhs[len(root):].strip() if rhs.startswith(root)
-                  else lead.group(2).strip())
-        if suffix.startswith(".") or suffix.startswith("("):
-            alias[name] = root
-    try:
-        valid, _unknown = _collect_scope_defs(test_text)
-    except Exception:
-        valid = {}
-
-    def resolve_root(cur, seen):
-        while cur not in direct:
-            if cur in seen:
-                return None
-            seen.add(cur)
-            if cur in valid:
-                cur = valid[cur][0]
-                continue
-            if cur in alias:
-                cur = alias[cur]
-                continue
-            return None
-        return cur
-
-    for name in list(alias):
-        if name in direct:
-            continue
-        target = resolve_root(alias[name], {name})
-        if target is not None:
-            direct[name] = direct[target]
-    for name, entry in list(valid.items()):
-        if name in direct:
-            continue
-        target = resolve_root(entry[0], {name})
-        if target is not None:
-            direct[name] = direct[target]
-    return direct
-
-
-def _subject_file(subject, val_files, valid_scopes):
-    """Return the basename the assert subject reads, or None (B29)."""
-    stripped = subject.strip()
-    if not stripped:
-        return None
-    if _IDENT_RE.match(stripped):
-        if stripped in val_files:
-            return val_files[stripped]
-        if stripped in valid_scopes:
-            return val_files.get(valid_scopes[stripped][0])
-        lits = [
-            m.group(1) for m in _LITERAL_RE.finditer(stripped)
-            if m.group(1).endswith(_SOURCE_EXTS)]
-        if lits:
-            return _basename(_unescape(lits[-1]))
-        return None
-    lead = _LEAD_IDENT_RE.match(stripped)
-    if not lead:
-        return None
-    root = lead.group(1)
-    rest = (stripped[len(root):].strip() if stripped.startswith(root)
-            else lead.group(2).strip())
-    if rest.startswith("."):
-        if root in val_files:
-            return val_files[root]
-        if root in valid_scopes:
-            return val_files.get(valid_scopes[root][0])
-        return None
-    lits = [
-        m.group(1) for m in _LITERAL_RE.finditer(stripped)
-        if m.group(1).endswith(_SOURCE_EXTS)]
-    if lits:
-        return _basename(_unescape(lits[-1]))
-    return None
-
-
 def _names_in(code):
     """The names ``code`` uses, without those after a dot."""
     return set(re.findall(r"(?<![\w.])[A-Za-z_]\w*", code))
@@ -958,10 +852,6 @@ def stale_text_pins(root, scope, cfg):
             valid_scopes, unknown_scopes = _collect_scope_defs(text)
         except Exception:
             valid_scopes, unknown_scopes = {}, set()
-        try:
-            val_files = _collect_val_files(text)
-        except Exception:
-            val_files = {}
         code = _only_code(text, js)
         words = _only_code(text, js, strings=True)
         for number, line, line_start, matches in _pin_lines(text, js):
@@ -1014,10 +904,6 @@ def stale_text_pins(root, scope, cfg):
                             target = _block_files(
                                 subject, words, code, pin_start,
                                 {_basename(item.path) for item in named})
-                            if target is None:
-                                name = _subject_file(
-                                    subject, val_files, valid_scopes)
-                                target = {name} if name else None
                     except Exception:
                         target = None
                     if js and target is None:
