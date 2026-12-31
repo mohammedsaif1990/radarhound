@@ -331,15 +331,36 @@ class RankQuestionsB7Test(unittest.TestCase):
     def test_near_duplicate(self):
         from radarhound.passes.questions import rank_questions
 
-        qs = [
-            {"q": "first", "file": "a.py", "line": 10, "risk": 5,
-             "lens": "", "look_at": [], "chunk": 1, "order": 0},
-            {"q": "near", "file": "a.py", "line": 12, "risk": 5,
-             "lens": "", "look_at": [], "chunk": 1, "order": 1},
-        ]
-        kept, dropped = rank_questions(qs, 8, 3)
-        self.assertEqual(len(kept), 1)
+        first = ("The report is saved before its header is checked, so an "
+                 "error page replaces the good file.")
+        again = ("An error page replaces the good file: the header of the "
+                 "report is never checked.")
+        other = "A genuine empty report can never be saved, so every run fails."
+
+        def ranked(*claims):
+            return rank_questions([
+                {"q": claim, "file": "a.py", "line": line, "risk": 5,
+                 "lens": "", "look_at": [], "chunk": 1, "order": line}
+                for line, claim in claims], 8, 3)
+
+        kept, dropped = ranked((10, first), (13, again))
+        self.assertEqual([item["q"] for item in kept], [first])
         self.assertEqual(dropped[0]["dropped_reason"], "near-duplicate")
+        # Another defect of the same line, or the same claim elsewhere.
+        for line, claim in ((10, other), (14, again)):
+            kept, dropped = ranked((10, first), (line, claim))
+            self.assertEqual([item["q"] for item in kept], [first, claim])
+            self.assertEqual(dropped, [])
+        # Half the words of the shorter claim are enough. A claim without a
+        # word of four letters is the same only word for word.
+        for one, two, count in (
+                ("alpha bravo delta gamma", "alpha bravo hotel india", 1),
+                ("alpha bravo delta gamma sigma",
+                 "alpha bravo hotel india tango", 2),
+                ("alpha bravo", "alpha bravo delta gamma sigma", 1),
+                ("a b", "a  b", 1), ("a b", "a c", 2), ("a b", first, 2)):
+            self.assertEqual(len(ranked((10, one), (10, two))[0]), count,
+                             (one, two))
 
     def test_per_file_two_walks(self):
         from radarhound.passes.questions import rank_questions

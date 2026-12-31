@@ -85,6 +85,49 @@ class RelocateTest(unittest.TestCase):
         self.assertEqual(finding["line_start"], pos_in_a)
         self.assertNotIn("cites_relocated", finding)
 
+    def _other_file(self):
+        """A finding on a.py whose text cites lib/c.py by its name alone,
+        with the line's position in the diff."""
+        lines = ["c%d = %d" % (i, i) for i in range(1, 41)]
+        (self.snap / "lib").mkdir()
+        (self.snap / "lib" / "c.py").write_text(NL.join(lines) + NL,
+                                                encoding="utf-8")
+        self.diffs["lib/c.py"] = _new_file_diff("lib/c.py", lines)
+        chunk = NL.join([self.diffs["a.py"],
+                         self.diffs["lib/c.py"]]).split(NL)
+        pos = chunk.index("+c20 = 20") + 1
+        return pos, {"chunk": 1, "file": "a.py", "line_start": 3,
+                     "evidence": ["lib/c.py:%d" % pos],
+                     "body": "The caller (c.py:%d-%d) drops it."
+                             % (pos, pos + 2)}
+
+    def test_a_bare_name_of_another_file_is_mapped_too(self):
+        pos, finding = self._other_file()
+        self.assertEqual(findings_mod.relocate_diff_positions(
+            [finding], {1: ["a.py", "lib/c.py"]}, self.diffs, self.snap), 1)
+        self.assertEqual(finding["evidence"], ["lib/c.py:20"])
+        self.assertEqual(finding["body"],
+                         "The caller (c.py:20-22) drops it.")
+        self.assertEqual(finding["line_start"], 3)
+        self.assertEqual(findings_mod.flag_bad_citations([finding],
+                                                         self.snap), 0)
+
+    def test_a_bare_name_two_files_share_is_left_alone(self):
+        pos, finding = self._other_file()
+        (self.snap / "old").mkdir()
+        (self.snap / "old" / "c.py").write_text("c1 = 1" + NL,
+                                                encoding="utf-8")
+        findings_mod.relocate_diff_positions(
+            [finding], {1: ["a.py", "lib/c.py"]}, self.diffs, self.snap)
+        self.assertEqual(finding["evidence"], ["lib/c.py:20"])
+        self.assertIn("c.py:%d-%d" % (pos, pos + 2), finding["body"])
+        # In a finding on one of the two, the name is that file.
+        own = {"chunk": 1, "file": "lib/c.py", "line_start": 20,
+               "body": "It (c.py:%d) drops it." % pos}
+        findings_mod.relocate_diff_positions(
+            [own], {1: ["a.py", "lib/c.py"]}, self.diffs, self.snap)
+        self.assertEqual(own["body"], "It (c.py:20) drops it.")
+
     def test_the_file_own_diff_is_tried_when_the_chunk_is_unknown(self):
         position = self.diffs["b.py"].split(NL).index("+b65 = 65") + 1
         self.assertGreater(position, 67)

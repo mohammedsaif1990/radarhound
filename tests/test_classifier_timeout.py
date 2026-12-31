@@ -148,6 +148,19 @@ class RecentFailuresTest(unittest.TestCase):
             doctype_mod.recent_classifier_failures(
                 calls_path, "opencode"), 3)
 
+    def test_an_exit_code_that_is_no_number_is_a_failed_call(self):
+        from radarhound import doctype as doctype_mod
+
+        tmpdir = Path(tempfile.mkdtemp(prefix="rh-test-b16-inf-"))
+        self.addCleanup(shutil.rmtree, str(tmpdir), True)
+        calls_path = tmpdir / "calls.jsonl"
+        _write_lines(calls_path, [
+            json.dumps(_doctype_entry("opencode", rc, _now_iso()))
+            for rc in (0, "x", float("inf"))])
+        self.assertEqual(
+            doctype_mod.recent_classifier_failures(
+                calls_path, "opencode"), 2)
+
     def test_records_older_than_24h_do_not_count(self):
         from radarhound import doctype as doctype_mod
 
@@ -332,6 +345,25 @@ class ClassifierNoteTest(unittest.TestCase):
             "docs were reviewed as decisions without it")
         record = json.loads(calls.read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual(record["error"], "exit 1")
+
+    def test_an_empty_answer_is_a_failed_call(self):
+        from radarhound import doctype as doctype_mod
+        from radarhound.engines import EngineResult
+
+        tmpdir = Path(tempfile.mkdtemp(prefix="rh-test-empty-"))
+        self.addCleanup(shutil.rmtree, str(tmpdir), True)
+        calls = tmpdir / "calls.jsonl"
+        engine = _StubEngine(name="stubc")
+        engine.run = lambda *args: EngineResult(text=" \n", rc=0)
+        out = doctype_mod.decide([("a.md", DECISION_TEXT)],
+                                 config_mod.default_config(), lambda: engine,
+                                 calls_file=calls)
+        self.assertEqual(doctype_mod.LAST_STATUS, ("stubc", "failed"))
+        self.assertEqual(out["a.md"].why, "model call failed (empty answer)")
+        self.assertIn("(stubc) failed (empty answer; run `rh canary stubc`",
+                      doctype_mod.LAST_NOTE)
+        self.assertEqual(
+            doctype_mod.recent_classifier_failures(calls, "stubc"), 1)
 
     def test_a_failed_exit_shows_the_engine_s_last_line_scrubbed(self):
         # #95: "failed (exit 1)" alone gave no reason and no fix.

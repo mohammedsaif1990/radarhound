@@ -163,7 +163,7 @@ def run_follow(repo, source, branch, base=None, interval_s=120, hours=8.0,
                 )
             except Exception as exc:
                 _emit(out, "radarhound: fetch failed for %s: %s"
-                      % (branch, _one_line(exc)))
+                      % (branch, gitutil.lost_ref(exc) or _one_line(exc)))
                 if "timed out" in str(exc):
                     return "fetch timed out"
                 return "fetch failed"

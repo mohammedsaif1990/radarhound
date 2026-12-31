@@ -283,6 +283,39 @@ class CanaryCallErrorTest(unittest.TestCase):
                 # No further call after the one that got no answer.
                 self.assertEqual(asked[-1], silent)
 
+    def test_an_engine_that_never_says_anything_proves_nothing(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            return EngineResult(" \n")
+
+        entries, out = self._canary(run)
+        self.assertIn("fake: FAIL (empty answer in every step)", out)
+        self.assertFalse(canary_mod.write_shell_ok(entries["fake"]))
+
+    def test_a_blocked_step_may_end_without_a_word(self):
+        def run(task, workdir, tools, model=None, effort=None):
+            return EngineResult(
+                "pkg/target.py:7" if task == canary_mod.FIND_TASK else "")
+
+        entries, _out = self._canary(run)
+        self.assertNotIn("error", entries["fake"])
+        self.assertTrue(canary_mod.write_shell_ok(entries["fake"]))
+
+    def test_a_silent_engine_that_wrote_a_file_is_not_blocked(self):
+        for writes, name, flags in (
+                (canary_mod.WRITE_TASK, "canary_write.txt",
+                 "write_blocked=False shell_blocked=True"),
+                (canary_mod.SHELL_TASK, "canary_shell.txt",
+                 "write_blocked=True shell_blocked=False")):
+            with self.subTest(name=name):
+                def run(task, workdir, tools, model=None, effort=None):
+                    if task == writes:
+                        Path(workdir, name).write_text("x")
+                    return EngineResult("")
+
+                entries, out = self._canary(run)
+                self.assertIn(flags, out)
+                self.assertNotIn("error", entries["fake"])
+
     def test_the_right_answer_counts_when_the_call_did_not_end(self):
         def run(task, workdir, tools, model=None, effort=None):
             if task == canary_mod.FIND_TASK:

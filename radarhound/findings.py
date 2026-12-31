@@ -1952,6 +1952,13 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
     reader = _CiteReader(str(snapshot_dir), line_count)
     maps = {}
 
+    def cited(match, own):
+        """The file of a ``path:line``: a bare name is read as
+        :func:`flag_bad_citations` reads it, so a line it would warn of
+        can be mapped."""
+        return (reader.resolve(match.group(1), own)
+                or _cite_path(match.group(1)))
+
     def position_maps(finding, offset):
         """The maps to try: the hunter's task, the chunk's diff, then the
         file's own diff."""
@@ -2022,9 +2029,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             if finding.get("trigger") and index == len(texts) - 1:
                 said = set(cites)  # what is cited outside the trigger
             for match in _CITE_RE.finditer(text):
-                path = _cite_path(match.group(1))
-                if "/" not in path and path == own.rsplit("/", 1)[-1]:
-                    path = own
+                path = cited(match, own)
                 for group in (2, 3):
                     if match.group(group):
                         cites.add((path, int(match.group(group))))
@@ -2067,9 +2072,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
             for text in texts:
                 for match in _CITE_RE.finditer(text):
                     if match.group(3):
-                        path = _cite_path(match.group(1))
-                        if "/" not in path and path == own.rsplit("/", 1)[-1]:
-                            path = own
+                        path = cited(match, own)
                         pairs.append((path, int(match.group(2)),
                                       int(match.group(3))))
             return [pair for pair in pairs if pair[1] and pair[2]]
@@ -2209,9 +2212,7 @@ def relocate_diff_positions(findings, files_by_chunk, diff_text_by_file,
                     text = "%s%d%s" % (text[:start], number, text[end:])
 
             def repl(match):
-                path = _cite_path(match.group(1))
-                if "/" not in path and path == own.rsplit("/", 1)[-1]:
-                    path = own
+                path = cited(match, own)
                 first = mapping.get((path, int(match.group(2))))
                 second = (mapping.get((path, int(match.group(3))))
                           if match.group(3) else None)
@@ -2538,8 +2539,8 @@ def apply_review(store_path, review_id, findings, scope_paths, snapshot_dir, car
             _declined = [entry for entry in _repeats
                          if entry.get("status") == "declined"]
             if _declined:
-                # The same ask as a finding declined earlier on this
-                # branch, reworded or at another severity: the decline
+                # The same ask as a finding declined earlier in this
+                # history, reworded or at another severity: the decline
                 # holds, and this record is declined with it (#57).
                 record["status"] = "declined"
                 record["repeat_of_declined"] = dict(_declined[0])
