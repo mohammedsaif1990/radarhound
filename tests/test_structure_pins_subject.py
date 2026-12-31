@@ -149,6 +149,134 @@ class UnresolvableSubjectTest(unittest.TestCase):
         self.assertIn('expects no "x" in Foo.kt', findings[0]["title"])
 
 
+class LoopedFilesTest(unittest.TestCase):
+    HAS = 'assertThat(File(%s).readText().contains("rule")).isTrue()\n'
+    HAS_NOT = 'assertThat(File(%s).readText().contains("rule")).isFalse()\n'
+    LISTS = ('val asks = listOf(\n    "src/Foo.kt", // the search box\n'
+             '    "src/Baz.kt"\n)\n'
+             'val forms = listOf("src/Bar.kt")\n')
+
+    def _pinned(self, tests, before="", after="rule\n", path="src/Foo.kt"):
+        """For each test, the lines of its findings when ``path`` changes."""
+        paths = ["tests/T%dTest.kt" % number for number in range(len(tests))]
+        repo, base = _make_repo(dict(
+            zip(paths, tests), **{path: before}))
+        self.addCleanup(shutil.rmtree, str(repo), True)
+        head = _change(repo, {path: after})
+        findings = structure_mod.stale_text_pins(
+            repo, _scope(base, head, path), _cfg())
+        return [[finding["evidence"][0] for finding in findings
+                 if finding["file"] == test] for test in paths]
+
+    def test_a_loop_reads_the_files_of_its_own_list(self):
+        right, wrong, has, has_not = [], [], [], []
+        for loop, name in (
+                ("%s.forEach { path ->\n", "path"),
+                ("%s.forEach {\n", "it"),
+                ("%s\n    .filter { it.isNotEmpty() }.forEach { path ->\n",
+                 "path"),
+                ("for (path in %s) {\n", "path"),
+                ("for (path: String in %s) {\n", "path"),
+                ("for ((n, path) in %s.withIndex()) {\n", "path"),
+                ("%s.forEachIndexed { n, path: String ->\n", "path")):
+            asks, forms = self.LISTS + loop % "asks", "}\n" + loop % "forms"
+            has.append([(self.HAS % name).strip()])
+            has_not.append([(self.HAS_NOT % name).strip()])
+            right.append(asks + self.HAS % name + forms
+                         + self.HAS_NOT % name + "}\n")
+            wrong.append(asks + self.HAS_NOT % name + forms
+                         + self.HAS % name + "}\n")
+        self.assertEqual(self._pinned(right), [[] for _ in right])
+        self.assertEqual(self._pinned(wrong), has_not)
+        self.assertEqual(self._pinned(right, "rule\n", ""), has)
+
+    def test_the_file_is_followed_through_the_blocks(self):
+        gone = 'assertThat(src).doesNotContain("rule")'
+        read = "val src = File(p).readText()\n"
+        loop = "for (p in %s) {\n" + read
+        constants = ("class T {\nfun a() {\n" + loop + '%%s\n}\n}\n'
+                     'companion object {\nconst val BAR = "src/Bar.kt"\n'
+                     'const val FOO = "src/Foo.kt"\nconst val BAZ =\n'
+                     '    "src/Baz.kt"\n}\n}\n')
+        stale = (
+            'listOf("src/Foo.kt").forEach { p ->\n' + read + "%s\n}\n",
+            'read("src/Foo.kt").let { src ->\n%s\n}\n',
+            # Every file of the list counts, however it is written.
+            constants % "listOf(BAR, FOO)",
+            constants % 'listOf("src/Bar.kt", FOO)',
+            'val all = listOf("src/Bar.kt") +\n    listOf("src/Foo.kt")\n'
+            + loop % "all" + "%s\n}\n",
+            'val all = listOf("src/Bar.kt")\n    .plus("src/Foo.kt")\n'
+            + loop % "all" + "%s\n}\n",
+            'val p = if (old) "src/Bar.kt"\n    else "src/Foo.kt"\n' + read
+            + "%s\n",
+            # The inner name counts, also when its type is written.
+            'val p = "src/Bar.kt"\n'
+            'listOf("src/Foo.kt").forEach { p: String? ->\n' + read
+            + "%s\n}\n",
+            # A name that is not one file: a parameter, and two values.
+            'fun a() {\nval p = "src/Bar.kt"\n}\n'
+            "fun b(p: String): Unit {\n" + read + "%s\n}\n",
+            'fun a() {\nval p = "src/Bar.kt"\n}\n'
+            'fun b() {\nval p = "src/Baz.kt"\n}\n'
+            "fun c() {\n" + read + "%s\n}\n",
+            # A bracket that is not closed.
+            'val src = read("src/Foo.kt"\n%s\n',
+            # A block that is no loop: the name keeps its own file.
+            'val old = listOf("src/Bar.kt")\nval p = "src/Foo.kt"\n'
+            "if (p in old) {\n" + read + "%s\n}\n",
+            # "it" is that of the loop outside.
+            'listOf("src/Foo.kt").forEach {\nbox.apply {\n'
+            "val src = File(it).readText()\n%s\n}\n}\n",
+            # One value, whose file stands somewhere else.
+            "read(Paths.FOO).let { src ->\n%s\n}\n",
+            'val all = listOf("src/Foo.kt")\n'
+            "all?.filter { it.isNotEmpty() }!!.forEach { p ->\n" + read
+            + "%s\n}\n",
+            # The value of another function, and a name that the check cannot
+            # tie to anything.
+            'fun a() {\nval p = "src/Bar.kt"\n}\n'
+            "fun b() {\nwithData(cases) { p ->\n" + read + "%s\n}\n}\n")
+        fine = (
+            # The list stands in the loop itself.
+            'listOf("src/Bar.kt").forEach { p ->\n' + read + "%s\n}\n",
+            'read("src/Bar.kt").let { src ->\n%s\n}\n',
+            # Two blocks give one name to two files.
+            'listOf("src/Foo.kt").forEach { p ->\n' + read + "}\n"
+            'listOf("src/Bar.kt").forEach { p ->\n' + read + "%s\n}\n",
+            # A property, and a loop that is not about files.
+            'class T {\nprivate val src: String = read("src/Bar.kt")\n'
+            "fun a() {\nlistOf(1, 2).forEach { n ->\n%s\n}\n}\n}\n",
+            constants % "listOf(BAR, BAZ)",
+            # A loop that is the value of a function.
+            'fun a(n: Int = 1) = listOf("src/Bar.kt").forEach { p ->\n' + read
+            + "%s\n}\n",
+            # The next line is a value of its own.
+            'val src = read("src/Bar.kt")\nval foo = read("src/Foo.kt")\n%s\n',
+            # A path that is made when the test runs.
+            'listOf("a").forEach { p ->\n'
+            'val src = File("src/$p.kt").readText()\n%s\n}\n',
+            'listOf("src/Bar.kt").forEach {\nbox.apply {\n'
+            "val src = File(it).readText()\n%s\n}\n}\n",
+            # A loop whose files are not known says nothing.
+            "fun a(all: List<String>) {\nall.forEach { p ->\n" + read
+            + "%s\n}\n}\n")
+        # The assertion itself names the file, in a loop over something else.
+        direct = 'assertThat(File(p, "Foo.kt").readText()).doesNotContain("rule")'
+        self.assertEqual(
+            self._pinned(['val names = "src/Foo.kt"\n' + test % gone
+                          for test in stale + fine]
+                         + ['listOf("src").forEach { p ->\n' + direct + "\n}\n"]),
+            [[gone]] * len(stale) + [[]] * len(fine) + [[direct]])
+
+    def test_a_loop_over_files_that_are_not_source(self):
+        text = ('val names = "docs/rules.md"\nlistOf("docs/a.md", "docs/%s.md")'
+                ".forEach { path ->\n" + self.HAS_NOT % "path" + "}\n")
+        self.assertEqual(
+            self._pinned([text % "rules", text % "b"], path="docs/rules.md"),
+            [[(self.HAS_NOT % "path").strip()], []])
+
+
 class AssertionDirectionTest(unittest.TestCase):
     def test_a_finding_needs_a_text_the_test_wants(self):
         # #367: "isFalse()" was read as "the file must hold this text".
