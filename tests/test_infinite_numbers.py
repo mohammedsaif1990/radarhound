@@ -51,10 +51,13 @@ class InfiniteNumberTest(unittest.TestCase):
                        "verdict"], "UNSURE")
 
     def test_a_match_of_the_answer_key_is_a_miss(self):
-        for line in ('{"key": 9.5, "rh": 0, "match": "same"}',
-                     '{"key": 0, "rh": 9.5, "match": "same"}'):
+        # A line about no key of the list is no match line at all.
+        for line, found in (
+                ('{"key": 9.5, "rh": 0, "match": "same"}', {}),
+                ('{"key": 0, "rh": 9.5, "match": "same"}',
+                 {0: (None, "miss")})):
             self._each(line, lambda text: eval_mod.parse_eval_matches(
-                text, 1, 1), {0: (None, "miss")})
+                text, 1, 1), found)
 
     def test_a_match_of_a_bot_comment_is_left_out(self):
         for line in ('{"cr": 9.5, "rh": 0}', '{"cr": 0, "rh": 9.5}'):
