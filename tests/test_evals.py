@@ -92,6 +92,14 @@ class PublicSetTest(unittest.TestCase):
         for name in (args.key, args.context):
             self.assertTrue((folder / name).is_file(), name)
 
+    def test_the_clean_prune_reads_the_local_rows_before_the_list(self):
+        # The other way round it removes a supplier sent in between.
+        lines = self.cases["clean-guards"]["after"]["suppliers/prune.ts"]
+        reads = [line.strip() for line in lines if "await" in line]
+        self.assertEqual(reads[:2], [
+            "const before = await store.all();",
+            "const list = await fetchList();"])
+
     def test_the_readme_lists_every_case(self):
         text = (EVALS / "README.md").read_text(encoding="utf-8")
         for name, case in self.cases.items():
