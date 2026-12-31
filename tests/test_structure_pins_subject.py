@@ -238,7 +238,10 @@ class LoopedFilesTest(unittest.TestCase):
             'fun a() {\nval src = read("src/Bar.kt")\n}\n'
             "fun b() {\nval src = load()\n%s\n}\n",
             'fun a() {\nval p = "src/Bar.kt"\n}\n'
-            "fun b() {\nwithData(cases) { p ->\n" + read + "%s\n}\n}\n")
+            "fun b() {\nwithData(cases) { p ->\n" + read + "%s\n}\n}\n",
+            # Two properties that name each other.
+            "class T {\nfun a() {\nval src = File(mid).readText()\n%s\n}\n"
+            "val mid = last\nval last = mid\n}\n")
         fine = (
             # The list stands in the loop itself.
             'listOf("src/Bar.kt").forEach { p ->\n' + read + "%s\n}\n",
@@ -260,6 +263,9 @@ class LoopedFilesTest(unittest.TestCase):
             'val src = File("src/$p.kt").readText()\n%s\n}\n',
             'listOf("src/Bar.kt").forEach {\nbox.apply {\n'
             "val src = File(it).readText()\n%s\n}\n}\n",
+            # Properties that stand after the function, one naming the other.
+            "class T {\nfun a() {\nval src = File(mid).readText()\n%s\n}\n"
+            'val mid = last\nval last = "src/Bar.kt"\n}\n',
             # A loop whose files are not known says nothing.
             "fun a(all: List<String>) {\nall.forEach { p ->\n" + read
             + "%s\n}\n}\n")
