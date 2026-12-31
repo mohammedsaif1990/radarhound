@@ -174,7 +174,8 @@ def ensure_commits(root, number, base_sha, head_sha, repo=None, fetch=True):
                     timeout=HOST_FETCH_TIMEOUT_S)
     except gitutil.GitError as exc:
         print("radarhound: could not fetch pull request #%d from %s: %s"
-              % (number, source, exc), file=sys.stderr)
+              % (number, source, gitutil.lost_ref(exc) or exc),
+                file=sys.stderr)
         raise SystemExit(2)
     for sha in wanted:
         if not _has_commit(root, sha):

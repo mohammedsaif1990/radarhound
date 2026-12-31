@@ -134,9 +134,10 @@ def recent_classifier_failures(calls_file, engine_name, n=3):
     for entry in recent:
         try:
             rc = int(entry.get("rc", 0) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             rc = 1
-        if rc != 0:
+        # An empty answer ends with exit code 0 too: its line names an error.
+        if rc != 0 or entry.get("error"):
             failures += 1
     return failures
 
@@ -714,9 +715,10 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
             answer_text = ""
             answer_rc = 1
         call_error = None
+        failed = answer_rc != 0 or not answer_text.strip()
         if not got_answer:
             call_error = "error: %s" % fail_reason if fail_reason else "error"
-        elif answer_rc != 0:
+        elif failed:
             try:
                 from .engines import failure_reason as _failure_reason
                 call_error = _failure_reason(result, answer_rc, answer_text)
@@ -743,13 +745,14 @@ def decide(docs, cfg, engine_getter, repo=None, calls_file=None, review_id="doct
                 )
             except Exception:
                 pass
-        if not got_answer or answer_rc != 0:
+        if failed:
             for fail_path, _fail_lines, _fail_names, _fail_excerpt in batch:
                 fail_score, fail_signals = path_meta.get(fail_path, (0, []))
                 if fail_reason:
                     fail_why = "model call failed: %s" % fail_reason[:120]
                 else:
-                    fail_why = "model call failed (rc %s)" % answer_rc
+                    fail_why = "model call failed (%s)" % (
+                        "rc %s" % answer_rc if answer_rc else "empty answer")
                 verdicts[fail_path] = _fail_open(
                     fail_score, fail_signals,
                     why=fail_why,

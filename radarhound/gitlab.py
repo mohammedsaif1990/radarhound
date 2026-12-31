@@ -221,7 +221,8 @@ def ensure_mr_commits(root, project, number, base_sha, head_sha, fetch=True,
                     timeout=HOST_FETCH_TIMEOUT_S)
     except gitutil.GitError as exc:
         print("radarhound: could not fetch MR !%d from %s: %s"
-              % (number, remote, exc), file=sys.stderr)
+              % (number, remote, gitutil.lost_ref(exc) or exc),
+                file=sys.stderr)
         raise SystemExit(2)
     base_error = None
     if not _has_commit(root, base_sha):
